@@ -221,3 +221,51 @@ export function calcMicroPauseIntraRest(
 
   return 0;
 }
+
+/**
+ * Retorna as repetições-alvo padrão da técnica para preenchimento de micro-blocos (ex.: CheckCheck).
+ */
+export function getDefaultSubReps(
+  type: string | null | undefined,
+  rawConfig?: string | object | null | undefined,
+  baseReps?: number | null
+): number[] {
+  if (!isMicroPauseTechnique(type)) return [];
+
+  if (type === 'cluster') {
+    const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawConfig) || DEFAULT_CLUSTER_CONFIG;
+    const blocks = cfg.blocks || 4;
+    const blockReps = cfg.block_reps || 2;
+    return Array(blocks).fill(blockReps);
+  }
+
+  if (type === 'muscle_round') {
+    const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawConfig) || DEFAULT_MUSCLE_ROUND_CONFIG;
+    const blocks = cfg.blocks || 6;
+    const blockReps = cfg.block_reps || 4;
+    return Array(blocks).fill(blockReps);
+  }
+
+  if (type === 'myo_reps') {
+    const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawConfig) || DEFAULT_MYO_REPS_CONFIG;
+    const activation =
+      baseReps && baseReps > 0
+        ? baseReps
+        : (cfg.activation_min === DEFAULT_MYO_REPS_CONFIG.activation_min &&
+           cfg.activation_max === DEFAULT_MYO_REPS_CONFIG.activation_max)
+        ? 15
+        : Math.round((cfg.activation_min + cfg.activation_max) / 2) || 15;
+    const miniReps = cfg.mini_target_reps || 4;
+    const miniSets = cfg.max_mini_sets || 5;
+    return [activation, ...Array(miniSets).fill(miniReps)];
+  }
+
+  if (type === 'rest_pause') {
+    const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawConfig) || DEFAULT_REST_PAUSE_CONFIG;
+    const base = baseReps && baseReps > 0 ? baseReps : 8;
+    const pauses = cfg.pauses || 2;
+    return [base, ...Array(pauses).fill(3)];
+  }
+
+  return [];
+}

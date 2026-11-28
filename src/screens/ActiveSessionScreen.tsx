@@ -52,6 +52,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { getExpoDb } from '../db/client';
 import { SetTable } from '../ui/session/SetTable';
 import { RestFooter } from '../ui/session/RestFooter';
+import { TechniqueDock } from '../ui/session/TechniqueDock';
 import {
   Unit,
   formatWeight,
@@ -76,6 +77,7 @@ import {
   parseTechniqueConfig,
   shouldStopMyoReps,
   sumSubReps,
+  getDefaultSubReps,
   ClusterConfig,
   MuscleRoundConfig,
   MyoRepsConfig,
@@ -169,6 +171,9 @@ export const ActiveSessionScreen: React.FC = () => {
   const [restEndTimestamp, setRestEndTimestamp] = useState<number>(0);
   const [restTotalSeconds, setRestTotalSeconds] = useState<number>(90);
   const [restRemaining, setRestRemaining] = useState<number>(0);
+
+  // Dock Híbrido da Técnica (Micro-pausa no rodapé)
+  const [activeDockSet, setActiveDockSet] = useState<{ exerciseId: string; setId: string } | null>(null);
 
   // Sheets e Modais
   const [plateSheetVisible, setPlateSheetVisible] = useState(false);
@@ -797,7 +802,13 @@ export const ActiveSessionScreen: React.FC = () => {
       const completedTime = Date.now();
       const updatedSetsMap = new Map<
         string,
-        { completedAt: number; isPrWeight: boolean; isPrVolume: boolean }
+        {
+          completedAt: number;
+          isPrWeight: boolean;
+          isPrVolume: boolean;
+          reps: number;
+          sub_reps: string | null;
+        }
       >();
 
       // Carrega histórico para detecção de PR ignorando warmup e drop
@@ -824,8 +835,14 @@ export const ActiveSessionScreen: React.FC = () => {
       for (const setItem of pendingSets) {
         let isPrW = false;
         let isPrV = false;
+        let setReps = setItem.reps;
+        let setSubReps = setItem.sub_reps;
 
-        if (canGeneratePR(setItem)) {
+        if (isMicroPauseTechnique(setItem.type)) {
+          const defaultSubs = getDefaultSubReps(setItem.type, setItem.technique_config, setItem.reps);
+          setSubReps = JSON.stringify(defaultSubs);
+          setReps = sumSubReps(defaultSubs);
+        } else if (canGeneratePR(setItem)) {
           const pr = detectarPR(dynamicHistory, {
             weight: setItem.weight,
             reps: setItem.reps,
@@ -847,16 +864,22 @@ export const ActiveSessionScreen: React.FC = () => {
 
         rawDb.runSync(
           `UPDATE sets 
-           SET completed_at = ?, is_pr_weight = ?, is_pr_volume = ?
+           SET completed_at = ?, is_pr_weight = ?, is_pr_volume = ?, reps = ?, sub_reps = ?
            WHERE id = ?`,
-          [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setItem.id]
+          [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setReps, setSubReps ?? null, setItem.id]
         );
 
         updatedSetsMap.set(setItem.id, {
           completedAt: completedTime,
           isPrWeight: isPrW,
           isPrVolume: isPrV,
+          reps: setReps,
+          sub_reps: setSubReps ?? null,
         });
+      }
+
+      if (activeDockSet && activeDockSet.exerciseId === exerciseId) {
+        setActiveDockSet(null);
       }
 
       triggerHaptic('light');
@@ -874,6 +897,9 @@ export const ActiveSessionScreen: React.FC = () => {
                       completedAt: updated.completedAt,
                       isPrWeight: updated.isPrWeight,
                       isPrVolume: updated.isPrVolume,
+                      reps: updated.reps,
+                      sub_reps: updated.sub_reps,
+                      subReps: updated.sub_reps,
                     };
                   }
                   return s;
@@ -1218,6 +1244,130 @@ export const ActiveSessionScreen: React.FC = () => {
         intraRestS = cfg?.intra_rest_s ?? 15;
       }
       startRestTimer(intraRestS, 'Pausa intra-série', 5);
+    }
+  };
+
+  const handleFinishDockSet = (
+    exerciseId: string,
+    setId: string,
+    finalSubReps: number[],
+    stoppedByMin: boolean
+  ) => {
+    const rawDb = getExpoDb();
+    const exercise = exercises.find((e) => e.id === exerciseId);
+    const targetSet = exercise?.sets.find((s) => s.id === setId);
+    if (!exercise || !targetSet) return;
+
+    const totalReps = sumSubReps(finalSubReps);
+    const subRepsJson = JSON.stringify(finalSubReps);
+    const completedTime = Date.now();
+
+    rawDb.runSync(
+      `UPDATE sets
+       SET sub_reps = ?, reps = ?, completed_at = ?, is_pr_weight = 0, is_pr_volume = 0
+       WHERE id = ?`,
+      [subRepsJson, totalReps, completedTime, setId]
+    );
+
+    setExercises((prev) =>
+      prev.map((ex) =>
+        ex.id === exerciseId
+          ? {
+              ...ex,
+              sets: ex.sets.map((s) =>
+                s.id === setId
+                  ? {
+                      ...s,
+                      sub_reps: subRepsJson,
+                      subReps: subRepsJson,
+                      reps: totalReps,
+                      completedAt: completedTime,
+                      isPrWeight: false,
+                      isPrVolume: false,
+                    }
+                  : s
+              ),
+            }
+          : ex
+      )
+    );
+
+    setActiveDockSet(null);
+
+    if (stoppedByMin) {
+      setToastMessage(`Myo-Reps encerrado (${totalReps} reps)`);
+      triggerHaptic('warning');
+    } else {
+      setToastMessage(`Série salva (${totalReps} reps)`);
+      triggerHaptic('success');
+    }
+    setToastVisible(true);
+
+    // Descanso longo normal respeitando Drop e Bi-set/SuperSet
+    const setIdx = exercise.sets.findIndex((s) => s.id === setId);
+    const nextSet =
+      setIdx >= 0 && setIdx < exercise.sets.length - 1
+        ? exercise.sets[setIdx + 1]
+        : null;
+
+    if (nextSet && nextSet.type === 'drop') {
+      setRestActive(false);
+      setRestRemaining(0);
+      setRestTotalSeconds(0);
+      setToastMessage('Sem descanso! Reduza a carga para o Drop');
+      setToastVisible(true);
+    } else {
+      const currentExIdx = exercises.findIndex((e) => e.id === exercise.id);
+      const pairSkip = shouldSkipRestForPair(
+        exercises.map((e) => ({
+          id: e.id,
+          name: e.name,
+          supersetId: e.supersetId,
+          supersetType: e.supersetType,
+          sets: e.sets,
+        })),
+        currentExIdx,
+        setIdx
+      );
+
+      if (pairSkip.skip) {
+        setRestActive(false);
+        setRestRemaining(0);
+        setRestTotalSeconds(0);
+        setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
+        setToastVisible(true);
+
+        if (currentExIdx >= 0 && currentExIdx < exercises.length - 1) {
+          const nextExId = exercises[currentExIdx + 1].id;
+          setExpandedExerciseId(nextExId);
+          setExpandedMap((prev) => ({
+            ...prev,
+            [nextExId]: true,
+          }));
+        }
+      } else {
+        const restTime =
+          targetSet.restS ?? exercise.restS ?? defaultRestFor(targetSet.type);
+        if (autoRestTimer && restTime > 0) {
+          startRestTimer(restTime);
+        }
+      }
+    }
+
+    const allOtherCompleted = exercise.sets
+      .filter((s) => s.id !== setId)
+      .every((s) => s.completedAt !== null);
+
+    if (allOtherCompleted) {
+      const currentExIdx = exercises.findIndex((e) => e.id === exercise.id);
+      if (currentExIdx >= 0 && currentExIdx < exercises.length - 1) {
+        const nextExId = exercises[currentExIdx + 1].id;
+        setExpandedExerciseId(nextExId);
+        setExpandedMap((prev) => ({
+          ...prev,
+          [nextExId]: true,
+        }));
+      }
     }
   };
 
@@ -1802,9 +1952,8 @@ export const ActiveSessionScreen: React.FC = () => {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom: restActive
-              ? 140 + insets.bottom
-              : 48 + insets.bottom,
+            paddingBottom:
+              (activeDockSet ? 220 : restActive ? 140 : 48) + insets.bottom,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -1986,6 +2135,18 @@ export const ActiveSessionScreen: React.FC = () => {
                     onUpdateSubReps={(exId, setId, newSub, isComplete) => {
                       handleUpdateSubReps(exId, setId, newSub, isComplete);
                     }}
+                    activeDockSetId={
+                      activeDockSet?.exerciseId === exercise.id
+                        ? activeDockSet.setId
+                        : null
+                    }
+                    onOpenTechniqueDock={(exId, setId) => {
+                      setActiveDockSet((prev) =>
+                        prev?.exerciseId === exId && prev?.setId === setId
+                          ? null
+                          : { exerciseId: exId, setId }
+                      );
+                    }}
                     onHeaderPress={() => {
                       setSelectedExerciseForAction(exercise);
                       setActionSheetVisible(true);
@@ -2026,8 +2187,38 @@ export const ActiveSessionScreen: React.FC = () => {
         )}
       </ScrollView>
 
-      {/* 4. RODAPÉ FIXO DE DESCANSO (APARECE SOMENTE DURANTE O DESCANSO) */}
-      {restActive && (
+      {/* 4. DOCK HÍBRIDO DA TÉCNICA OU RODAPÉ FIXO DE DESCANSO */}
+      {activeDockSet ? (
+        (() => {
+          const activeDockExercise = exercises.find((e) => e.id === activeDockSet.exerciseId);
+          const activeDockSetItem = activeDockExercise?.sets.find((s) => s.id === activeDockSet.setId);
+          if (!activeDockExercise || !activeDockSetItem) return null;
+
+          return (
+            <TechniqueDock
+              set={{
+                id: activeDockSetItem.id,
+                type: activeDockSetItem.type,
+                weight: activeDockSetItem.weight,
+                reps: activeDockSetItem.reps,
+                technique_config: activeDockSetItem.technique_config,
+                techniqueConfig: activeDockSetItem.technique_config,
+                sub_reps: activeDockSetItem.sub_reps,
+                subReps: activeDockSetItem.sub_reps,
+              }}
+              exerciseName={activeDockExercise.name}
+              unit={unit}
+              onClose={() => setActiveDockSet(null)}
+              onUpdateSubReps={(newSubReps) => {
+                handleUpdateSubReps(activeDockExercise.id, activeDockSetItem.id, newSubReps, false);
+              }}
+              onFinishSet={(finalSubReps, stoppedByMin) => {
+                handleFinishDockSet(activeDockExercise.id, activeDockSetItem.id, finalSubReps, stoppedByMin);
+              }}
+            />
+          );
+        })()
+      ) : restActive ? (
         <RestFooter
           remainingS={restRemaining}
           totalS={restTotalSeconds}
@@ -2040,7 +2231,7 @@ export const ActiveSessionScreen: React.FC = () => {
           bottomOffset={Math.max(insets.bottom, 12) + 8}
           label={restLabel}
         />
-      )}
+      ) : null}
 
       {/* 5. SHEETS E MODAIS */}
       <PlateCalculatorSheet

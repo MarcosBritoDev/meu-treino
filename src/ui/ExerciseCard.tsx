@@ -65,6 +65,8 @@ export interface ExerciseCardProps {
   onToggleAllComplete?: (exerciseId: string) => void;
   onActiveChange?: (exerciseId: string, setId: string, field: string, value: any) => void;
   onUpdateSubReps?: (exerciseId: string, setId: string, subReps: number[], isCompleteAll: boolean) => void;
+  activeDockSetId?: string | null;
+  onOpenTechniqueDock?: (exerciseId: string, setId: string) => void;
   // Bi-set / SuperSet props
   isPaired?: boolean;
   pairPosition?: 'first' | 'second' | 'none';
@@ -102,6 +104,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   onToggleAllComplete,
   onActiveChange,
   onUpdateSubReps,
+  activeDockSetId,
+  onOpenTechniqueDock,
   isPaired = false,
   pairPosition = 'none',
   pairType = null,
@@ -322,6 +326,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             onUpdateSubReps={(setId, subReps, isCompleteAll) =>
               onUpdateSubReps?.(exercise.id, setId, subReps, isCompleteAll)
             }
+            activeDockSetId={activeDockSetId}
+            onOpenTechniqueDock={(setId) => onOpenTechniqueDock?.(exercise.id, setId)}
           />
 
           {/* RODAPÉ DO CARD: + Adicionar série, Substituir, Anilhas */}

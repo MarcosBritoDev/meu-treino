@@ -6,6 +6,7 @@ import {
   sumSubReps,
   shouldStopMyoReps,
   calcMicroPauseIntraRest,
+  getDefaultSubReps,
   DEFAULT_CLUSTER_CONFIG,
   DEFAULT_MUSCLE_ROUND_CONFIG,
   DEFAULT_MYO_REPS_CONFIG,
@@ -494,6 +495,50 @@ describe('ETAPA 3 — Micro-pause Techniques (Cluster, Muscle-Round, Myo-Reps, R
       expect(sanitized.effortValue).toBeNull();
       expect(sanitized.effortValueMax).toBeNull();
       expect(sanitized.drop_percent).toBeNull();
+    });
+  });
+
+  describe('10. getDefaultSubReps (Preenchimento automático para CheckCheck)', () => {
+    it('retorna reps-alvo padrão oficiais para as 4 técnicas de micro-pausa', () => {
+      // Cluster: 4 blocos de 2 reps
+      expect(getDefaultSubReps('cluster')).toEqual([2, 2, 2, 2]);
+
+      // Muscle-Round: 6 blocos de 4 reps
+      expect(getDefaultSubReps('muscle_round')).toEqual([4, 4, 4, 4, 4, 4]);
+
+      // Myo-Reps: ativação média (15) + 5 mini-séries de 4 reps
+      expect(getDefaultSubReps('myo_reps')).toEqual([15, 4, 4, 4, 4, 4]);
+
+      // Rest-Pause: série base (8) + 2 pausas de 3 reps
+      expect(getDefaultSubReps('rest_pause')).toEqual([8, 3, 3]);
+    });
+
+    it('respeita baseReps informado para myo_reps e rest_pause', () => {
+      expect(getDefaultSubReps('myo_reps', null, 18)).toEqual([18, 4, 4, 4, 4, 4]);
+      expect(getDefaultSubReps('rest_pause', null, 12)).toEqual([12, 3, 3]);
+    });
+
+    it('respeita configurações customizadas em technique_config', () => {
+      const customCluster = JSON.stringify({ blocks: 5, block_reps: 3 });
+      expect(getDefaultSubReps('cluster', customCluster)).toEqual([3, 3, 3, 3, 3]);
+
+      const customMR = JSON.stringify({ blocks: 4, block_reps: 5 });
+      expect(getDefaultSubReps('muscle_round', customMR)).toEqual([5, 5, 5, 5]);
+
+      const customMyo = JSON.stringify({ max_mini_sets: 3, mini_target_reps: 5 });
+      expect(getDefaultSubReps('myo_reps', customMyo, 15)).toEqual([15, 5, 5, 5]);
+
+      const customRP = JSON.stringify({ pauses: 3 });
+      expect(getDefaultSubReps('rest_pause', customRP, 10)).toEqual([10, 3, 3, 3]);
+    });
+
+    it('retorna array vazio para técnicas normais, drop, warmup ou inválidas', () => {
+      expect(getDefaultSubReps('normal')).toEqual([]);
+      expect(getDefaultSubReps('drop')).toEqual([]);
+      expect(getDefaultSubReps('warmup')).toEqual([]);
+      expect(getDefaultSubReps('failure')).toEqual([]);
+      expect(getDefaultSubReps(null)).toEqual([]);
+      expect(getDefaultSubReps(undefined)).toEqual([]);
     });
   });
 });
