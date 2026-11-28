@@ -150,7 +150,8 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
             e.name,
             e.muscle_group,
             we.target_sets,
-            we.rest_s
+            we.rest_s,
+            we.superset_id
            FROM workout_exercises we
            JOIN exercises e ON e.id = we.exercise_id
            WHERE we.workout_id = ?
@@ -182,7 +183,7 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
 
         const exercises: RecommendedWorkoutExercise[] = [];
         let totalSets = 0;
-        const durExercises: { targetSets: number; restS: number }[] = [];
+        const durExercises: { targetSets: number; restS: number; supersetId?: string | null }[] = [];
 
         for (const ex of exRows) {
           const matchingSets = setsRows.filter((s) => s.workoutExerciseId === ex.workout_exercise_id);
@@ -194,11 +195,11 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
             otherCount = matchingSets.filter((s) => s.type !== 'warmup').length;
             totalSets += matchingSets.length;
             const exRest = matchingSets[0]?.restS ?? ex.rest_s ?? 90;
-            durExercises.push({ targetSets: matchingSets.length, restS: exRest });
+            durExercises.push({ targetSets: matchingSets.length, restS: exRest, supersetId: (ex as any).superset_id });
           } else {
             otherCount = ex.target_sets || 3;
             totalSets += otherCount;
-            durExercises.push({ targetSets: otherCount, restS: ex.rest_s || 90 });
+            durExercises.push({ targetSets: otherCount, restS: ex.rest_s || 90, supersetId: (ex as any).superset_id });
           }
 
           const setsSummary = formatExerciseSetsSummary(warmupCount, otherCount);

@@ -213,4 +213,14 @@ export const migrations: Migration[] = [
       `UPDATE exercises SET default_target_type = 'time' WHERE id IN ('ex_abdomen_03', 'ex_cardio_01');`,
     ],
   },
+  {
+    version: 8,
+    name: '0006_biset_superset',
+    sql: [
+      `ALTER TABLE workout_exercises ADD COLUMN superset_id TEXT NULL;`,
+      `ALTER TABLE workout_exercises ADD COLUMN superset_type TEXT NULL CHECK (superset_type IN ('biset', 'superset'));`,
+      `ALTER TABLE session_exercises ADD COLUMN superset_id TEXT NULL;`,
+      `ALTER TABLE session_exercises ADD COLUMN superset_type TEXT NULL CHECK (superset_type IN ('biset', 'superset'));`,
+    ],
+  },
 ];

@@ -7,7 +7,7 @@ import {
   formatExerciseCardItem,
   formatWorkoutSummary,
 } from '../domain/workouts';
-import { PlannedSet, SessionSet, SetType, RepsMode, EffortMode, Unit } from '../domain/types';
+import { PlannedSet, SessionSet, SetType, RepsMode, EffortMode, Unit, SupersetType } from '../domain/types';
 import { suggestDropWeightKg, suggest1RmWeightKg, calcDropFromWeightKg } from '../domain/sessionMath';
 
 export {
@@ -17,7 +17,7 @@ export {
   formatExerciseCardItem,
   formatWorkoutSummary,
 };
-export type { PlannedSet, SessionSet, SetType, RepsMode, EffortMode, Unit };
+export type { PlannedSet, SessionSet, SetType, RepsMode, EffortMode, Unit, SupersetType };
 
 /**
  * Consulta a unidade de peso configurada pelo usuário ('kg' | 'lb').
@@ -165,6 +165,8 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
           muscleGroup: string;
           targetSets: number;
           restS: number;
+          supersetId: string | null;
+          supersetType: SupersetType | null;
         }>(
           `SELECT 
             we.id AS workoutExerciseId,
@@ -172,7 +174,9 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
             e.name AS name,
             e.muscle_group AS muscleGroup,
             we.target_sets AS targetSets,
-            we.rest_s AS restS
+            we.rest_s AS restS,
+            we.superset_id AS supersetId,
+            we.superset_type AS supersetType
            FROM workout_exercises we
            JOIN exercises e ON e.id = we.exercise_id
            WHERE we.workout_id = ?
@@ -204,7 +208,7 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
 
         const exercises: WorkoutExerciseSummary[] = [];
         let totalSets = 0;
-        const durExercises: { targetSets: number; restS: number }[] = [];
+        const durExercises: { targetSets: number; restS: number; supersetId?: string | null; supersetType?: SupersetType | null }[] = [];
 
         for (const ex of exRows) {
           const matchingSets = setsRows.filter((s) => s.workoutExerciseId === ex.workoutExerciseId);
@@ -216,11 +220,21 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
             otherCount = matchingSets.filter((s) => s.type !== 'warmup').length;
             totalSets += matchingSets.length;
             const exRest = matchingSets[0]?.restS ?? ex.restS ?? 90;
-            durExercises.push({ targetSets: matchingSets.length, restS: exRest });
+            durExercises.push({
+              targetSets: matchingSets.length,
+              restS: exRest,
+              supersetId: ex.supersetId,
+              supersetType: ex.supersetType,
+            });
           } else {
             otherCount = ex.targetSets || 3;
             totalSets += otherCount;
-            durExercises.push({ targetSets: otherCount, restS: ex.restS || 90 });
+            durExercises.push({
+              targetSets: otherCount,
+              restS: ex.restS || 90,
+              supersetId: ex.supersetId,
+              supersetType: ex.supersetType,
+            });
           }
 
           const setsSummary = formatExerciseSetsSummary(warmupCount, otherCount);
@@ -414,17 +428,30 @@ export function duplicateGroup(groupId: string): void {
       repMax: number;
       restS: number;
       note: string | null;
+      supersetId: string | null;
+      supersetType: SupersetType | null;
     }>(
-      `SELECT id, exercise_id AS exerciseId, position, target_sets AS targetSets, rep_min AS repMin, rep_max AS repMax, rest_s AS restS, note
+      `SELECT id, exercise_id AS exerciseId, position, target_sets AS targetSets, rep_min AS repMin, rep_max AS repMax, rest_s AS restS, note,
+              superset_id AS supersetId, superset_type AS supersetType
        FROM workout_exercises WHERE workout_id = ?`,
       [w.id]
     );
 
+    const supersetMap = new Map<string, string>();
+
     for (const ex of exRows) {
+      let clonedSupersetId: string | null = null;
+      if (ex.supersetId) {
+        if (!supersetMap.has(ex.supersetId)) {
+          supersetMap.set(ex.supersetId, generateUUID());
+        }
+        clonedSupersetId = supersetMap.get(ex.supersetId)!;
+      }
+
       const newWeId = `we_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       rawDb.runSync(
-        `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note, superset_id, superset_type)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           newWeId,
           newWorkoutId,
@@ -435,6 +462,8 @@ export function duplicateGroup(groupId: string): void {
           ex.repMax,
           ex.restS,
           ex.note,
+          clonedSupersetId,
+          ex.supersetType || null,
         ]
       );
 
@@ -715,10 +744,13 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
       restS: number;
       note: string | null;
       defaultIncrement: number | null;
+      supersetId: string | null;
+      supersetType: SupersetType | null;
     }>(
       `SELECT we.id, we.exercise_id AS exerciseId, we.position, we.target_sets AS targetSets,
               we.rep_min AS repMin, we.rep_max AS repMax, we.rest_s AS restS, we.note,
-              e.default_increment AS defaultIncrement
+              e.default_increment AS defaultIncrement,
+              we.superset_id AS supersetId, we.superset_type AS supersetType
        FROM workout_exercises we
        JOIN exercises e ON we.exercise_id = e.id
        WHERE we.workout_id = ?
@@ -729,9 +761,9 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
     for (const ex of exRows) {
       const seId = `se_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       rawDb.runSync(
-        `INSERT INTO session_exercises (id, session_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note, is_session_only)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-        [seId, sessionId, ex.exerciseId, ex.position, ex.targetSets, ex.repMin, ex.repMax, ex.restS, ex.note]
+        `INSERT INTO session_exercises (id, session_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note, is_session_only, superset_id, superset_type)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        [seId, sessionId, ex.exerciseId, ex.position, ex.targetSets, ex.repMin, ex.repMax, ex.restS, ex.note, ex.supersetId || null, ex.supersetType || null]
       );
 
       // Clona cada linha de workout_exercise_sets para sets
@@ -1162,6 +1194,8 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
         muscleGroup: string;
         targetSets: number;
         restS: number;
+        supersetId: string | null;
+        supersetType: SupersetType | null;
       }>(
         `SELECT 
           we.id AS workoutExerciseId,
@@ -1169,7 +1203,9 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
           e.name AS name,
           e.muscle_group AS muscleGroup,
           we.target_sets AS targetSets,
-          we.rest_s AS restS
+          we.rest_s AS restS,
+          we.superset_id AS supersetId,
+          we.superset_type AS supersetType
          FROM workout_exercises we
          JOIN exercises e ON e.id = we.exercise_id
          WHERE we.workout_id = ?
@@ -1201,7 +1237,7 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
 
       const exercises: WorkoutExerciseSummary[] = [];
       let totalSets = 0;
-      const durExercises: { targetSets: number; restS: number }[] = [];
+      const durExercises: { targetSets: number; restS: number; supersetId?: string | null; supersetType?: SupersetType | null }[] = [];
 
       for (const ex of exRows) {
         const matchingSets = setsRows.filter((s) => s.workoutExerciseId === ex.workoutExerciseId);
@@ -1213,11 +1249,21 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
           otherCount = matchingSets.filter((s) => s.type !== 'warmup').length;
           totalSets += matchingSets.length;
           const exRest = matchingSets[0]?.restS ?? ex.restS ?? 90;
-          durExercises.push({ targetSets: matchingSets.length, restS: exRest });
+          durExercises.push({
+            targetSets: matchingSets.length,
+            restS: exRest,
+            supersetId: ex.supersetId,
+            supersetType: ex.supersetType,
+          });
         } else {
           otherCount = ex.targetSets || 3;
           totalSets += otherCount;
-          durExercises.push({ targetSets: otherCount, restS: ex.restS || 90 });
+          durExercises.push({
+            targetSets: otherCount,
+            restS: ex.restS || 90,
+            supersetId: ex.supersetId,
+            supersetType: ex.supersetType,
+          });
         }
 
         const setsSummary = formatExerciseSetsSummary(warmupCount, otherCount);
@@ -1349,18 +1395,43 @@ export function duplicateWorkout(workoutId: string): string {
     repMax: number;
     restS: number;
     note: string | null;
+    supersetId: string | null;
+    supersetType: SupersetType | null;
   }>(
-    `SELECT id, exercise_id AS exerciseId, position, target_sets AS targetSets, rep_min AS repMin, rep_max AS repMax, rest_s AS restS, note
+    `SELECT id, exercise_id AS exerciseId, position, target_sets AS targetSets, rep_min AS repMin, rep_max AS repMax, rest_s AS restS, note,
+            superset_id AS supersetId, superset_type AS supersetType
      FROM workout_exercises WHERE workout_id = ?`,
     [workoutId]
   );
 
+  const supersetMap = new Map<string, string>();
+
   for (const ex of exRows) {
+    let clonedSupersetId: string | null = null;
+    if (ex.supersetId) {
+      if (!supersetMap.has(ex.supersetId)) {
+        supersetMap.set(ex.supersetId, generateUUID());
+      }
+      clonedSupersetId = supersetMap.get(ex.supersetId)!;
+    }
+
     const newWeId = `we_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     rawDb.runSync(
-      `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [newWeId, newId, ex.exerciseId, ex.position, ex.targetSets, ex.repMin, ex.repMax, ex.restS, ex.note]
+      `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note, superset_id, superset_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        newWeId,
+        newId,
+        ex.exerciseId,
+        ex.position,
+        ex.targetSets,
+        ex.repMin,
+        ex.repMax,
+        ex.restS,
+        ex.note,
+        clonedSupersetId,
+        ex.supersetType || null,
+      ]
     );
 
     const origSets = getWorkoutExerciseSets(ex.id);
@@ -1477,6 +1548,8 @@ export interface WorkoutExerciseForEdit {
   restS: number;
   note?: string | null;
   sets?: PlannedSet[];
+  supersetId?: string | null;
+  supersetType?: SupersetType | null;
 }
 
 export interface WorkoutForEdit {
@@ -1852,6 +1925,8 @@ export function getWorkoutForEdit(workoutId: string): WorkoutForEdit | null {
     repMax: number;
     restS: number;
     note: string | null;
+    supersetId: string | null;
+    supersetType: SupersetType | null;
   }>(
     `SELECT 
        we.id,
@@ -1864,7 +1939,9 @@ export function getWorkoutForEdit(workoutId: string): WorkoutForEdit | null {
        we.rep_min AS repMin,
        we.rep_max AS repMax,
        we.rest_s AS restS,
-       we.note
+       we.note,
+       we.superset_id AS supersetId,
+       we.superset_type AS supersetType
      FROM workout_exercises we
      JOIN exercises e ON e.id = we.exercise_id
      WHERE we.workout_id = ?
@@ -1930,6 +2007,19 @@ export function saveWorkout(
     return undefined;
   });
 
+  // Verifica se há pares de superset que ficaram órfãos ou não adjacentes na nova lista
+  const supersetCounts = new Map<string, number>();
+  const supersetPositions = new Map<string, number[]>();
+  for (let i = 0; i < data.exercises.length; i++) {
+    const sId = data.exercises[i].supersetId || (data.exercises[i] as any).superset_id;
+    if (sId) {
+      supersetCounts.set(sId, (supersetCounts.get(sId) || 0) + 1);
+      const list = supersetPositions.get(sId) || [];
+      list.push(i);
+      supersetPositions.set(sId, list);
+    }
+  }
+
   // Substitui os exercícios da ficha mantendo integridade
   rawDb.runSync(`DELETE FROM workout_exercises WHERE workout_id = ?`, [workoutId]);
 
@@ -1943,10 +2033,24 @@ export function saveWorkout(
     const setsToSave = setsByExerciseIndex[i];
     const targetSets = setsToSave && setsToSave.length > 0 ? setsToSave.length : (ex.targetSets || 3);
 
+    const sId = ex.supersetId || (ex as any).superset_id || null;
+    let finalSupersetId: string | null = sId;
+    let finalSupersetType: string | null = ex.supersetType || (ex as any).superset_type || null;
+
+    if (sId) {
+      const count = supersetCounts.get(sId) || 0;
+      const positions = supersetPositions.get(sId) || [];
+      // Se ficou sozinho (apenas 1 item no grupo) ou não estão adjacentes: limpa
+      if (count < 2 || (positions.length === 2 && Math.abs(positions[0] - positions[1]) !== 1)) {
+        finalSupersetId = null;
+        finalSupersetType = null;
+      }
+    }
+
     rawDb.runSync(
       `INSERT INTO workout_exercises (
-         id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note, superset_id, superset_type
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         newId,
         workoutId,
@@ -1957,6 +2061,8 @@ export function saveWorkout(
         ex.repMax,
         ex.restS,
         ex.note || null,
+        finalSupersetId,
+        finalSupersetType,
       ]
     );
 
@@ -1983,6 +2089,8 @@ export function saveWorkout(
       saveWorkoutExerciseSets(newId, defaultSets);
     }
   }
+
+  cleanOrphanSupersets(workoutId);
 }
 
 /**
@@ -2008,6 +2116,243 @@ export function getAllExercisesForSelector(): {
      WHERE archived = 0 
      ORDER BY name ASC`
   );
+}
+
+/**
+ * Gera um identificador UUID v4 compatível com SQLite e padrões RFC4122.
+ */
+export function generateUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/**
+ * Limpa pares órfãos de Bi-set / SuperSet (quando um grupo possui menos de 2 exercícios).
+ * Também garante que, se dois exercícios compartilham superset_id na ficha mas não estão
+ * adjacentes, o agrupamento seja desfeito.
+ */
+export function cleanOrphanSupersets(workoutId?: string, sessionId?: string): void {
+  const rawDb = getExpoDb();
+
+  // 1. Limpeza em workout_exercises por contagem (< 2 itens)
+  if (workoutId) {
+    rawDb.runSync(
+      `UPDATE workout_exercises
+       SET superset_id = NULL, superset_type = NULL
+       WHERE workout_id = ? AND superset_id IS NOT NULL AND superset_id IN (
+         SELECT superset_id
+         FROM workout_exercises
+         WHERE workout_id = ? AND superset_id IS NOT NULL
+         GROUP BY superset_id
+         HAVING COUNT(*) < 2
+       )`,
+      [workoutId, workoutId]
+    );
+
+    // Valida também se os exercícios de cada par ainda estão adjacentes na ordem da ficha
+    const paired = rawDb.getAllSync<{ id: string; superset_id: string; position: number }>(
+      `SELECT id, superset_id, position
+       FROM workout_exercises
+       WHERE workout_id = ? AND superset_id IS NOT NULL
+       ORDER BY superset_id, position ASC`,
+      [workoutId]
+    );
+    const bySuperset = new Map<string, { id: string; position: number }[]>();
+    for (const row of paired) {
+      const list = bySuperset.get(row.superset_id) || [];
+      list.push(row);
+      bySuperset.set(row.superset_id, list);
+    }
+    for (const [sId, rows] of bySuperset.entries()) {
+      if (rows.length !== 2 || Math.abs(rows[0].position - rows[1].position) !== 1) {
+        rawDb.runSync(
+          `UPDATE workout_exercises SET superset_id = NULL, superset_type = NULL WHERE superset_id = ?`,
+          [sId]
+        );
+      }
+    }
+  } else {
+    rawDb.runSync(
+      `UPDATE workout_exercises
+       SET superset_id = NULL, superset_type = NULL
+       WHERE superset_id IS NOT NULL AND superset_id IN (
+         SELECT superset_id
+         FROM workout_exercises
+         WHERE superset_id IS NOT NULL
+         GROUP BY superset_id
+         HAVING COUNT(*) < 2
+       )`
+    );
+  }
+
+  // 2. Limpeza em session_exercises por contagem (< 2 itens)
+  if (sessionId) {
+    rawDb.runSync(
+      `UPDATE session_exercises
+       SET superset_id = NULL, superset_type = NULL
+       WHERE session_id = ? AND superset_id IS NOT NULL AND superset_id IN (
+         SELECT superset_id
+         FROM session_exercises
+         WHERE session_id = ? AND superset_id IS NOT NULL
+         GROUP BY superset_id
+         HAVING COUNT(*) < 2
+       )`,
+      [sessionId, sessionId]
+    );
+  } else {
+    rawDb.runSync(
+      `UPDATE session_exercises
+       SET superset_id = NULL, superset_type = NULL
+       WHERE superset_id IS NOT NULL AND superset_id IN (
+         SELECT superset_id
+         FROM session_exercises
+         WHERE superset_id IS NOT NULL
+         GROUP BY superset_id
+         HAVING COUNT(*) < 2
+       )`
+    );
+  }
+}
+
+/**
+ * Agrupa dois exercícios como Bi-set ou SuperSet no banco de dados.
+ * Gera um UUID compartilhado e garante que ambos fiquem adjacentes na ordem (Exercício B logo após o Exercício A).
+ * Suporta tanto workout_exercises quanto session_exercises.
+ *
+ * @param exerciseAId ID do 1º exercício do par (workout_exercises.id ou session_exercises.id ou exercise_id)
+ * @param exerciseBId ID do 2º exercício do par (workout_exercises.id ou session_exercises.id ou exercise_id)
+ * @param type 'biset' | 'superset'
+ * @returns O superset_id compartilhado gerado (UUID)
+ */
+export function linkExercisesPair(
+  exerciseAId: string,
+  exerciseBId: string,
+  type: SupersetType
+): string {
+  const rawDb = getExpoDb();
+
+  // Verifica se estão em workout_exercises
+  let isWorkout = true;
+  let rowA = rawDb.getAllSync<{ id: string; workout_id: string; position: number }>(
+    `SELECT id, workout_id, position FROM workout_exercises WHERE id = ? OR exercise_id = ? LIMIT 1`,
+    [exerciseAId, exerciseAId]
+  )[0];
+  let rowB = rawDb.getAllSync<{ id: string; workout_id: string; position: number }>(
+    `SELECT id, workout_id, position FROM workout_exercises WHERE id = ? OR exercise_id = ? LIMIT 1`,
+    [exerciseBId, exerciseBId]
+  )[0];
+
+  let parentId = rowA?.workout_id;
+
+  if (!rowA || !rowB || rowA.workout_id !== rowB.workout_id) {
+    // Tenta encontrar em session_exercises
+    const seA = rawDb.getAllSync<{ id: string; session_id: string; position: number }>(
+      `SELECT id, session_id, position FROM session_exercises WHERE id = ? OR exercise_id = ? LIMIT 1`,
+      [exerciseAId, exerciseAId]
+    )[0];
+    const seB = rawDb.getAllSync<{ id: string; session_id: string; position: number }>(
+      `SELECT id, session_id, position FROM session_exercises WHERE id = ? OR exercise_id = ? LIMIT 1`,
+      [exerciseBId, exerciseBId]
+    )[0];
+
+    if (seA && seB && seA.session_id === seB.session_id) {
+      isWorkout = false;
+      rowA = { id: seA.id, workout_id: seA.session_id, position: seA.position };
+      rowB = { id: seB.id, workout_id: seB.session_id, position: seB.position };
+      parentId = seA.session_id;
+    } else {
+      throw new Error('Exercícios não encontrados ou não pertencem ao mesmo treino/sessão.');
+    }
+  }
+
+  const table = isWorkout ? 'workout_exercises' : 'session_exercises';
+  const parentCol = isWorkout ? 'workout_id' : 'session_id';
+
+  // Busca todos os exercícios do treino/sessão ordenados pela posição atual
+  const allRows = rawDb.getAllSync<{ id: string; position: number }>(
+    `SELECT id, position FROM ${table} WHERE ${parentCol} = ? ORDER BY position ASC, id ASC`,
+    [parentId]
+  );
+
+  // Garante que o Exercício B fique imediatamente após o Exercício A na ordem
+  const items = [...allRows];
+  const idxB = items.findIndex((x) => x.id === rowB.id);
+  if (idxB >= 0) {
+    const [removedB] = items.splice(idxB, 1);
+    const newIdxA = items.findIndex((x) => x.id === rowA.id);
+    items.splice(newIdxA + 1, 0, removedB);
+  }
+
+  // Reindexa as posições contiguamente de 0 a N-1
+  for (let pos = 0; pos < items.length; pos++) {
+    rawDb.runSync(
+      `UPDATE ${table} SET position = ? WHERE id = ?`,
+      [pos, items[pos].id]
+    );
+  }
+
+  // Gera o UUID compartilhado
+  const supersetId = generateUUID();
+
+  // Aplica superset_id e superset_type aos dois exercícios
+  rawDb.runSync(
+    `UPDATE ${table} SET superset_id = ?, superset_type = ? WHERE id IN (?, ?)`,
+    [supersetId, type, rowA.id, rowB.id]
+  );
+
+  return supersetId;
+}
+
+/**
+ * Desvincula um par de Bi-set / SuperSet, limpando superset_id e superset_type.
+ *
+ * @param supersetId UUID compartilhado do par
+ */
+export function unlinkExercisePair(supersetId: string): void {
+  const rawDb = getExpoDb();
+  rawDb.runSync(
+    `UPDATE workout_exercises SET superset_id = NULL, superset_type = NULL WHERE superset_id = ?`,
+    [supersetId]
+  );
+  rawDb.runSync(
+    `UPDATE session_exercises SET superset_id = NULL, superset_type = NULL WHERE superset_id = ?`,
+    [supersetId]
+  );
+}
+
+/**
+ * Remove um exercício de um treino modelo e limpa automaticamente qualquer superset_id órfão remanescente.
+ */
+export function deleteWorkoutExercise(workoutExerciseId: string): void {
+  const rawDb = getExpoDb();
+  const row = rawDb.getAllSync<{ workoutId: string }>(
+    `SELECT workout_id AS workoutId FROM workout_exercises WHERE id = ?`,
+    [workoutExerciseId]
+  )[0];
+  rawDb.runSync(`DELETE FROM workout_exercises WHERE id = ?`, [workoutExerciseId]);
+  if (row) {
+    cleanOrphanSupersets(row.workoutId);
+  }
+}
+
+/**
+ * Reordena os exercícios de um treino de acordo com a lista ordenada de IDs e limpa supersets órfãos/quebrados.
+ */
+export function reorderWorkoutExercises(workoutId: string, orderedExerciseIds: string[]): void {
+  const rawDb = getExpoDb();
+  for (let pos = 0; pos < orderedExerciseIds.length; pos++) {
+    rawDb.runSync(
+      `UPDATE workout_exercises SET position = ? WHERE workout_id = ? AND (id = ? OR exercise_id = ?)`,
+      [pos, workoutId, orderedExerciseIds[pos], orderedExerciseIds[pos]]
+    );
+  }
+  cleanOrphanSupersets(workoutId);
 }
 
 

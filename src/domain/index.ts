@@ -32,4 +32,7 @@ export {
   canGeneratePR,
   isSetInVolume,
   defaultRestFor,
+  suggestPairType,
+  shouldSkipRestForPair,
 } from './sessionMath';
+export type { ExercisePairItemLike } from './sessionMath';

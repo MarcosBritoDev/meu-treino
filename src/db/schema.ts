@@ -77,6 +77,8 @@ export const workoutExercises = sqliteTable('workout_exercises', {
   repMax: integer('rep_max').notNull().default(12),
   restS: integer('rest_s').notNull().default(90),
   note: text('note'),
+  supersetId: text('superset_id'),
+  supersetType: text('superset_type').$type<'biset' | 'superset'>(),
 });
 
 /**
@@ -131,6 +133,8 @@ export const sessionExercises = sqliteTable('session_exercises', {
   restS: integer('rest_s').notNull().default(90),
   note: text('note'),
   isSessionOnly: integer('is_session_only', { mode: 'boolean' }).notNull().default(false),
+  supersetId: text('superset_id'),
+  supersetType: text('superset_type').$type<'biset' | 'superset'>(),
 });
 
 /**

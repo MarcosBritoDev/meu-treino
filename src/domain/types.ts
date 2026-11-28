@@ -31,9 +31,20 @@ export interface PRResult {
   isPrVolume: boolean;
 }
 
+export type SupersetType = 'biset' | 'superset';
+
+export interface SkipRestResult {
+  skip: boolean;
+  nextExerciseName?: string;
+}
+
 export interface WorkoutExerciseEstimate {
   targetSets: number;
   restS: number;
+  supersetId?: string | null;
+  superset_id?: string | null;
+  supersetType?: SupersetType | string | null;
+  superset_type?: SupersetType | string | null;
 }
 
 export interface WorkoutEstimateInput {
