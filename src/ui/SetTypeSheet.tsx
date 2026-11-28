@@ -15,7 +15,17 @@ import { triggerHaptic } from './haptics';
 import { formatWeight, Unit, SetType, canAddDropAtEnd } from '../domain/sessionMath';
 import { colors, fontFamilies, radii, spacing } from '../theme';
 
-export type SetTypeOptionKey = 'warmup' | 'normal' | 'rpe' | 'rir' | 'failure' | 'drop';
+export type SetTypeOptionKey =
+  | 'warmup'
+  | 'normal'
+  | 'rpe'
+  | 'rir'
+  | 'failure'
+  | 'drop'
+  | 'cluster'
+  | 'muscle_round'
+  | 'myo_reps'
+  | 'rest_pause';
 
 export interface SetTypeSheetProps {
   visible: boolean;
@@ -115,6 +125,53 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
       title: 'Drop',
       desc: dropDesc,
       disabled: !canDrop,
+    },
+  ];
+
+  const advancedOptions: Array<{
+    key: SetTypeOptionKey;
+    badge: string;
+    badgeBg: string;
+    badgeColor: string;
+    badgeBorder: string;
+    title: string;
+    desc: string;
+  }> = [
+    {
+      key: 'cluster',
+      badge: 'CL',
+      badgeBg: 'rgba(255, 122, 89, 0.12)',
+      badgeColor: colors.primary,
+      badgeBorder: 'rgba(255, 122, 89, 0.35)',
+      title: 'Cluster Set',
+      desc: 'Blocos curtos · 15s',
+    },
+    {
+      key: 'muscle_round',
+      badge: 'MR',
+      badgeBg: 'rgba(255, 122, 89, 0.15)',
+      badgeColor: colors.primary,
+      badgeBorder: 'rgba(255, 122, 89, 0.4)',
+      title: 'Muscle-Round',
+      desc: '6 × 4 reps · 10s',
+    },
+    {
+      key: 'myo_reps',
+      badge: 'MYO',
+      badgeBg: 'rgba(123, 201, 143, 0.15)',
+      badgeColor: colors.success,
+      badgeBorder: 'rgba(123, 201, 143, 0.4)',
+      title: 'Myo-Reps',
+      desc: 'Ativação + mini-séries',
+    },
+    {
+      key: 'rest_pause',
+      badge: 'RP',
+      badgeBg: 'rgba(255, 107, 107, 0.15)',
+      badgeColor: colors.error,
+      badgeBorder: 'rgba(255, 107, 107, 0.4)',
+      title: 'Rest-Pause',
+      desc: 'Falha + pausas curtas',
     },
   ];
 
@@ -228,6 +285,52 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
                   </Pressable>
                 );
               })}
+            </View>
+
+            {/* Seção Técnicas avançadas (grade 2x2, minHeight: 56) */}
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionHeaderTitle}>Técnicas avançadas</Text>
+            </View>
+
+            <View style={styles.grid}>
+              {advancedOptions.map((opt) => (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => handleSelect(opt.key)}
+                  style={({ pressed }) => [
+                    styles.optionCard,
+                    styles.advancedCard,
+                    { width: cardWidth },
+                    pressed && styles.optionCardPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${opt.title}, ${opt.desc}`}
+                  hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                >
+                  <View
+                    style={[
+                      styles.badge,
+                      {
+                        backgroundColor: opt.badgeBg,
+                        borderColor: opt.badgeBorder,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.badgeText, { color: opt.badgeColor }]}>
+                      {opt.badge}
+                    </Text>
+                  </View>
+
+                  <View style={styles.optionContent}>
+                    <Text style={styles.optionTitle} numberOfLines={1}>
+                      {opt.title}
+                    </Text>
+                    <Text style={styles.optionDesc} numberOfLines={2}>
+                      {opt.desc}
+                    </Text>
+                  </View>
+                </Pressable>
+              ))}
             </View>
           </View>
         </View>
@@ -352,5 +455,17 @@ const styles = StyleSheet.create({
   },
   optionDescDisabled: {
     color: colors.textMuted,
+  },
+  sectionHeader: {
+    marginTop: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  sectionHeaderTitle: {
+    fontSize: 13,
+    fontFamily: fontFamilies.dmSansMedium,
+    color: colors.onSurfaceVariant,
+  },
+  advancedCard: {
+    minHeight: 56,
   },
 });

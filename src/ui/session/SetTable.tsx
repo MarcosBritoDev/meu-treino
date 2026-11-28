@@ -33,6 +33,21 @@ import {
   getSetDisplayLabel,
   canPerformSetAction,
 } from '../../domain/sessionMath';
+import {
+  isMicroPauseTechnique,
+  parseTechniqueConfig,
+  parseSubReps,
+  sumSubReps,
+  shouldStopMyoReps,
+  ClusterConfig,
+  MuscleRoundConfig,
+  MyoRepsConfig,
+  RestPauseConfig,
+  DEFAULT_CLUSTER_CONFIG,
+  DEFAULT_MUSCLE_ROUND_CONFIG,
+  DEFAULT_MYO_REPS_CONFIG,
+  DEFAULT_REST_PAUSE_CONFIG,
+} from '../../domain/techniqueMath';
 import { triggerHaptic } from '../haptics';
 
 export interface SetVM {
@@ -72,6 +87,10 @@ export interface SetVM {
   dropPercent?: number | null;
   manual_weight?: boolean;
   manualWeight?: boolean;
+  technique_config?: string | null;
+  techniqueConfig?: string | null;
+  sub_reps?: string | null;
+  subReps?: string | null;
 }
 
 export interface PreviousVM {
@@ -112,6 +131,7 @@ export interface SetTableProps {
   onAddSet?: () => void;
   onSwapExercise?: () => void;
   onOpenExerciseOptions?: () => void;
+  onUpdateSubReps?: (setId: string, subReps: number[], isCompleteAll: boolean) => void;
 }
 
 export function SetTable(p: SetTableProps) {
@@ -158,8 +178,9 @@ export function SetTable(p: SetTableProps) {
             const refName = refExerciseId
               ? p.refExerciseName?.(refExerciseId)
               : undefined;
+            const isAdvanced = isMicroPauseTechnique(setType);
             const rawEffort =
-              setType === 'normal' || setType === 'drop' || (!setType && !set.isWarmup && !set.isFailure)
+              setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
                 ? formatTarget(set, p.unit, refName)
                 : '';
             const effort = rawEffort.replace(/\s*da anterior$/i, '');
@@ -185,6 +206,10 @@ export function SetTable(p: SetTableProps) {
                         setType === 'warmup' && s.badgeWarmup,
                         setType === 'failure' && s.badgeFailure,
                         setType === 'drop' && s.badgeDrop,
+                        setType === 'cluster' && s.badgeCluster,
+                        setType === 'muscle_round' && s.badgeMuscleRound,
+                        setType === 'myo_reps' && s.badgeMyoReps,
+                        setType === 'rest_pause' && s.badgeRestPause,
                         (setType === 'normal' || (!setType && !set.isWarmup)) &&
                           s.badgeNormal,
                       ]}
@@ -195,6 +220,10 @@ export function SetTable(p: SetTableProps) {
                           setType === 'warmup' && s.badgeTextWarmup,
                           setType === 'failure' && s.badgeTextFailure,
                           setType === 'drop' && s.badgeTextDrop,
+                          setType === 'cluster' && s.badgeTextCluster,
+                          setType === 'muscle_round' && s.badgeTextMuscleRound,
+                          setType === 'myo_reps' && s.badgeTextMyoReps,
+                          setType === 'rest_pause' && s.badgeTextRestPause,
                           (setType === 'normal' || (!setType && !set.isWarmup)) &&
                             s.badgeTextNormal,
                         ]}
@@ -467,6 +496,7 @@ export function SetTable(p: SetTableProps) {
               onActiveChange={p.onActiveChange}
               onOpenMenu={p.onOpenMenu}
               refExerciseName={p.refExerciseName}
+              onUpdateSubReps={p.onUpdateSubReps}
             />
           );
         })}
@@ -488,7 +518,287 @@ interface SetRowProps {
   onActiveChange?: (setId: string, field: 'weight' | 'reps', value: any) => void;
   onOpenMenu?: (id: string) => void;
   refExerciseName?: (refExId: string) => string | undefined;
+  onUpdateSubReps?: (setId: string, subReps: number[], isCompleteAll: boolean) => void;
 }
+
+interface MicroPillsStripProps {
+  set: SetVM;
+  setType: string;
+  subReps: number[];
+  onUpdateSubReps?: (setId: string, subReps: number[], isCompleteAll: boolean) => void;
+  onToggle?: (id: string) => void;
+  onOpenAdjustModal: (blockIndex: number, currentVal: number) => void;
+}
+
+const MicroPillsStrip: React.FC<MicroPillsStripProps> = ({
+  set,
+  setType,
+  subReps,
+  onUpdateSubReps,
+  onOpenAdjustModal,
+}) => {
+  const rawCfg = set.technique_config ?? set.techniqueConfig;
+
+  if (setType === 'cluster') {
+    const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg) || DEFAULT_CLUSTER_CONFIG;
+    const blocks = cfg.blocks || 4;
+    const targetReps = cfg.block_reps || 2;
+    const pillIndices = Array.from({ length: blocks }, (_, i) => i);
+
+    return (
+      <View style={s.pillsStrip}>
+        {pillIndices.map((idx) => {
+          const isDone = idx < subReps.length;
+          const isNext = idx === subReps.length;
+          const repsVal = isDone ? subReps[idx] : targetReps;
+
+          return (
+            <Pressable
+              key={idx}
+              onPress={() => {
+                triggerHaptic('light');
+                if (isDone) {
+                  onOpenAdjustModal(idx, subReps[idx]);
+                } else if (isNext) {
+                  const newSub = [...subReps, targetReps];
+                  const isComplete = newSub.length >= blocks;
+                  onUpdateSubReps?.(set.id, newSub, isComplete);
+                }
+              }}
+              style={[
+                s.pillBase,
+                isDone && s.pillDone,
+                isNext && s.pillNext,
+                !isDone && !isNext && s.pillUpcoming,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Bloco ${idx + 1}: ${repsVal} reps ${isDone ? 'concluído' : isNext ? 'próximo' : 'pendente'}`}
+            >
+              <Text
+                style={[
+                  s.pillText,
+                  isDone && s.pillTextDone,
+                  isNext && s.pillTextNext,
+                  !isDone && !isNext && s.pillTextUpcoming,
+                ]}
+              >
+                {repsVal}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
+
+  if (setType === 'muscle_round') {
+    const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg) || DEFAULT_MUSCLE_ROUND_CONFIG;
+    const blocks = cfg.blocks || 6;
+    const targetReps = cfg.block_reps || 4;
+    const pillIndices = Array.from({ length: blocks }, (_, i) => i);
+
+    return (
+      <View style={s.pillsStrip}>
+        {pillIndices.map((idx) => {
+          const isDone = idx < subReps.length;
+          const isNext = idx === subReps.length;
+          const repsVal = isDone ? subReps[idx] : targetReps;
+
+          return (
+            <Pressable
+              key={idx}
+              onPress={() => {
+                triggerHaptic('light');
+                if (isDone) {
+                  onOpenAdjustModal(idx, subReps[idx]);
+                } else if (isNext) {
+                  const newSub = [...subReps, targetReps];
+                  const isComplete = newSub.length >= blocks;
+                  onUpdateSubReps?.(set.id, newSub, isComplete);
+                }
+              }}
+              style={[
+                s.pillBase,
+                isDone && s.pillDone,
+                isNext && s.pillNext,
+                !isDone && !isNext && s.pillUpcoming,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Bloco ${idx + 1}: ${repsVal} reps ${isDone ? 'concluído' : isNext ? 'próximo' : 'pendente'}`}
+            >
+              <Text
+                style={[
+                  s.pillText,
+                  isDone && s.pillTextDone,
+                  isNext && s.pillTextNext,
+                  !isDone && !isNext && s.pillTextUpcoming,
+                ]}
+              >
+                {repsVal}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
+
+  if (setType === 'myo_reps') {
+    const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg) || DEFAULT_MYO_REPS_CONFIG;
+    const hasActivation = subReps.length > 0;
+    const isStopped = shouldStopMyoReps(cfg, subReps);
+    const canAddMini = hasActivation && !isStopped && subReps.length < cfg.max_mini_sets + 1;
+
+    return (
+      <View style={s.pillsStrip}>
+        {/* Pílula de ativação */}
+        <Pressable
+          onPress={() => {
+            triggerHaptic('light');
+            if (hasActivation) {
+              onOpenAdjustModal(0, subReps[0]);
+            } else {
+              const defaultAtiv = Math.round((cfg.activation_min + cfg.activation_max) / 2) || 15;
+              onUpdateSubReps?.(set.id, [defaultAtiv], false);
+            }
+          }}
+          style={[
+            s.pillBase,
+            s.pillWide,
+            hasActivation ? s.pillDone : s.pillNext,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={hasActivation ? `Ativação: ${subReps[0]} reps` : `Ativação ${cfg.activation_min} a ${cfg.activation_max} reps`}
+        >
+          <Text style={[s.pillText, hasActivation ? s.pillTextDone : s.pillTextNext]}>
+            {hasActivation ? `Ativ: ${subReps[0]}` : `Ativ: ${cfg.activation_min}–${cfg.activation_max}`}
+          </Text>
+        </Pressable>
+
+        {/* Mini-séries concluídas */}
+        {subReps.slice(1).map((reps, miniIdx) => (
+          <Pressable
+            key={miniIdx + 1}
+            onPress={() => {
+              triggerHaptic('light');
+              onOpenAdjustModal(miniIdx + 1, reps);
+            }}
+            style={[s.pillBase, s.pillDone]}
+            accessibilityRole="button"
+            accessibilityLabel={`Mini-série ${miniIdx + 1}: ${reps} reps`}
+          >
+            <Text style={[s.pillText, s.pillTextDone]}>{reps}</Text>
+          </Pressable>
+        ))}
+
+        {/* Próxima mini-série se ativa */}
+        {canAddMini && (
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              const newSub = [...subReps, cfg.mini_target_reps];
+              const stopped = shouldStopMyoReps(cfg, newSub);
+              const isComplete = stopped || newSub.length >= cfg.max_mini_sets + 1;
+              onUpdateSubReps?.(set.id, newSub, isComplete);
+            }}
+            style={[s.pillBase, s.pillNext]}
+            accessibilityRole="button"
+            accessibilityLabel={`Nova mini-série meta ${cfg.mini_target_reps} reps`}
+          >
+            <Text style={[s.pillText, s.pillTextNext]}>+{cfg.mini_target_reps}</Text>
+          </Pressable>
+        )}
+
+        {/* Tag indicativa se parou pelo critério de parada */}
+        {isStopped && (
+          <View style={s.stoppedNotice}>
+            <Text style={s.stoppedNoticeText}>Fim: mínimo não atingido</Text>
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  if (setType === 'rest_pause') {
+    const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawCfg) || DEFAULT_REST_PAUSE_CONFIG;
+    const pauses = cfg.pauses || 2;
+    const totalBlocks = 1 + pauses;
+    const hasBase = subReps.length > 0;
+
+    return (
+      <View style={s.pillsStrip}>
+        {/* Pílula Base */}
+        <Pressable
+          onPress={() => {
+            triggerHaptic('light');
+            if (hasBase) {
+              onOpenAdjustModal(0, subReps[0]);
+            } else {
+              const baseReps = set.reps && set.reps > 0 ? set.reps : 8;
+              onUpdateSubReps?.(set.id, [baseReps], false);
+            }
+          }}
+          style={[
+            s.pillBase,
+            s.pillWide,
+            hasBase ? s.pillDone : s.pillNext,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={hasBase ? `Série base: ${subReps[0]} reps` : `Série base até a falha`}
+        >
+          <Text style={[s.pillText, hasBase ? s.pillTextDone : s.pillTextNext]}>
+            {hasBase ? `Base: ${subReps[0]}` : `Base: Falha`}
+          </Text>
+        </Pressable>
+
+        {/* Blocos RP */}
+        {Array.from({ length: pauses }, (_, pIdx) => {
+          const blockIdx = pIdx + 1;
+          const isDone = blockIdx < subReps.length;
+          const isNext = blockIdx === subReps.length;
+          const repsVal = isDone ? subReps[blockIdx] : 3;
+
+          return (
+            <Pressable
+              key={blockIdx}
+              onPress={() => {
+                triggerHaptic('light');
+                if (isDone) {
+                  onOpenAdjustModal(blockIdx, subReps[blockIdx]);
+                } else if (isNext) {
+                  const newSub = [...subReps, 3];
+                  const isComplete = newSub.length >= totalBlocks;
+                  onUpdateSubReps?.(set.id, newSub, isComplete);
+                }
+              }}
+              style={[
+                s.pillBase,
+                isDone && s.pillDone,
+                isNext && s.pillNext,
+                !isDone && !isNext && s.pillUpcoming,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Rest-Pause ${pIdx + 1}: ${repsVal} reps`}
+            >
+              <Text
+                style={[
+                  s.pillText,
+                  isDone && s.pillTextDone,
+                  isNext && s.pillTextNext,
+                  !isDone && !isNext && s.pillTextUpcoming,
+                ]}
+              >
+                {isDone ? repsVal : `RP ${pIdx + 1}`}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
+
+  return null;
+};
 
 const SetRow = memo(function SetRow({
   set,
@@ -501,9 +811,12 @@ const SetRow = memo(function SetRow({
   onEditReps,
   onActiveChange,
   refExerciseName,
+  onUpdateSubReps,
 }: SetRowProps) {
   const [isWeightFocused, setIsWeightFocused] = useState(false);
   const [isRepsFocused, setIsRepsFocused] = useState(false);
+  const [adjustPillModal, setAdjustPillModal] = useState<{ index: number; val: number } | null>(null);
+  const [adjustPillVal, setAdjustPillVal] = useState<number>(4);
   const repsInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
 
   const done = state === 'done';
@@ -522,11 +835,12 @@ const SetRow = memo(function SetRow({
       : '—';
 
   // 2. Meta: formatRepsTarget e esforço
+  const isAdvanced = isMicroPauseTechnique(setType);
   const repsTarget = formatRepsTarget(set);
   const refExerciseId = set.effortRefExerciseId ?? set.effort_ref_exercise_id;
   const refName = refExerciseId ? refExerciseName?.(refExerciseId) : undefined;
   const rawEffort =
-    setType === 'normal' || setType === 'drop' || (!setType && !set.isWarmup && !set.isFailure)
+    setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
       ? (setType === 'drop' ? formatTarget(set, unit, refName) : formatEffort(set, unit, refName))
       : '';
   const effort = rawEffort.replace(/\s*da anterior$/i, '');
@@ -534,136 +848,241 @@ const SetRow = memo(function SetRow({
   const isManualDrop = setType === 'drop' && Boolean(set.manual_weight || (set as any).manualWeight);
   const rawWeight = set.weightKg ?? (set as any).weight;
   const displayWeight = rawWeight !== null && rawWeight !== undefined ? formatWeight(rawWeight, unit) : '';
-  const displayReps = set.reps !== null && set.reps !== undefined ? String(set.reps) : '';
+
+  const subReps = parseSubReps(set.sub_reps ?? set.subReps);
+  const totalSubReps = sumSubReps(subReps);
+  const displayReps =
+    isAdvanced && subReps.length > 0
+      ? String(totalSubReps)
+      : set.reps !== null && set.reps !== undefined
+      ? String(set.reps)
+      : '';
 
   return (
-    <View style={[s.activeRow, done && s.activeRowDone, current && s.activeRowCurrent]}>
-      {/* 1. SÉRIE BADGE */}
-      <View style={s.activeColSerie}>
-        <View
-          style={[
-            s.previewBadgeBase,
-            setType === 'warmup' && s.badgeWarmup,
-            setType === 'failure' && s.badgeFailure,
-            setType === 'drop' && s.badgeDrop,
-            (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeNormal,
-          ]}
-        >
-          <Text
+    <View style={[s.activeSetBlock, done && s.activeSetBlockDone, current && s.activeSetBlockCurrent]}>
+      <View style={[s.activeRow, done && s.activeRowDone, current && s.activeRowCurrent]}>
+        {/* 1. SÉRIE BADGE */}
+        <View style={s.activeColSerie}>
+          <View
             style={[
-              s.previewBadgeText,
-              setType === 'warmup' && s.badgeTextWarmup,
-              setType === 'failure' && s.badgeTextFailure,
-              setType === 'drop' && s.badgeTextDrop,
-              (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeTextNormal,
+              s.previewBadgeBase,
+              setType === 'warmup' && s.badgeWarmup,
+              setType === 'failure' && s.badgeFailure,
+              setType === 'drop' && s.badgeDrop,
+              setType === 'cluster' && s.badgeCluster,
+              setType === 'muscle_round' && s.badgeMuscleRound,
+              setType === 'myo_reps' && s.badgeMyoReps,
+              setType === 'rest_pause' && s.badgeRestPause,
+              (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeNormal,
             ]}
           >
-            {label}
+            <Text
+              style={[
+                s.previewBadgeText,
+                setType === 'warmup' && s.badgeTextWarmup,
+                setType === 'failure' && s.badgeTextFailure,
+                setType === 'drop' && s.badgeTextDrop,
+                setType === 'cluster' && s.badgeTextCluster,
+                setType === 'muscle_round' && s.badgeTextMuscleRound,
+                setType === 'myo_reps' && s.badgeTextMyoReps,
+                setType === 'rest_pause' && s.badgeTextRestPause,
+                (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeTextNormal,
+              ]}
+            >
+              {label}
+            </Text>
+          </View>
+          {Boolean(set.is_session_only) && (
+            <Text style={s.sessionOnlyTag}>sessão</Text>
+          )}
+          {Boolean(set.isPr) && (
+            <View style={s.prDot} accessibilityLabel="Novo recorde">
+              <Trophy size={9} color="#000000" strokeWidth={2.6} />
+            </View>
+          )}
+        </View>
+
+        {/* 2. META E ANTERIOR */}
+        <View style={s.activeColMeta}>
+          <Text style={s.activeStatPrimary} numberOfLines={1} ellipsizeMode="tail">
+            {repsTarget}
+            {Boolean(effort) && (
+              <Text style={s.metaEffortInline}>{` • ${effort}`}</Text>
+            )}
+          </Text>
+          <Text
+            style={[s.activeStatPrev, prevText === '—' && s.statEmptyText]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
           </Text>
         </View>
-        {Boolean(set.is_session_only) && (
-          <Text style={s.sessionOnlyTag}>sessão</Text>
-        )}
-        {Boolean(set.isPr) && (
-          <View style={s.prDot} accessibilityLabel="Novo recorde">
-            <Trophy size={9} color="#000000" strokeWidth={2.6} />
-          </View>
-        )}
+
+        {/* 3. CARGA (kg ou lb) */}
+        <View style={s.activeColWeight}>
+          <TextInput
+            value={displayWeight === '—' ? '' : displayWeight}
+            onChangeText={(val) => onActiveChange?.(set.id, 'weight', val)}
+            onFocus={() => {
+              setIsWeightFocused(true);
+              onEditWeight?.(set.id);
+            }}
+            onBlur={() => setIsWeightFocused(false)}
+            placeholder="0"
+            placeholderTextColor="#7D746B"
+            keyboardType="decimal-pad"
+            returnKeyType="next"
+            onSubmitEditing={() => repsInputRef.current?.focus()}
+            selectTextOnFocus
+            style={[
+              s.activeBoxInput,
+              isWeightFocused && s.activeBoxInputFocused,
+              done && s.activeBoxInputDone,
+              isManualDrop && s.activeBoxInputManualDrop,
+            ]}
+            accessibilityLabel={`Carga ${displayWeight} ${unit}`}
+          />
+        </View>
+
+        {/* 4. REPS */}
+        <View style={s.activeColReps}>
+          <TextInput
+            ref={repsInputRef}
+            value={displayReps}
+            onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
+            onFocus={() => {
+              setIsRepsFocused(true);
+              onEditReps?.(set.id);
+            }}
+            onBlur={() => setIsRepsFocused(false)}
+            placeholder="0"
+            placeholderTextColor="#7D746B"
+            keyboardType="numeric"
+            returnKeyType="done"
+            selectTextOnFocus
+            style={[
+              s.activeBoxInput,
+              isRepsFocused && s.activeBoxInputFocused,
+              done && s.activeBoxInputDone,
+            ]}
+            accessibilityLabel={`${displayReps} repetições`}
+          />
+        </View>
+
+        {/* 5. CHECKMARK (Touch target >= 48dp) */}
+        <View style={s.activeColCheck}>
+          <Pressable
+            style={({ pressed }) => [
+              s.checkPressable,
+              pressed && { opacity: 0.75 },
+            ]}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+            onPress={() => {
+              triggerHaptic('medium');
+              onToggle?.(set.id);
+            }}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: done }}
+            accessibilityLabel={done ? `Desmarcar série ${label}` : `Concluir série ${label}`}
+          >
+            <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
+              <Check
+                size={17}
+                color={done ? '#1A1715' : '#7D746B'}
+                strokeWidth={done ? 3 : 2.2}
+              />
+            </View>
+          </Pressable>
+        </View>
       </View>
 
-      {/* 2. META E ANTERIOR */}
-      <View style={s.activeColMeta}>
-        <Text style={s.activeStatPrimary} numberOfLines={1} ellipsizeMode="tail">
-          {repsTarget}
-          {Boolean(effort) && (
-            <Text style={s.metaEffortInline}>{` • ${effort}`}</Text>
-          )}
-        </Text>
-        <Text
-          style={[s.activeStatPrev, prevText === '—' && s.statEmptyText]}
-          numberOfLines={1}
-          ellipsizeMode="tail"
-        >
-          {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
-        </Text>
-      </View>
-
-      {/* 3. CARGA (kg ou lb) */}
-      <View style={s.activeColWeight}>
-        <TextInput
-          value={displayWeight === '—' ? '' : displayWeight}
-          onChangeText={(val) => onActiveChange?.(set.id, 'weight', val)}
-          onFocus={() => {
-            setIsWeightFocused(true);
-            onEditWeight?.(set.id);
+      {/* Faixa compacta de micro-blocos */}
+      {isAdvanced && (
+        <MicroPillsStrip
+          set={set}
+          setType={setType}
+          subReps={subReps}
+          onUpdateSubReps={onUpdateSubReps}
+          onToggle={onToggle}
+          onOpenAdjustModal={(blockIdx, val) => {
+            setAdjustPillModal({ index: blockIdx, val });
+            setAdjustPillVal(val);
           }}
-          onBlur={() => setIsWeightFocused(false)}
-          placeholder="0"
-          placeholderTextColor="#7D746B"
-          keyboardType="decimal-pad"
-          returnKeyType="next"
-          onSubmitEditing={() => repsInputRef.current?.focus()}
-          selectTextOnFocus
-          style={[
-            s.activeBoxInput,
-            isWeightFocused && s.activeBoxInputFocused,
-            done && s.activeBoxInputDone,
-            isManualDrop && s.activeBoxInputManualDrop,
-          ]}
-          accessibilityLabel={`Carga ${displayWeight} ${unit}`}
         />
-      </View>
+      )}
 
-      {/* 4. REPS */}
-      <View style={s.activeColReps}>
-        <TextInput
-          ref={repsInputRef}
-          value={displayReps}
-          onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
-          onFocus={() => {
-            setIsRepsFocused(true);
-            onEditReps?.(set.id);
-          }}
-          onBlur={() => setIsRepsFocused(false)}
-          placeholder="0"
-          placeholderTextColor="#7D746B"
-          keyboardType="numeric"
-          returnKeyType="done"
-          selectTextOnFocus
-          style={[
-            s.activeBoxInput,
-            isRepsFocused && s.activeBoxInputFocused,
-            done && s.activeBoxInputDone,
-          ]}
-          accessibilityLabel={`${displayReps} repetições`}
-        />
-      </View>
-
-      {/* 5. CHECKMARK (Touch target >= 48dp) */}
-      <View style={s.activeColCheck}>
-        <Pressable
-          style={({ pressed }) => [
-            s.checkPressable,
-            pressed && { opacity: 0.75 },
-          ]}
-          hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-          onPress={() => {
-            triggerHaptic('medium');
-            onToggle?.(set.id);
-          }}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: done }}
-          accessibilityLabel={done ? `Desmarcar série ${label}` : `Concluir série ${label}`}
+      {/* Modal de ajuste rápido de reps do micro-bloco */}
+      {adjustPillModal !== null && (
+        <Modal
+          transparent
+          visible={adjustPillModal !== null}
+          animationType="fade"
+          onRequestClose={() => setAdjustPillModal(null)}
         >
-          <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
-            <Check
-              size={17}
-              color={done ? '#1A1715' : '#7D746B'}
-              strokeWidth={done ? 3 : 2.2}
-            />
-          </View>
-        </Pressable>
-      </View>
+          <Pressable
+            style={s.menuModalOverlay}
+            onPress={() => setAdjustPillModal(null)}
+          >
+            <Pressable style={s.adjustModalContent} onPress={(e) => e.stopPropagation()}>
+              <Text style={s.adjustModalTitle}>
+                Ajustar reps do bloco {adjustPillModal.index + 1}
+              </Text>
+              <View style={s.adjustControlsRow}>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    setAdjustPillVal((v) => Math.max(1, v - 1));
+                  }}
+                  style={s.adjustStepperBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Diminuir repetições"
+                >
+                  <Text style={s.adjustStepperBtnText}>−</Text>
+                </Pressable>
+                <Text style={s.adjustValText}>{adjustPillVal}</Text>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    setAdjustPillVal((v) => v + 1);
+                  }}
+                  style={s.adjustStepperBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Aumentar repetições"
+                >
+                  <Text style={s.adjustStepperBtnText}>+</Text>
+                </Pressable>
+              </View>
+              <View style={s.adjustActionsRow}>
+                <Pressable
+                  onPress={() => setAdjustPillModal(null)}
+                  style={s.adjustCancelBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancelar"
+                >
+                  <Text style={s.adjustCancelText}>Cancelar</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    if (adjustPillModal) {
+                      const updated = [...subReps];
+                      updated[adjustPillModal.index] = adjustPillVal;
+                      onUpdateSubReps?.(set.id, updated, false);
+                    }
+                    setAdjustPillModal(null);
+                  }}
+                  style={s.adjustConfirmBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Salvar repetições"
+                >
+                  <Text style={s.adjustConfirmText}>Salvar</Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
     </View>
   );
 });
@@ -747,6 +1166,30 @@ const s = StyleSheet.create({
   },
   badgeTextDrop: {
     color: '#C084FC',
+  },
+  badgeCluster: {
+    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+  },
+  badgeTextCluster: {
+    color: '#FF7A59',
+  },
+  badgeMuscleRound: {
+    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+  },
+  badgeTextMuscleRound: {
+    color: '#FF7A59',
+  },
+  badgeMyoReps: {
+    backgroundColor: 'rgba(123, 201, 143, 0.15)',
+  },
+  badgeTextMyoReps: {
+    color: '#7BC98F',
+  },
+  badgeRestPause: {
+    backgroundColor: 'rgba(255, 107, 107, 0.15)',
+  },
+  badgeTextRestPause: {
+    color: '#FF6B6B',
   },
   badgeNormal: {
     backgroundColor: '#2D2925',
@@ -993,5 +1436,174 @@ const s = StyleSheet.create({
     backgroundColor: '#FFC46B',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  // --------------------------------------------------------------------------
+  // Bloco de Série com Faixa de Micro-Blocos
+  // --------------------------------------------------------------------------
+  activeSetBlock: {
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  activeSetBlockDone: {
+    opacity: 0.9,
+  },
+  activeSetBlockCurrent: {
+    borderLeftWidth: 3,
+    borderLeftColor: '#FF7A59',
+    backgroundColor: 'rgba(255, 122, 89, 0.04)',
+  },
+  pillsStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  pillBase: {
+    minWidth: 40,
+    height: 34,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillWide: {
+    minWidth: 72,
+    paddingHorizontal: 10,
+  },
+  pillText: {
+    fontFamily: F.numberBold,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+  },
+  pillDone: {
+    backgroundColor: '#7BC98F',
+  },
+  pillTextDone: {
+    color: '#1A1715',
+    fontFamily: F.numberBold,
+    fontWeight: '700',
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  pillNext: {
+    backgroundColor: '#2D2925',
+    borderWidth: 1.5,
+    borderColor: '#FF7A59',
+  },
+  pillTextNext: {
+    color: '#FF7A59',
+    fontFamily: F.numberBold,
+    fontWeight: '700',
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  pillUpcoming: {
+    backgroundColor: '#23201D',
+    borderWidth: 1,
+    borderColor: '#38332F',
+  },
+  pillTextUpcoming: {
+    color: '#7D746B',
+    fontFamily: F.number,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  stoppedNotice: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255, 107, 107, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 107, 0.3)',
+  },
+  stoppedNoticeText: {
+    fontSize: 11,
+    fontFamily: F.body,
+    color: '#FF6B6B',
+  },
+
+  // Modal de ajuste de reps do micro-bloco
+  adjustModalContent: {
+    width: 260,
+    backgroundColor: '#23201D',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#38332F',
+    padding: 16,
+    alignItems: 'center',
+  },
+  adjustModalTitle: {
+    fontSize: 14,
+    fontFamily: F.bodyMedium,
+    color: '#F5EFE8',
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  adjustControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    marginBottom: 20,
+  },
+  adjustStepperBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#2D2925',
+    borderWidth: 1,
+    borderColor: '#38332F',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adjustStepperBtnText: {
+    fontSize: 22,
+    fontFamily: F.numberBold,
+    color: '#F5EFE8',
+    lineHeight: 24,
+  },
+  adjustValText: {
+    minWidth: 48,
+    textAlign: 'center',
+    fontSize: 24,
+    fontFamily: F.numberBold,
+    color: '#FF7A59',
+    fontVariant: ['tabular-nums'],
+  },
+  adjustActionsRow: {
+    flexDirection: 'row',
+    gap: 12,
+    width: '100%',
+  },
+  adjustCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#2D2925',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adjustCancelText: {
+    fontSize: 13,
+    fontFamily: F.bodyMedium,
+    color: '#B7ADA3',
+  },
+  adjustConfirmBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FF7A59',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adjustConfirmText: {
+    fontSize: 13,
+    fontFamily: F.bodyMedium,
+    color: '#1A1715',
+    fontWeight: '700',
   },
 });

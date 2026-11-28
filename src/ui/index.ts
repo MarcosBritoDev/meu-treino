@@ -21,6 +21,7 @@ export * from './MuscleIcon';
 export * from './EquipmentPickerSheet';
 export * from './MusclePickerSheet';
 export * from './DateRangePickerSheet';
+export * from './CombinePairSheet';
 export * from './ExerciseCard';
 export * from './session/SetTable';
 export * from './illustrations/EmptySearchIllustration';

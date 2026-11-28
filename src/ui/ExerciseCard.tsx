@@ -20,9 +20,11 @@ import {
   ArrowDown,
   X,
   Calculator,
+  Layers,
+  Unlink,
 } from 'lucide-react-native';
 import { SetTable, SetVM, SetMenuAction } from './session/SetTable';
-import { Unit, formatRestShort } from '../domain/sessionMath';
+import { Unit, formatRestShort, SupersetType } from '../domain';
 import { triggerHaptic } from './haptics';
 
 export interface ExerciseCardProps {
@@ -36,6 +38,8 @@ export interface ExerciseCardProps {
     defaultRestS?: number | null;
     note?: string | null;
     sets?: SetVM[] | any[];
+    supersetId?: string | null;
+    supersetType?: SupersetType | null;
   };
   mode?: 'preview' | 'active';
   unit?: Unit;
@@ -60,6 +64,16 @@ export interface ExerciseCardProps {
   onToggleComplete?: (exerciseId: string, set: SetVM) => void;
   onToggleAllComplete?: (exerciseId: string) => void;
   onActiveChange?: (exerciseId: string, setId: string, field: string, value: any) => void;
+  onUpdateSubReps?: (exerciseId: string, setId: string, subReps: number[], isCompleteAll: boolean) => void;
+  // Bi-set / SuperSet props
+  isPaired?: boolean;
+  pairPosition?: 'first' | 'second' | 'none';
+  pairType?: SupersetType | null;
+  canCombineWithNext?: boolean;
+  onCombineWithNext?: (exerciseId: string) => void;
+  onSwitchPairType?: (exerciseId: string) => void;
+  onUnlinkPair?: (exerciseId: string) => void;
+  onPairBadgePress?: (exerciseId: string) => void;
 }
 
 export const ExerciseCard: React.FC<ExerciseCardProps> = ({
@@ -87,6 +101,15 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   onToggleComplete,
   onToggleAllComplete,
   onActiveChange,
+  onUpdateSubReps,
+  isPaired = false,
+  pairPosition = 'none',
+  pairType = null,
+  canCombineWithNext = false,
+  onCombineWithNext,
+  onSwitchPairType,
+  onUnlinkPair,
+  onPairBadgePress,
 }) => {
   const [exerciseMenuVisible, setExerciseMenuVisible] = useState(false);
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
@@ -145,8 +168,59 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
         styles.cardContainer,
         !isExpanded && styles.cardContainerCollapsed,
         !isExpanded && isAllCompleted && styles.cardContainerComplete,
+        isPaired && [
+          styles.cardContainerPaired,
+          pairType === 'superset' ? styles.cardContainerSuper : styles.cardContainerBi,
+          pairPosition === 'first' && styles.cardContainerPairFirst,
+          pairPosition === 'second' && styles.cardContainerPairSecond,
+        ],
       ]}
     >
+      {/* SELO / CABEÇALHO COMPACTO NO TOPO DO PAR (EXERCÍCIO A) */}
+      {isPaired && pairPosition === 'first' && (
+        <View style={styles.pairHeaderBanner}>
+          <View style={styles.pairHeaderLeft}>
+            <View
+              style={[
+                styles.pairBadgePill,
+                pairType === 'superset' ? styles.pairBadgePillSuper : styles.pairBadgePillBi,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.pairBadgePillText,
+                  pairType === 'superset' ? styles.pairBadgePillTextSuper : styles.pairBadgePillTextBi,
+                ]}
+              >
+                {pairType === 'superset' ? 'SuperSet' : 'Bi-set'}
+              </Text>
+            </View>
+            <Text style={styles.pairBadgeSubtitle}>
+              {pairType === 'superset' ? 'músculos opostos' : 'mesmo músculo'}
+            </Text>
+          </View>
+
+          {mode === 'preview' && (
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                if (onPairBadgePress) {
+                  onPairBadgePress(exercise.id);
+                } else if (onSwitchPairType) {
+                  onSwitchPairType(exercise.id);
+                }
+              }}
+              style={({ pressed }) => [styles.pairQuickActionBtn, pressed && { opacity: 0.7 }]}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Gerenciar ${pairType === 'superset' ? 'SuperSet' : 'Bi-set'}`}
+            >
+              <Text style={styles.pairQuickActionText}>Trocar / Desvincular</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
       {/* 1. CABEÇALHO DO CARD */}
       <View style={styles.headerRow}>
         <Pressable
@@ -245,6 +319,9 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             onEditWeight={(setId) => onActiveChange?.(exercise.id, setId, 'weight', null)}
             onEditReps={(setId) => onActiveChange?.(exercise.id, setId, 'reps', null)}
             onActiveChange={(setId, field, val) => onActiveChange?.(exercise.id, setId, field, val)}
+            onUpdateSubReps={(setId, subReps, isCompleteAll) =>
+              onUpdateSubReps?.(exercise.id, setId, subReps, isCompleteAll)
+            }
           />
 
           {/* RODAPÉ DO CARD: + Adicionar série, Substituir, Anilhas */}
@@ -334,6 +411,58 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                   <X size={18} color="#8E8E93" />
                 </Pressable>
               </View>
+
+              {mode === 'preview' && !isPaired && canCombineWithNext && (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.menuItem,
+                    pressed && styles.menuItemPressed,
+                  ]}
+                  onPress={() => {
+                    setExerciseMenuVisible(false);
+                    onCombineWithNext?.(exercise.id);
+                  }}
+                >
+                  <Layers size={16} color="#E5E5EA" />
+                  <Text style={styles.menuItemText}>Combinar com próximo</Text>
+                </Pressable>
+              )}
+
+              {mode === 'preview' && isPaired && (
+                <>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.menuItem,
+                      pressed && styles.menuItemPressed,
+                    ]}
+                    onPress={() => {
+                      setExerciseMenuVisible(false);
+                      onSwitchPairType?.(exercise.id);
+                    }}
+                  >
+                    <RefreshCw size={16} color="#E5E5EA" />
+                    <Text style={styles.menuItemText}>
+                      {pairType === 'biset' ? 'Trocar para SuperSet' : 'Trocar para Bi-set'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.menuItem,
+                      pressed && styles.menuItemPressed,
+                    ]}
+                    onPress={() => {
+                      setExerciseMenuVisible(false);
+                      onUnlinkPair?.(exercise.id);
+                    }}
+                  >
+                    <Unlink size={16} color="#FF453A" />
+                    <Text style={[styles.menuItemText, { color: '#FF453A' }]}>
+                      Desvincular par
+                    </Text>
+                  </Pressable>
+                </>
+              )}
 
               {canMoveUp && (
                 <Pressable
@@ -580,5 +709,73 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: '#F5EFE8',
+  },
+  cardContainerPaired: {
+    borderLeftWidth: 3,
+  },
+  cardContainerSuper: {
+    borderLeftColor: '#FF7A59',
+  },
+  cardContainerBi: {
+    borderLeftColor: '#D8B480',
+  },
+  cardContainerPairFirst: {
+    marginBottom: 4,
+    borderBottomLeftRadius: 10,
+    borderBottomRightRadius: 10,
+  },
+  cardContainerPairSecond: {
+    marginTop: 0,
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+  },
+  pairHeaderBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2D2925',
+  },
+  pairHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pairBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  pairBadgePillSuper: {
+    backgroundColor: 'rgba(255, 122, 89, 0.18)',
+  },
+  pairBadgePillBi: {
+    backgroundColor: 'rgba(216, 180, 128, 0.18)',
+  },
+  pairBadgePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  pairBadgePillTextSuper: {
+    color: '#FF7A59',
+  },
+  pairBadgePillTextBi: {
+    color: '#D8B480',
+  },
+  pairBadgeSubtitle: {
+    fontSize: 11,
+    color: '#B7ADA3',
+  },
+  pairQuickActionBtn: {
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  pairQuickActionText: {
+    fontSize: 11,
+    color: '#B7ADA3',
+    textDecorationLine: 'underline',
   },
 });

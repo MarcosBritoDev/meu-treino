@@ -608,7 +608,17 @@ export function canPerformSetAction(
  * Cria uma série planejada padronizada a partir de uma opção do SetTypeSheet.
  */
 export function createPlannedSetFromOption(
-  optionKey: 'warmup' | 'normal' | 'rpe' | 'rir' | 'failure' | 'drop',
+  optionKey:
+    | 'warmup'
+    | 'normal'
+    | 'rpe'
+    | 'rir'
+    | 'failure'
+    | 'drop'
+    | 'cluster'
+    | 'muscle_round'
+    | 'myo_reps'
+    | 'rest_pause',
   defaults: { repMin?: number; repMax?: number } = {},
   baseSet?: Partial<PlannedSet>
 ): PlannedSet {
@@ -665,6 +675,46 @@ export function createPlannedSetFromOption(
     set.effortValue = null;
     set.drop_percent = 20;
     set.dropPercent = 20;
+  } else if (optionKey === 'cluster') {
+    set.type = 'cluster';
+    set.repsMode = 'reps';
+    set.minReps = DEFAULT_CLUSTER_CONFIG.block_reps;
+    set.maxReps = DEFAULT_CLUSTER_CONFIG.block_reps;
+    set.effortMode = 'none';
+    set.effortValue = null;
+    set.drop_percent = null;
+    set.technique_config = JSON.stringify(DEFAULT_CLUSTER_CONFIG);
+    set.techniqueConfig = JSON.stringify(DEFAULT_CLUSTER_CONFIG);
+  } else if (optionKey === 'muscle_round') {
+    set.type = 'muscle_round';
+    set.repsMode = 'reps';
+    set.minReps = DEFAULT_MUSCLE_ROUND_CONFIG.block_reps;
+    set.maxReps = DEFAULT_MUSCLE_ROUND_CONFIG.block_reps;
+    set.effortMode = 'none';
+    set.effortValue = null;
+    set.drop_percent = null;
+    set.technique_config = JSON.stringify(DEFAULT_MUSCLE_ROUND_CONFIG);
+    set.techniqueConfig = JSON.stringify(DEFAULT_MUSCLE_ROUND_CONFIG);
+  } else if (optionKey === 'myo_reps') {
+    set.type = 'myo_reps';
+    set.repsMode = 'reps_range';
+    set.minReps = DEFAULT_MYO_REPS_CONFIG.activation_min;
+    set.maxReps = DEFAULT_MYO_REPS_CONFIG.activation_max;
+    set.effortMode = 'none';
+    set.effortValue = null;
+    set.drop_percent = null;
+    set.technique_config = JSON.stringify(DEFAULT_MYO_REPS_CONFIG);
+    set.techniqueConfig = JSON.stringify(DEFAULT_MYO_REPS_CONFIG);
+  } else if (optionKey === 'rest_pause') {
+    set.type = 'rest_pause';
+    set.repsMode = 'reps_max';
+    set.minReps = null;
+    set.maxReps = null;
+    set.effortMode = 'none';
+    set.effortValue = null;
+    set.drop_percent = null;
+    set.technique_config = JSON.stringify(DEFAULT_REST_PAUSE_CONFIG);
+    set.techniqueConfig = JSON.stringify(DEFAULT_REST_PAUSE_CONFIG);
   }
 
   return sanitizePlannedSet(set);

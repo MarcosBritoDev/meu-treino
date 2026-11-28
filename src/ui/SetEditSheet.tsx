@@ -32,9 +32,32 @@ import {
   canSetBeDrop,
   DROP_PERCENT_PRESETS,
 } from '../domain/sessionMath';
+import {
+  ClusterConfig,
+  MuscleRoundConfig,
+  MyoRepsConfig,
+  RestPauseConfig,
+  DEFAULT_CLUSTER_CONFIG,
+  DEFAULT_MUSCLE_ROUND_CONFIG,
+  DEFAULT_MYO_REPS_CONFIG,
+  DEFAULT_REST_PAUSE_CONFIG,
+  isMicroPauseTechnique,
+  parseTechniqueConfig,
+} from '../domain/techniqueMath';
 import { colors, fontFamilies, radii, spacing } from '../theme';
 
 export { DROP_PERCENT_PRESETS };
+
+export const TECHNIQUE_EVIDENCE_NOTES: Record<string, string> = {
+  cluster:
+    'Divide a série em blocos curtos com pausas de 10–30s na mesma carga, mantendo a técnica limpa e o rendimento alto.',
+  muscle_round:
+    '6 blocos de 4 reps com 10s de pausa (carga de 12–15RM). O início é leve; a dificuldade vem da fadiga acumulada.',
+  myo_reps:
+    'Série de ativação (1–2 reps antes da falha), pausa de ~5 respirações e mini-séries até não bater mais o mínimo definido.',
+  rest_pause:
+    'Série até a falha, pausa curta de 15–20s e mais 1–2 blocos até a falha. Mais repetições efetivas em menos minutos.',
+};
 
 export const SET_REST_OPTIONS: readonly (number | null)[] = [
   null,
@@ -65,6 +88,14 @@ export function getTypeLabel(type?: string): string {
       return 'Falha';
     case 'drop':
       return 'Drop';
+    case 'cluster':
+      return 'Cluster Set';
+    case 'muscle_round':
+      return 'Muscle-Round';
+    case 'myo_reps':
+      return 'Myo-Reps';
+    case 'rest_pause':
+      return 'Rest-Pause';
     default:
       return 'Normal';
   }
@@ -154,6 +185,11 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
   const [dropPercentInput, setDropPercentInput] = useState<string>('20');
   const [isDropFocused, setIsDropFocused] = useState<boolean>(false);
 
+  const [clusterConfig, setClusterConfig] = useState<ClusterConfig>(DEFAULT_CLUSTER_CONFIG);
+  const [muscleRoundConfig, setMuscleRoundConfig] = useState<MuscleRoundConfig>(DEFAULT_MUSCLE_ROUND_CONFIG);
+  const [myoRepsConfig, setMyoRepsConfig] = useState<MyoRepsConfig>(DEFAULT_MYO_REPS_CONFIG);
+  const [restPauseConfig, setRestPauseConfig] = useState<RestPauseConfig>(DEFAULT_REST_PAUSE_CONFIG);
+
   const [rest, setRest] = useState<number | null>(null);
 
   // Intervalo para suporte a toque contínuo (press-and-hold) nos steppers
@@ -239,6 +275,29 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
 
       const rawRest = set.rest ?? set.rest_s ?? null;
       setRest(rawRest);
+
+      const rawTech = set.technique_config ?? set.techniqueConfig;
+      const parsedTech = parseTechniqueConfig(currentType, rawTech);
+      if (currentType === 'cluster' && parsedTech) {
+        setClusterConfig(parsedTech as ClusterConfig);
+      } else {
+        setClusterConfig(DEFAULT_CLUSTER_CONFIG);
+      }
+      if (currentType === 'muscle_round' && parsedTech) {
+        setMuscleRoundConfig(parsedTech as MuscleRoundConfig);
+      } else {
+        setMuscleRoundConfig(DEFAULT_MUSCLE_ROUND_CONFIG);
+      }
+      if (currentType === 'myo_reps' && parsedTech) {
+        setMyoRepsConfig(parsedTech as MyoRepsConfig);
+      } else {
+        setMyoRepsConfig(DEFAULT_MYO_REPS_CONFIG);
+      }
+      if (currentType === 'rest_pause' && parsedTech) {
+        setRestPauseConfig(parsedTech as RestPauseConfig);
+      } else {
+        setRestPauseConfig(DEFAULT_REST_PAUSE_CONFIG);
+      }
     }
   }, [set, visible, unit, catalog]);
 
@@ -270,6 +329,8 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
         setDropPercent((prev) => prev || 20);
         setDropPercentInput((prev) => prev || '20');
       }
+    } else if (isMicroPauseTechnique(newType)) {
+      setEffortMode('none');
     }
   };
 
@@ -393,15 +454,52 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
     const finalDropPercent =
       type === 'drop' ? Math.min(90, Math.max(1, dropPercent || 20)) : null;
 
+    let techniqueConfigStr: string | null = null;
+    let techMinReps: number | null = null;
+    let techMaxReps: number | null = null;
+
+    if (type === 'cluster') {
+      techniqueConfigStr = JSON.stringify(clusterConfig);
+      const totalReps = clusterConfig.blocks * clusterConfig.block_reps;
+      techMinReps = totalReps;
+      techMaxReps = totalReps;
+    } else if (type === 'muscle_round') {
+      techniqueConfigStr = JSON.stringify(muscleRoundConfig);
+      const totalReps = muscleRoundConfig.blocks * muscleRoundConfig.block_reps;
+      techMinReps = totalReps;
+      techMaxReps = totalReps;
+    } else if (type === 'myo_reps') {
+      techniqueConfigStr = JSON.stringify(myoRepsConfig);
+      techMinReps = myoRepsConfig.activation_min;
+      techMaxReps = myoRepsConfig.activation_max;
+    } else if (type === 'rest_pause') {
+      techniqueConfigStr = JSON.stringify(restPauseConfig);
+      techMinReps = null;
+      techMaxReps = null;
+    }
+
+    const isMicro = isMicroPauseTechnique(type);
+    const finalMin = isMicro ? techMinReps : cleanMin;
+    const finalMax = isMicro ? techMaxReps : cleanMax;
+    const finalRepsMode = isMicro
+      ? type === 'myo_reps'
+        ? 'reps_range'
+        : type === 'rest_pause'
+        ? 'reps_max'
+        : 'reps'
+      : isFailureLike
+      ? 'reps_max'
+      : repsMode;
+
     const payload = sanitizePlannedSet({
       ...set,
       type,
-      repsMode: isFailureLike ? 'reps_max' : repsMode,
-      reps_mode: isFailureLike ? 'reps_max' : repsMode,
-      minReps: cleanMin,
-      min_reps: cleanMin,
-      maxReps: cleanMax,
-      max_reps: cleanMax,
+      repsMode: finalRepsMode,
+      reps_mode: finalRepsMode,
+      minReps: finalMin,
+      min_reps: finalMin,
+      maxReps: finalMax,
+      max_reps: finalMax,
       effortMode: cleanEffortMode,
       effort_mode: cleanEffortMode,
       effortValue: cleanEffortVal,
@@ -416,6 +514,8 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
       isFailure: type === 'failure',
       drop_percent: finalDropPercent,
       dropPercent: finalDropPercent,
+      technique_config: techniqueConfigStr,
+      techniqueConfig: techniqueConfigStr,
     });
 
     onApply(payload);
@@ -551,176 +651,781 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
                     Drop exige uma série de trabalho antes dele
                   </Text>
                 )}
+
+                {/* Seção separada de técnicas avançadas */}
+                <Text style={[styles.sectionLabel, { marginTop: spacing.md }]}>
+                  Técnicas avançadas
+                </Text>
+                <View style={styles.chipsRow}>
+                  {(['cluster', 'muscle_round', 'myo_reps', 'rest_pause'] as const).map((t) => {
+                    const isSelected = type === t;
+                    return (
+                      <Pressable
+                        key={t}
+                        onPress={() => handleTypeChange(t)}
+                        style={[
+                          styles.chipBtn,
+                          isSelected ? styles.chipBtnSelected : styles.chipBtnUnselected,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected }}
+                        accessibilityLabel={getTypeLabel(t)}
+                        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                      >
+                        <Text
+                          style={[
+                            styles.chipBtnText,
+                            isSelected
+                              ? styles.chipBtnTextSelected
+                              : styles.chipBtnTextUnselected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {t === 'cluster'
+                            ? 'Cluster'
+                            : t === 'muscle_round'
+                            ? 'M-Round'
+                            : t === 'myo_reps'
+                            ? 'Myo-Reps'
+                            : 'Rest-P.'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {isMicroPauseTechnique(type) && (
+                  <Text style={styles.evidenceNoteText}>
+                    {TECHNIQUE_EVIDENCE_NOTES[type]}
+                  </Text>
+                )}
               </View>
 
-              {/* 2. Meta de Reps / Tempo */}
-              <View style={styles.section}>
-                <Text style={styles.sectionLabel}>Meta de repetições / tempo</Text>
-
-                {isFailureLike ? (
-                  <View style={styles.failureNotice}>
-                    <Flame size={18} color={colors.primary} />
-                    <Text style={styles.failureNoticeText}>
-                      Até a falha (faixa desabilitada para {getTypeLabel(type)})
-                    </Text>
-                  </View>
-                ) : (
+              {/* 2. Controles contextuais para Técnicas Avançadas */}
+              {type === 'cluster' && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Configuração do Cluster Set</Text>
                   <View style={styles.controlsGroup}>
-                    <StyledDropdown
-                      value={repsMode}
-                      options={REPS_MODE_DROPDOWN_OPTIONS}
-                      onChange={handleRepsModeChange}
-                      placeholder="Selecione o tipo de meta"
-                    />
+                    {/* Stepper Blocos (2–8) */}
+                    <View style={styles.stepperCard}>
+                      <Text style={styles.stepperLabel}>Blocos (2–8)</Text>
+                      <View style={styles.stepperControls}>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setClusterConfig((p) => ({
+                              ...p,
+                              blocks: Math.max(2, p.blocks - 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Diminuir blocos"
+                        >
+                          <Text style={styles.stepperBtnText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.stepperValue}>{clusterConfig.blocks}</Text>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setClusterConfig((p) => ({
+                              ...p,
+                              blocks: Math.min(8, p.blocks + 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Aumentar blocos"
+                        >
+                          <Text style={styles.stepperBtnText}>+</Text>
+                        </Pressable>
+                      </View>
+                    </View>
 
-                    {/* 1 Stepper Circular 48x48 (Repetições, Tempo ou Máximo de Reps) */}
-                    {(repsMode === 'reps' || repsMode === 'time' || repsMode === 'reps_max') && (
-                      <View style={styles.stepperCard}>
-                        <Text style={styles.stepperLabel}>
-                          {isTimeMode
-                            ? 'Duração alvo (segundos)'
-                            : repsMode === 'reps_max'
-                            ? 'Máximo de repetições'
-                            : 'Repetições alvo'}
-                        </Text>
-                        <View style={styles.stepperControls}>
-                          <Pressable
-                            onPressIn={() =>
-                              startHoldAction(() => {
+                    {/* Stepper Reps/bloco (1–6) */}
+                    <View style={styles.stepperCard}>
+                      <Text style={styles.stepperLabel}>Reps por bloco (1–6)</Text>
+                      <View style={styles.stepperControls}>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setClusterConfig((p) => ({
+                              ...p,
+                              block_reps: Math.max(1, p.block_reps - 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Diminuir reps por bloco"
+                        >
+                          <Text style={styles.stepperBtnText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.stepperValue}>{clusterConfig.block_reps}</Text>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setClusterConfig((p) => ({
+                              ...p,
+                              block_reps: Math.min(6, p.block_reps + 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Aumentar reps por bloco"
+                        >
+                          <Text style={styles.stepperBtnText}>+</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {/* Pausa intra-série (10s | 15s | 20s | 30s) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Pausa intra-série</Text>
+                      <View style={styles.wrapRow}>
+                        {[10, 15, 20, 30].map((sec) => {
+                          const isSelected = clusterConfig.intra_rest_s === sec;
+                          return (
+                            <Pressable
+                              key={sec}
+                              onPress={() => {
                                 triggerHaptic('selection');
-                                if (repsMode === 'reps_max') {
-                                  setMaxVal((prev) => Math.max(1, prev - 1));
-                                } else {
-                                  setMinVal((prev) => Math.max(stepAmount, prev - stepAmount));
-                                }
-                              })
-                            }
-                            onPressOut={clearHoldTimer}
-                            style={styles.stepperBtn}
+                                setClusterConfig((p) => ({ ...p, intra_rest_s: sec }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`Pausa de ${sec} segundos`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                {sec}s
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {type === 'muscle_round' && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>
+                    Configuração do Muscle-Round (6 × 4 · 10s)
+                  </Text>
+                  <View style={styles.controlsGroup}>
+                    {/* Stepper Blocos (2–8) */}
+                    <View style={styles.stepperCard}>
+                      <Text style={styles.stepperLabel}>Blocos (2–8)</Text>
+                      <View style={styles.stepperControls}>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setMuscleRoundConfig((p) => ({
+                              ...p,
+                              blocks: Math.max(2, p.blocks - 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Diminuir blocos"
+                        >
+                          <Text style={styles.stepperBtnText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.stepperValue}>{muscleRoundConfig.blocks}</Text>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setMuscleRoundConfig((p) => ({
+                              ...p,
+                              blocks: Math.min(8, p.blocks + 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Aumentar blocos"
+                        >
+                          <Text style={styles.stepperBtnText}>+</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {/* Stepper Reps/bloco (1–6) */}
+                    <View style={styles.stepperCard}>
+                      <Text style={styles.stepperLabel}>Reps por bloco (1–6)</Text>
+                      <View style={styles.stepperControls}>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setMuscleRoundConfig((p) => ({
+                              ...p,
+                              block_reps: Math.max(1, p.block_reps - 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Diminuir reps por bloco"
+                        >
+                          <Text style={styles.stepperBtnText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.stepperValue}>{muscleRoundConfig.block_reps}</Text>
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setMuscleRoundConfig((p) => ({
+                              ...p,
+                              block_reps: Math.min(6, p.block_reps + 1),
+                            }));
+                          }}
+                          style={styles.stepperBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Aumentar reps por bloco"
+                        >
+                          <Text style={styles.stepperBtnText}>+</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {/* Pausa intra-série (10s | 15s) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Pausa intra-série</Text>
+                      <View style={styles.wrapRow}>
+                        {[10, 15].map((sec) => {
+                          const isSelected = muscleRoundConfig.intra_rest_s === sec;
+                          return (
+                            <Pressable
+                              key={sec}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                setMuscleRoundConfig((p) => ({ ...p, intra_rest_s: sec }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`Pausa de ${sec} segundos`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                {sec}s
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {type === 'myo_reps' && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Configuração do Myo-Reps</Text>
+                  <View style={styles.controlsGroup}>
+                    {/* Faixa de Ativação (mín/máx, padrão 12–20) */}
+                    <View style={styles.stepperGrid}>
+                      <View style={styles.stepperGridCard}>
+                        <Text style={styles.stepperGridLabel}>Ativação mín.</Text>
+                        <View style={styles.stepperGridControls}>
+                          <Pressable
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setMyoRepsConfig((p) => ({
+                                ...p,
+                                activation_min: Math.max(8, p.activation_min - 1),
+                              }));
+                            }}
+                            style={styles.stepperGridBtn}
                             accessibilityRole="button"
-                            accessibilityLabel="Diminuir"
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            accessibilityLabel="Diminuir ativação mínima"
                           >
                             <Text style={styles.stepperBtnText}>−</Text>
                           </Pressable>
-                          <Text style={styles.stepperValue}>
-                            {repsMode === 'reps_max' ? maxVal : minVal}
-                            {isTimeMode ? 's' : ''}
+                          <Text style={styles.stepperValueCompact}>
+                            {myoRepsConfig.activation_min}
                           </Text>
                           <Pressable
-                            onPressIn={() =>
-                              startHoldAction(() => {
-                                triggerHaptic('selection');
-                                if (repsMode === 'reps_max') {
-                                  setMaxVal((prev) => prev + 1);
-                                } else {
-                                  setMinVal((prev) => prev + stepAmount);
-                                }
-                              })
-                            }
-                            onPressOut={clearHoldTimer}
-                            style={styles.stepperBtn}
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setMyoRepsConfig((p) => {
+                                const next = p.activation_min + 1;
+                                return {
+                                  ...p,
+                                  activation_min: next,
+                                  activation_max: Math.max(next, p.activation_max),
+                                };
+                              });
+                            }}
+                            style={styles.stepperGridBtn}
                             accessibilityRole="button"
-                            accessibilityLabel="Aumentar"
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            accessibilityLabel="Aumentar ativação mínima"
                           >
                             <Text style={styles.stepperBtnText}>+</Text>
                           </Pressable>
                         </View>
                       </View>
-                    )}
 
-                    {/* 2 Steppers em Grade (Faixa de Repetições ou Faixa de Tempo) */}
-                    {(repsMode === 'reps_range' || repsMode === 'time_range') && (
-                      <View style={styles.stepperGrid}>
-                        <View style={styles.stepperGridCard}>
-                          <Text style={styles.stepperGridLabel}>Mínimo</Text>
-                          <View style={styles.stepperGridControls}>
-                            <Pressable
-                              onPressIn={() =>
-                                startHoldAction(() => {
-                                  triggerHaptic('selection');
-                                  setMinVal((prev) => Math.max(stepAmount, prev - stepAmount));
-                                })
-                              }
-                              onPressOut={clearHoldTimer}
-                              style={styles.stepperGridBtn}
-                              accessibilityRole="button"
-                              accessibilityLabel="Diminuir mínimo"
-                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            >
-                              <Text style={styles.stepperBtnText}>−</Text>
-                            </Pressable>
-                            <Text style={styles.stepperValueCompact}>
-                              {minVal}
-                              {isTimeMode ? 's' : ''}
-                            </Text>
-                            <Pressable
-                              onPressIn={() =>
-                                startHoldAction(() => {
-                                  triggerHaptic('selection');
-                                  setMinVal((prev) => {
-                                    const next = prev + stepAmount;
-                                    setMaxVal((currMax) => (next > currMax ? next : currMax));
-                                    return next;
-                                  });
-                                })
-                              }
-                              onPressOut={clearHoldTimer}
-                              style={styles.stepperGridBtn}
-                              accessibilityRole="button"
-                              accessibilityLabel="Aumentar mínimo"
-                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            >
-                              <Text style={styles.stepperBtnText}>+</Text>
-                            </Pressable>
-                          </View>
-                        </View>
-
-                        <View style={styles.stepperGridCard}>
-                          <Text style={styles.stepperGridLabel}>Máximo</Text>
-                          <View style={styles.stepperGridControls}>
-                            <Pressable
-                              onPressIn={() =>
-                                startHoldAction(() => {
-                                  triggerHaptic('selection');
-                                  setMaxVal((prev) => Math.max(minVal, prev - stepAmount));
-                                })
-                              }
-                              onPressOut={clearHoldTimer}
-                              style={styles.stepperGridBtn}
-                              accessibilityRole="button"
-                              accessibilityLabel="Diminuir máximo"
-                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            >
-                              <Text style={styles.stepperBtnText}>−</Text>
-                            </Pressable>
-                            <Text style={styles.stepperValueCompact}>
-                              {maxVal}
-                              {isTimeMode ? 's' : ''}
-                            </Text>
-                            <Pressable
-                              onPressIn={() =>
-                                startHoldAction(() => {
-                                  triggerHaptic('selection');
-                                  setMaxVal((prev) => prev + stepAmount);
-                                })
-                              }
-                              onPressOut={clearHoldTimer}
-                              style={styles.stepperGridBtn}
-                              accessibilityRole="button"
-                              accessibilityLabel="Aumentar máximo"
-                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            >
-                              <Text style={styles.stepperBtnText}>+</Text>
-                            </Pressable>
-                          </View>
+                      <View style={styles.stepperGridCard}>
+                        <Text style={styles.stepperGridLabel}>Ativação máx.</Text>
+                        <View style={styles.stepperGridControls}>
+                          <Pressable
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setMyoRepsConfig((p) => ({
+                                ...p,
+                                activation_max: Math.max(
+                                  p.activation_min,
+                                  p.activation_max - 1
+                                ),
+                              }));
+                            }}
+                            style={styles.stepperGridBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Diminuir ativação máxima"
+                          >
+                            <Text style={styles.stepperBtnText}>−</Text>
+                          </Pressable>
+                          <Text style={styles.stepperValueCompact}>
+                            {myoRepsConfig.activation_max}
+                          </Text>
+                          <Pressable
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setMyoRepsConfig((p) => ({
+                                ...p,
+                                activation_max: p.activation_max + 1,
+                              }));
+                            }}
+                            style={styles.stepperGridBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Aumentar ativação máxima"
+                          >
+                            <Text style={styles.stepperBtnText}>+</Text>
+                          </Pressable>
                         </View>
                       </View>
-                    )}
+                    </View>
+
+                    {/* Mínimo por mini-série (3 | 4 | 5) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Mínimo por mini-série</Text>
+                      <View style={styles.wrapRow}>
+                        {[3, 4, 5].map((reps) => {
+                          const isSelected = myoRepsConfig.mini_target_reps === reps;
+                          return (
+                            <Pressable
+                              key={reps}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                setMyoRepsConfig((p) => ({
+                                  ...p,
+                                  mini_target_reps: reps,
+                                }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`Mínimo de ${reps} reps`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                {reps} reps
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* Máximo de mini-séries (3–5) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Máximo de mini-séries</Text>
+                      <View style={styles.wrapRow}>
+                        {[3, 4, 5].map((cnt) => {
+                          const isSelected = myoRepsConfig.max_mini_sets === cnt;
+                          return (
+                            <Pressable
+                              key={cnt}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                setMyoRepsConfig((p) => ({
+                                  ...p,
+                                  max_mini_sets: cnt,
+                                }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`Até ${cnt} mini-séries`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                Até {cnt}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* Pausa intra-série (10s | 15s) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Pausa intra-série</Text>
+                      <View style={styles.wrapRow}>
+                        {[10, 15].map((sec) => {
+                          const isSelected = myoRepsConfig.intra_rest_s === sec;
+                          return (
+                            <Pressable
+                              key={sec}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                setMyoRepsConfig((p) => ({
+                                  ...p,
+                                  intra_rest_s: sec,
+                                }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`Pausa de ${sec} segundos`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                {sec}s
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
                   </View>
-                )}
-              </View>
+                </View>
+              )}
+
+              {type === 'rest_pause' && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Configuração do Rest-Pause</Text>
+                  <View style={styles.controlsGroup}>
+                    {/* Pausas (1 | 2) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Blocos adicionais com micropausa</Text>
+                      <View style={styles.wrapRow}>
+                        {[1, 2].map((cnt) => {
+                          const isSelected = restPauseConfig.pauses === cnt;
+                          return (
+                            <Pressable
+                              key={cnt}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                setRestPauseConfig((p) => ({ ...p, pauses: cnt }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`${cnt} pausa${cnt > 1 ? 's' : ''}`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                {cnt} {cnt === 1 ? 'pausa' : 'pausas'}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* Pausa intra-série (15s | 20s) */}
+                    <View style={styles.techniqueSubSection}>
+                      <Text style={styles.sectionLabel}>Pausa intra-série</Text>
+                      <View style={styles.wrapRow}>
+                        {[15, 20].map((sec) => {
+                          const isSelected = restPauseConfig.intra_rest_s === sec;
+                          return (
+                            <Pressable
+                              key={sec}
+                              onPress={() => {
+                                triggerHaptic('selection');
+                                setRestPauseConfig((p) => ({
+                                  ...p,
+                                  intra_rest_s: sec,
+                                }));
+                              }}
+                              style={[
+                                styles.smallChip,
+                                isSelected
+                                  ? styles.smallChipSelected
+                                  : styles.smallChipUnselected,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isSelected }}
+                              accessibilityLabel={`Pausa de ${sec} segundos`}
+                            >
+                              <Text
+                                style={[
+                                  styles.smallChipText,
+                                  isSelected
+                                    ? styles.smallChipTextSelected
+                                    : styles.smallChipTextUnselected,
+                                ]}
+                              >
+                                {sec}s
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* 3. Meta de Reps / Tempo (apenas para tipos convencionais) */}
+              {!isMicroPauseTechnique(type) && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Meta de repetições / tempo</Text>
+
+                  {isFailureLike ? (
+                    <View style={styles.failureNotice}>
+                      <Flame size={18} color={colors.primary} />
+                      <Text style={styles.failureNoticeText}>
+                        Até a falha (faixa desabilitada para {getTypeLabel(type)})
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.controlsGroup}>
+                      <StyledDropdown
+                        value={repsMode}
+                        options={REPS_MODE_DROPDOWN_OPTIONS}
+                        onChange={handleRepsModeChange}
+                        placeholder="Selecione o tipo de meta"
+                      />
+
+                      {/* 1 Stepper Circular 48x48 (Repetições, Tempo ou Máximo de Reps) */}
+                      {(repsMode === 'reps' ||
+                        repsMode === 'time' ||
+                        repsMode === 'reps_max') && (
+                        <View style={styles.stepperCard}>
+                          <Text style={styles.stepperLabel}>
+                            {isTimeMode
+                              ? 'Duração alvo (segundos)'
+                              : repsMode === 'reps_max'
+                              ? 'Máximo de repetições'
+                              : 'Repetições alvo'}
+                          </Text>
+                          <View style={styles.stepperControls}>
+                            <Pressable
+                              onPressIn={() =>
+                                startHoldAction(() => {
+                                  triggerHaptic('selection');
+                                  if (repsMode === 'reps_max') {
+                                    setMaxVal((prev) => Math.max(1, prev - 1));
+                                  } else {
+                                    setMinVal((prev) =>
+                                      Math.max(stepAmount, prev - stepAmount)
+                                    );
+                                  }
+                                })
+                              }
+                              onPressOut={clearHoldTimer}
+                              style={styles.stepperBtn}
+                              accessibilityRole="button"
+                              accessibilityLabel="Diminuir"
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Text style={styles.stepperBtnText}>−</Text>
+                            </Pressable>
+                            <Text style={styles.stepperValue}>
+                              {repsMode === 'reps_max' ? maxVal : minVal}
+                              {isTimeMode ? 's' : ''}
+                            </Text>
+                            <Pressable
+                              onPressIn={() =>
+                                startHoldAction(() => {
+                                  triggerHaptic('selection');
+                                  if (repsMode === 'reps_max') {
+                                    setMaxVal((prev) => prev + 1);
+                                  } else {
+                                    setMinVal((prev) => prev + stepAmount);
+                                  }
+                                })
+                              }
+                              onPressOut={clearHoldTimer}
+                              style={styles.stepperBtn}
+                              accessibilityRole="button"
+                              accessibilityLabel="Aumentar"
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Text style={styles.stepperBtnText}>+</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      )}
+
+                      {/* 2 Steppers em Grade (Faixa de Repetições ou Faixa de Tempo) */}
+                      {(repsMode === 'reps_range' ||
+                        repsMode === 'time_range') && (
+                        <View style={styles.stepperGrid}>
+                          <View style={styles.stepperGridCard}>
+                            <Text style={styles.stepperGridLabel}>Mínimo</Text>
+                            <View style={styles.stepperGridControls}>
+                              <Pressable
+                                onPressIn={() =>
+                                  startHoldAction(() => {
+                                    triggerHaptic('selection');
+                                    setMinVal((prev) =>
+                                      Math.max(stepAmount, prev - stepAmount)
+                                    );
+                                  })
+                                }
+                                onPressOut={clearHoldTimer}
+                                style={styles.stepperGridBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Diminuir mínimo"
+                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                              >
+                                <Text style={styles.stepperBtnText}>−</Text>
+                              </Pressable>
+                              <Text style={styles.stepperValueCompact}>
+                                {minVal}
+                                {isTimeMode ? 's' : ''}
+                              </Text>
+                              <Pressable
+                                onPressIn={() =>
+                                  startHoldAction(() => {
+                                    triggerHaptic('selection');
+                                    setMinVal((prev) => {
+                                      const next = prev + stepAmount;
+                                      setMaxVal((currMax) =>
+                                        next > currMax ? next : currMax
+                                      );
+                                      return next;
+                                    });
+                                  })
+                                }
+                                onPressOut={clearHoldTimer}
+                                style={styles.stepperGridBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Aumentar mínimo"
+                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                              >
+                                <Text style={styles.stepperBtnText}>+</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+
+                          <View style={styles.stepperGridCard}>
+                            <Text style={styles.stepperGridLabel}>Máximo</Text>
+                            <View style={styles.stepperGridControls}>
+                              <Pressable
+                                onPressIn={() =>
+                                  startHoldAction(() => {
+                                    triggerHaptic('selection');
+                                    setMaxVal((prev) =>
+                                      Math.max(minVal, prev - stepAmount)
+                                    );
+                                  })
+                                }
+                                onPressOut={clearHoldTimer}
+                                style={styles.stepperGridBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Diminuir máximo"
+                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                              >
+                                <Text style={styles.stepperBtnText}>−</Text>
+                              </Pressable>
+                              <Text style={styles.stepperValueCompact}>
+                                {maxVal}
+                                {isTimeMode ? 's' : ''}
+                              </Text>
+                              <Pressable
+                                onPressIn={() =>
+                                  startHoldAction(() => {
+                                    triggerHaptic('selection');
+                                    setMaxVal((prev) => prev + stepAmount);
+                                  })
+                                }
+                                onPressOut={clearHoldTimer}
+                                style={styles.stepperGridBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Aumentar máximo"
+                                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                              >
+                                <Text style={styles.stepperBtnText}>+</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </View>
+              )}
 
               {/* 3. Meta de Esforço / Referência (Apenas série Normal) */}
               {type === 'normal' && (
@@ -1524,5 +2229,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: fontFamilies.dmSansMedium,
     color: colors.error,
+  },
+  evidenceNoteText: {
+    fontSize: 12.5,
+    fontFamily: fontFamilies.dmSansRegular,
+    color: '#B7ADA3',
+    lineHeight: 18,
+    marginTop: 10,
+  },
+  techniqueSubSection: {
+    marginTop: 6,
   },
 });

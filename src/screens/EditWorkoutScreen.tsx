@@ -23,6 +23,7 @@ import { Text } from '../ui/Text';
 import { Toast } from '../ui/Toast';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { ExerciseCard } from '../ui/ExerciseCard';
+import { CombinePairSheet } from '../ui/CombinePairSheet';
 import { SetTypeSheet, SetTypeOptionKey } from '../ui/SetTypeSheet';
 import { SetEditSheet } from '../ui/SetEditSheet';
 import { SetMenuAction } from '../ui/session/SetTable';
@@ -31,10 +32,17 @@ import { estimarDuracao } from '../domain/duration';
 import {
   Unit,
   PlannedSet,
+  SupersetType,
   sanitizePlannedSet,
   serializeExercisesForDirtyCheck,
   canPerformSetAction,
 } from '../domain/sessionMath';
+import {
+  DEFAULT_CLUSTER_CONFIG,
+  DEFAULT_MUSCLE_ROUND_CONFIG,
+  DEFAULT_MYO_REPS_CONFIG,
+  DEFAULT_REST_PAUSE_CONFIG,
+} from '../domain/techniqueMath';
 import {
   getWorkoutForEdit,
   saveWorkout,
@@ -42,6 +50,7 @@ import {
   getInProgressSession,
   discardInProgressSession,
   getUserUnit,
+  generateUUID,
   WorkoutForEdit,
   WorkoutExerciseForEdit,
   InProgressSessionInfo,
@@ -81,6 +90,11 @@ export const EditWorkoutScreen: React.FC = () => {
     exercise: WorkoutExerciseForEdit;
     set: any;
     badgeLabel: string;
+  } | null>(null);
+  const [combineSheetTarget, setCombineSheetTarget] = useState<{
+    exerciseA: WorkoutExerciseForEdit;
+    exerciseB: WorkoutExerciseForEdit;
+    currentType: SupersetType | null;
   } | null>(null);
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
   const [discardModalVisible, setDiscardModalVisible] = useState(false);
@@ -224,6 +238,8 @@ export const EditWorkoutScreen: React.FC = () => {
       exercises: exercises.map((e) => ({
         targetSets: e.sets?.length ?? e.targetSets ?? 3,
         restS: e.restS ?? 90,
+        supersetId: e.supersetId,
+        sets: e.sets,
       })),
     });
     return Math.max(1, Math.round(totalSecs / 60));
@@ -336,7 +352,34 @@ export const EditWorkoutScreen: React.FC = () => {
     );
   };
 
-  // Reordenação de exercícios
+  // Higienização em memória para pares órfãos ou não contíguos
+  const cleanOrphanSupersetsInMemory = (list: WorkoutExerciseForEdit[]): WorkoutExerciseForEdit[] => {
+    const bySuperset: Record<string, number[]> = {};
+    list.forEach((ex, idx) => {
+      if (ex.supersetId) {
+        if (!bySuperset[ex.supersetId]) {
+          bySuperset[ex.supersetId] = [];
+        }
+        bySuperset[ex.supersetId].push(idx);
+      }
+    });
+
+    const validPairIds = new Set<string>();
+    for (const [sId, indices] of Object.entries(bySuperset)) {
+      if (indices.length === 2 && Math.abs(indices[0] - indices[1]) === 1) {
+        validPairIds.add(sId);
+      }
+    }
+
+    return list.map((ex) => {
+      if (ex.supersetId && !validPairIds.has(ex.supersetId)) {
+        return { ...ex, supersetId: null, supersetType: null };
+      }
+      return ex;
+    });
+  };
+
+  // Reordenação de exercícios com higienização de pares
   const handleMoveExerciseUp = (exerciseId: string) => {
     setExercises((prev) => {
       const idx = prev.findIndex((e) => e.id === exerciseId);
@@ -345,7 +388,8 @@ export const EditWorkoutScreen: React.FC = () => {
       const temp = copy[idx];
       copy[idx] = copy[idx - 1];
       copy[idx - 1] = temp;
-      return copy.map((e, p) => ({ ...e, position: p }));
+      const reindexed = copy.map((e, p) => ({ ...e, position: p }));
+      return cleanOrphanSupersetsInMemory(reindexed);
     });
   };
 
@@ -357,15 +401,101 @@ export const EditWorkoutScreen: React.FC = () => {
       const temp = copy[idx];
       copy[idx] = copy[idx + 1];
       copy[idx + 1] = temp;
-      return copy.map((e, p) => ({ ...e, position: p }));
+      const reindexed = copy.map((e, p) => ({ ...e, position: p }));
+      return cleanOrphanSupersetsInMemory(reindexed);
     });
   };
 
-  // Remover exercício
+  // Remover exercício com higienização de pares
   const handleRemoveExercise = (exerciseId: string) => {
-    setExercises((prev) =>
-      prev.filter((e) => e.id !== exerciseId).map((e, p) => ({ ...e, position: p }))
+    setExercises((prev) => {
+      const filtered = prev.filter((e) => e.id !== exerciseId).map((e, p) => ({ ...e, position: p }));
+      return cleanOrphanSupersetsInMemory(filtered);
+    });
+  };
+
+  // Gerenciamento de Bi-set / SuperSet
+  const handleCombineWithNext = (exerciseId: string) => {
+    const idx = exercises.findIndex((e) => e.id === exerciseId);
+    if (idx === -1 || idx >= exercises.length - 1) return;
+    const exA = exercises[idx];
+    const exB = exercises[idx + 1];
+    setCombineSheetTarget({
+      exerciseA: exA,
+      exerciseB: exB,
+      currentType: exA.supersetType || null,
+    });
+  };
+
+  const handleOpenPairManagement = (exerciseId: string) => {
+    const idx = exercises.findIndex((e) => e.id === exerciseId);
+    if (idx === -1) return;
+    const ex = exercises[idx];
+    if (!ex.supersetId) return;
+
+    const otherIdx = exercises.findIndex(
+      (e, i) => e.supersetId === ex.supersetId && i !== idx
     );
+    if (otherIdx === -1) return;
+
+    const first = idx < otherIdx ? ex : exercises[otherIdx];
+    const second = idx < otherIdx ? exercises[otherIdx] : ex;
+
+    setCombineSheetTarget({
+      exerciseA: first,
+      exerciseB: second,
+      currentType: first.supersetType || null,
+    });
+  };
+
+  const handleSelectPairType = (type: SupersetType) => {
+    if (!combineSheetTarget) return;
+    const { exerciseA, exerciseB } = combineSheetTarget;
+    const sharedId = exerciseA.supersetId || exerciseB.supersetId || generateUUID();
+
+    setExercises((prev) =>
+      prev.map((ex) => {
+        if (ex.id === exerciseA.id || ex.id === exerciseB.id) {
+          return {
+            ...ex,
+            supersetId: sharedId,
+            supersetType: type,
+          };
+        }
+        return ex;
+      })
+    );
+
+    triggerHaptic('success');
+    setToastMessage(type === 'biset' ? 'Bi-set configurado' : 'SuperSet configurado');
+    setToastVisible(true);
+    setCombineSheetTarget(null);
+  };
+
+  const handleUnlinkPair = (exerciseId?: string) => {
+    let targetSupersetId: string | null = null;
+    if (exerciseId) {
+      const ex = exercises.find((e) => e.id === exerciseId);
+      targetSupersetId = ex?.supersetId || null;
+    } else if (combineSheetTarget) {
+      targetSupersetId = combineSheetTarget.exerciseA.supersetId || null;
+    }
+
+    if (!targetSupersetId) return;
+
+    setExercises((prev) =>
+      prev.map((ex) => {
+        if (ex.supersetId === targetSupersetId) {
+          return { ...ex, supersetId: null, supersetType: null };
+        }
+        return ex;
+      })
+    );
+
+    triggerHaptic('light');
+    setToastMessage('Par desvinculado');
+    setToastVisible(true);
+    setCombineSheetTarget(null);
   };
 
   // Substituir exercício
@@ -436,6 +566,42 @@ export const EditWorkoutScreen: React.FC = () => {
       newSet.effortValue = null;
       newSet.drop_percent = 20;
       newSet.dropPercent = 20;
+    } else if (optionKey === 'cluster') {
+      newSet.type = 'cluster';
+      newSet.repsMode = 'reps';
+      newSet.minReps = DEFAULT_CLUSTER_CONFIG.blocks * DEFAULT_CLUSTER_CONFIG.block_reps;
+      newSet.maxReps = newSet.minReps;
+      newSet.effortMode = 'none';
+      newSet.effortValue = null;
+      newSet.technique_config = JSON.stringify(DEFAULT_CLUSTER_CONFIG);
+      newSet.techniqueConfig = JSON.stringify(DEFAULT_CLUSTER_CONFIG);
+    } else if (optionKey === 'muscle_round') {
+      newSet.type = 'muscle_round';
+      newSet.repsMode = 'reps';
+      newSet.minReps = DEFAULT_MUSCLE_ROUND_CONFIG.blocks * DEFAULT_MUSCLE_ROUND_CONFIG.block_reps;
+      newSet.maxReps = newSet.minReps;
+      newSet.effortMode = 'none';
+      newSet.effortValue = null;
+      newSet.technique_config = JSON.stringify(DEFAULT_MUSCLE_ROUND_CONFIG);
+      newSet.techniqueConfig = JSON.stringify(DEFAULT_MUSCLE_ROUND_CONFIG);
+    } else if (optionKey === 'myo_reps') {
+      newSet.type = 'myo_reps';
+      newSet.repsMode = 'reps_range';
+      newSet.minReps = DEFAULT_MYO_REPS_CONFIG.activation_min;
+      newSet.maxReps = DEFAULT_MYO_REPS_CONFIG.activation_max;
+      newSet.effortMode = 'none';
+      newSet.effortValue = null;
+      newSet.technique_config = JSON.stringify(DEFAULT_MYO_REPS_CONFIG);
+      newSet.techniqueConfig = JSON.stringify(DEFAULT_MYO_REPS_CONFIG);
+    } else if (optionKey === 'rest_pause') {
+      newSet.type = 'rest_pause';
+      newSet.repsMode = 'reps_max';
+      newSet.minReps = null;
+      newSet.maxReps = null;
+      newSet.effortMode = 'none';
+      newSet.effortValue = null;
+      newSet.technique_config = JSON.stringify(DEFAULT_REST_PAUSE_CONFIG);
+      newSet.techniqueConfig = JSON.stringify(DEFAULT_REST_PAUSE_CONFIG);
     }
 
     newSet = sanitizePlannedSet(newSet);
@@ -641,30 +807,49 @@ export const EditWorkoutScreen: React.FC = () => {
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
       >
-        {exercises.map((ex, idx) => (
-          <ExerciseCard
-            key={ex.id || `ex-${idx}`}
-            index={idx}
-            exercise={ex}
-            mode="preview"
-            unit={unit}
-            isExpanded={expandedMap[ex.id] !== false}
-            onToggleExpand={() => handleToggleExpand(ex.id)}
-            canMoveUp={idx > 0}
-            canMoveDown={idx < exercises.length - 1}
-            onCycleRest={handleCycleRest}
-            onUpdateNote={handleUpdateNote}
-            onOpenAddSet={(id) => setAddSetExerciseId(id)}
-            onSwapExercise={handleSwapExercise}
-            onRemoveExercise={handleRemoveExercise}
-            onMoveUp={handleMoveExerciseUp}
-            onMoveDown={handleMoveExerciseDown}
-            onRowClick={(exerciseObj, set, badgeLabel) =>
-              setEditingTarget({ exercise: exerciseObj, set, badgeLabel })
-            }
-            onMenuAction={handleSetMenuAction}
-          />
-        ))}
+        {exercises.map((ex, idx) => {
+          const nextEx = idx < exercises.length - 1 ? exercises[idx + 1] : null;
+          const prevEx = idx > 0 ? exercises[idx - 1] : null;
+          const isPaired = Boolean(ex.supersetId);
+          const isFirstOfPair = isPaired && nextEx?.supersetId === ex.supersetId;
+          const isSecondOfPair = isPaired && prevEx?.supersetId === ex.supersetId;
+          const pairPosition = isFirstOfPair ? 'first' : isSecondOfPair ? 'second' : 'none';
+          const pairType = ex.supersetType || null;
+          const canCombineWithNext = !isPaired && Boolean(nextEx) && !nextEx?.supersetId;
+
+          return (
+            <ExerciseCard
+              key={ex.id || `ex-${idx}`}
+              index={idx}
+              exercise={ex}
+              mode="preview"
+              unit={unit}
+              isExpanded={expandedMap[ex.id] !== false}
+              onToggleExpand={() => handleToggleExpand(ex.id)}
+              canMoveUp={idx > 0}
+              canMoveDown={idx < exercises.length - 1}
+              onCycleRest={handleCycleRest}
+              onUpdateNote={handleUpdateNote}
+              onOpenAddSet={(id) => setAddSetExerciseId(id)}
+              onSwapExercise={handleSwapExercise}
+              onRemoveExercise={handleRemoveExercise}
+              onMoveUp={handleMoveExerciseUp}
+              onMoveDown={handleMoveExerciseDown}
+              onRowClick={(exerciseObj, set, badgeLabel) =>
+                setEditingTarget({ exercise: exerciseObj, set, badgeLabel })
+              }
+              onMenuAction={handleSetMenuAction}
+              isPaired={isPaired}
+              pairPosition={pairPosition}
+              pairType={pairType}
+              canCombineWithNext={canCombineWithNext}
+              onCombineWithNext={handleCombineWithNext}
+              onSwitchPairType={handleOpenPairManagement}
+              onUnlinkPair={handleUnlinkPair}
+              onPairBadgePress={handleOpenPairManagement}
+            />
+          );
+        })}
 
         {exercises.length === 0 && (
           <View style={styles.emptyPreviewBox}>
@@ -772,6 +957,31 @@ export const EditWorkoutScreen: React.FC = () => {
           </View>
         )}
       </View>
+
+      {/* SHEET: Combinar / Gerenciar Par (Bi-set / SuperSet) */}
+      <CombinePairSheet
+        visible={Boolean(combineSheetTarget)}
+        exerciseA={
+          combineSheetTarget
+            ? {
+                name: combineSheetTarget.exerciseA.name,
+                muscleGroup: combineSheetTarget.exerciseA.muscleGroup,
+              }
+            : null
+        }
+        exerciseB={
+          combineSheetTarget
+            ? {
+                name: combineSheetTarget.exerciseB.name,
+                muscleGroup: combineSheetTarget.exerciseB.muscleGroup,
+              }
+            : null
+        }
+        currentType={combineSheetTarget?.currentType}
+        onClose={() => setCombineSheetTarget(null)}
+        onSelectType={handleSelectPairType}
+        onUnlink={() => handleUnlinkPair()}
+      />
 
       {/* SHEET: Adicionar série (6 opções) */}
       <SetTypeSheet

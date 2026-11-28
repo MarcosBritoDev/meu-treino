@@ -65,10 +65,26 @@ import {
   calcDropFromWeightKg,
   recalculateDropCascade,
   canGeneratePR,
+  shouldSkipRestForPair,
+  SupersetType,
   SetType,
   RepsMode,
   EffortMode,
 } from '../domain/sessionMath';
+import {
+  isMicroPauseTechnique,
+  parseTechniqueConfig,
+  shouldStopMyoReps,
+  sumSubReps,
+  ClusterConfig,
+  MuscleRoundConfig,
+  MyoRepsConfig,
+  RestPauseConfig,
+  DEFAULT_CLUSTER_CONFIG,
+  DEFAULT_MUSCLE_ROUND_CONFIG,
+  DEFAULT_MYO_REPS_CONFIG,
+  DEFAULT_REST_PAUSE_CONFIG,
+} from '../domain/techniqueMath';
 
 type RouteParams = RouteProp<RootStackParamList, 'ActiveSession'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -96,6 +112,10 @@ interface SetItem {
   is_session_only: boolean;
   drop_percent?: number | null;
   manual_weight?: boolean;
+  technique_config?: string | null;
+  techniqueConfig?: string | null;
+  sub_reps?: string | null;
+  subReps?: string | null;
 }
 
 interface ActiveExerciseItem {
@@ -113,6 +133,8 @@ interface ActiveExerciseItem {
   previousLog: string;
   previousSets: { weight: number; reps: number }[];
   sets: SetItem[];
+  supersetId?: string | null;
+  supersetType?: SupersetType | null;
 }
 
 export const ActiveSessionScreen: React.FC = () => {
@@ -252,6 +274,8 @@ export const ActiveSessionScreen: React.FC = () => {
         rep_max: number;
         rest_s: number;
         note: string | null;
+        superset_id: string | null;
+        superset_type: string | null;
       }>(
         `SELECT 
           se.id,
@@ -264,7 +288,9 @@ export const ActiveSessionScreen: React.FC = () => {
           se.rep_min,
           se.rep_max,
           se.rest_s,
-          se.note
+          se.note,
+          se.superset_id,
+          se.superset_type
          FROM session_exercises se
          JOIN exercises e ON se.exercise_id = e.id
          WHERE se.session_id = ?
@@ -327,9 +353,12 @@ export const ActiveSessionScreen: React.FC = () => {
           rest_s?: number | null;
           is_session_only?: number;
           drop_percent?: number | null;
+          technique_config?: string | null;
+          sub_reps?: string | null;
         }>(
           `SELECT id, session_exercise_id, "index", weight, reps, rpe, is_warmup, completed_at, is_pr_weight, is_pr_volume,
-                  type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent
+                  type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+                  technique_config, sub_reps
            FROM sets
            WHERE session_exercise_id = ?
            ORDER BY "index" ASC`,
@@ -353,7 +382,8 @@ export const ActiveSessionScreen: React.FC = () => {
 
           setRows = rawDb.getAllSync(
             `SELECT id, session_exercise_id, "index", weight, reps, rpe, is_warmup, completed_at, is_pr_weight, is_pr_volume,
-                    type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent
+                    type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+                    technique_config, sub_reps
              FROM sets
              WHERE session_exercise_id = ?
              ORDER BY "index" ASC`,
@@ -386,6 +416,10 @@ export const ActiveSessionScreen: React.FC = () => {
             is_session_only: Boolean(r.is_session_only),
             drop_percent: r.drop_percent,
             manual_weight: prevManual ?? false,
+            technique_config: r.technique_config,
+            techniqueConfig: r.technique_config,
+            sub_reps: r.sub_reps,
+            subReps: r.sub_reps,
           };
         });
 
@@ -404,6 +438,8 @@ export const ActiveSessionScreen: React.FC = () => {
           previousLog,
           previousSets,
           sets,
+          supersetId: ex.superset_id,
+          supersetType: (ex.superset_type as SupersetType) || null,
         });
       }
 
@@ -502,7 +538,7 @@ export const ActiveSessionScreen: React.FC = () => {
       if (remaining <= 0) {
         setRestActive(false);
         setRestRemaining(0);
-        triggerHaptic('success');
+        triggerHaptic('light');
       } else {
         setRestRemaining(remaining);
       }
@@ -510,6 +546,8 @@ export const ActiveSessionScreen: React.FC = () => {
 
     return () => clearInterval(interval);
   }, [restActive, restEndTimestamp]);
+
+  const [restLabel, setRestLabel] = useState<string>('Descanso');
 
   const formattedRest = useMemo(() => {
     const m = Math.floor(restRemaining / 60);
@@ -523,8 +561,9 @@ export const ActiveSessionScreen: React.FC = () => {
     return Math.min(1, Math.max(0, passed / restTotalSeconds));
   }, [restTotalSeconds, restRemaining]);
 
-  const startRestTimer = (seconds: number) => {
-    const total = Math.max(15, seconds || defaultRestS || 90);
+  const startRestTimer = (seconds: number, label = 'Descanso', minFloor = 15) => {
+    const total = Math.max(minFloor, seconds || defaultRestS || 90);
+    setRestLabel(label);
     setRestTotalSeconds(total);
     setRestRemaining(total);
     setRestEndTimestamp(Date.now() + total * 1000);
@@ -643,7 +682,7 @@ export const ActiveSessionScreen: React.FC = () => {
         )
       );
 
-      // Dispara o cronômetro de descanso ou aplica descanso inteligente para Drop
+      // Dispara o cronômetro de descanso ou aplica descanso inteligente para Drop e Bi-set / SuperSet
       const currentIdx = exercise.sets.findIndex((s) => s.id === setItem.id);
       const nextSet =
         currentIdx >= 0 && currentIdx < exercise.sets.length - 1
@@ -658,9 +697,42 @@ export const ActiveSessionScreen: React.FC = () => {
         setToastMessage('Sem descanso! Reduza a carga para o Drop');
         setToastVisible(true);
       } else {
-        const restTime = setItem.restS ?? exercise.restS ?? defaultRestFor(setItem.type);
-        if (autoRestTimer && restTime > 0) {
-          startRestTimer(restTime);
+        // Verifica se faz parte de um par Bi-set ou SuperSet e se deve pular o descanso
+        const currentExIdx = exercises.findIndex((e) => e.id === exercise.id);
+        const pairSkip = shouldSkipRestForPair(
+          exercises.map((e) => ({
+            id: e.id,
+            name: e.name,
+            supersetId: e.supersetId,
+            supersetType: e.supersetType,
+            sets: e.sets,
+          })),
+          currentExIdx,
+          currentIdx
+        );
+
+        if (pairSkip.skip) {
+          // Se for Exercício A com série correspondente em B: NÃO dispara descanso, zera timer ativo e exibe toast claro
+          setRestActive(false);
+          setRestRemaining(0);
+          setRestTotalSeconds(0);
+          setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
+          setToastVisible(true);
+
+          // Expande o Exercício B para facilitar a transição imediata do par
+          if (currentExIdx >= 0 && currentExIdx < exercises.length - 1) {
+            const nextExId = exercises[currentExIdx + 1].id;
+            setExpandedExerciseId(nextExId);
+            setExpandedMap((prev) => ({
+              ...prev,
+              [nextExId]: true,
+            }));
+          }
+        } else {
+          const restTime = setItem.restS ?? exercise.restS ?? defaultRestFor(setItem.type);
+          if (autoRestTimer && restTime > 0) {
+            startRestTimer(restTime);
+          }
         }
       }
 
@@ -946,6 +1018,8 @@ export const ActiveSessionScreen: React.FC = () => {
     let effortValue: number | null = null;
     let initialKg: number | null = null;
 
+    let techniqueConfigStr: string | null = null;
+
     if (optionKey === 'warmup') {
       setType = 'warmup';
       minReps = 8;
@@ -972,6 +1046,34 @@ export const ActiveSessionScreen: React.FC = () => {
       const prevSet = targetExercise.sets[targetExercise.sets.length - 1];
       const prevKg = prevSet?.weight ?? null;
       initialKg = calcDropFromWeightKg(prevKg, 20, targetExercise.defaultIncrement ?? 2.5);
+    } else if (optionKey === 'cluster') {
+      setType = 'cluster';
+      repsMode = 'reps';
+      techniqueConfigStr = JSON.stringify(DEFAULT_CLUSTER_CONFIG);
+      minReps = DEFAULT_CLUSTER_CONFIG.blocks * DEFAULT_CLUSTER_CONFIG.block_reps;
+      maxReps = minReps;
+      effortMode = 'none';
+    } else if (optionKey === 'muscle_round') {
+      setType = 'muscle_round';
+      repsMode = 'reps';
+      techniqueConfigStr = JSON.stringify(DEFAULT_MUSCLE_ROUND_CONFIG);
+      minReps = DEFAULT_MUSCLE_ROUND_CONFIG.blocks * DEFAULT_MUSCLE_ROUND_CONFIG.block_reps;
+      maxReps = minReps;
+      effortMode = 'none';
+    } else if (optionKey === 'myo_reps') {
+      setType = 'myo_reps';
+      repsMode = 'reps_range';
+      techniqueConfigStr = JSON.stringify(DEFAULT_MYO_REPS_CONFIG);
+      minReps = DEFAULT_MYO_REPS_CONFIG.activation_min;
+      maxReps = DEFAULT_MYO_REPS_CONFIG.activation_max;
+      effortMode = 'none';
+    } else if (optionKey === 'rest_pause') {
+      setType = 'rest_pause';
+      repsMode = 'reps_max';
+      techniqueConfigStr = JSON.stringify(DEFAULT_REST_PAUSE_CONFIG);
+      minReps = null;
+      maxReps = null;
+      effortMode = 'none';
     }
 
     if (initialKg === null) {
@@ -992,8 +1094,9 @@ export const ActiveSessionScreen: React.FC = () => {
          id, session_exercise_id, "index", weight, reps, rpe, is_warmup,
          completed_at, is_pr_weight, is_pr_volume, type, reps_mode,
          min_reps, max_reps, effort_mode, effort_value, effort_value_max,
-         effort_ref_exercise_id, rest_s, is_session_only, drop_percent
-       ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, 0, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?)`,
+         effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+         technique_config, sub_reps
+       ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, 0, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?, NULL)`,
       [
         newSetId,
         targetExercise.id,
@@ -1008,6 +1111,7 @@ export const ActiveSessionScreen: React.FC = () => {
         effortMode,
         effortValue,
         dropPercent,
+        techniqueConfigStr,
       ]
     );
 
@@ -1017,6 +1121,104 @@ export const ActiveSessionScreen: React.FC = () => {
     setSetTypeSheetVisible(false);
     setAddSetExerciseId(null);
     loadSession();
+  };
+
+  const handleUpdateSubReps = (
+    exerciseId: string,
+    setId: string,
+    newSubReps: number[],
+    isCompleteAll: boolean
+  ) => {
+    const rawDb = getExpoDb();
+    const exercise = exercises.find((e) => e.id === exerciseId);
+    if (!exercise) return;
+    const targetSet = exercise.sets.find((s) => s.id === setId);
+    if (!targetSet) return;
+
+    const rawCfg = targetSet.technique_config ?? (targetSet as any).techniqueConfig;
+    const newTotalReps = sumSubReps(newSubReps);
+    const subRepsJson = JSON.stringify(newSubReps);
+
+    let myoStopped = false;
+    if (targetSet.type === 'myo_reps') {
+      const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg) || DEFAULT_MYO_REPS_CONFIG;
+      if (shouldStopMyoReps(cfg, newSubReps)) {
+        myoStopped = true;
+        isCompleteAll = true;
+      }
+    }
+
+    const completedTime = isCompleteAll ? Date.now() : null;
+
+    if (isCompleteAll) {
+      rawDb.runSync(
+        `UPDATE sets
+         SET sub_reps = ?, reps = ?, completed_at = ?, is_pr_weight = 0, is_pr_volume = 0
+         WHERE id = ?`,
+        [subRepsJson, newTotalReps, completedTime, setId]
+      );
+    } else {
+      rawDb.runSync(
+        `UPDATE sets
+         SET sub_reps = ?, reps = ?
+         WHERE id = ?`,
+        [subRepsJson, newTotalReps, setId]
+      );
+    }
+
+    setExercises((prev) =>
+      prev.map((ex) =>
+        ex.id === exerciseId
+          ? {
+              ...ex,
+              sets: ex.sets.map((s) =>
+                s.id === setId
+                  ? {
+                      ...s,
+                      sub_reps: subRepsJson,
+                      subReps: subRepsJson,
+                      reps: newTotalReps,
+                      completedAt: isCompleteAll ? completedTime : s.completedAt,
+                      isPrWeight: false,
+                      isPrVolume: false,
+                    }
+                  : s
+              ),
+            }
+          : ex
+      )
+    );
+
+    if (isCompleteAll) {
+      if (myoStopped) {
+        setToastMessage('Abaixo do mínimo — série encerrada');
+        setToastVisible(true);
+        triggerHaptic('warning');
+      } else {
+        triggerHaptic('success');
+      }
+      const restTime = targetSet.restS ?? exercise.restS ?? defaultRestFor(targetSet.type);
+      if (autoRestTimer && restTime > 0) {
+        startRestTimer(restTime, 'Descanso');
+      }
+    } else {
+      triggerHaptic('light');
+      let intraRestS = 15;
+      if (targetSet.type === 'muscle_round') {
+        const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg);
+        intraRestS = cfg?.intra_rest_s ?? 10;
+      } else if (targetSet.type === 'cluster') {
+        const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg);
+        intraRestS = cfg?.intra_rest_s ?? 15;
+      } else if (targetSet.type === 'myo_reps') {
+        const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg);
+        intraRestS = cfg?.intra_rest_s ?? 15;
+      } else if (targetSet.type === 'rest_pause') {
+        const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawCfg);
+        intraRestS = cfg?.intra_rest_s ?? 15;
+      }
+      startRestTimer(intraRestS, 'Pausa intra-série', 5);
+    }
   };
 
   const handleRemoveExerciseById = (sessionExerciseId: string) => {
@@ -1682,98 +1884,122 @@ export const ActiveSessionScreen: React.FC = () => {
           </Card>
         ) : (
           <View style={styles.exercisesList}>
-            {exercises.map((exercise, exIndex) => (
-              <View key={exercise.id} style={styles.exerciseBlockContainer}>
-                <ExerciseCard
-                  index={exIndex}
-                  exercise={{
-                    id: exercise.id,
-                    exerciseId: exercise.exerciseId,
-                    name: exercise.name,
-                    restS: exercise.restS,
-                    defaultRest: exercise.restS,
-                    defaultRestS: exercise.restS,
-                    note: exercise.note,
-                    sets: exercise.sets.map((s, sIdx) => ({
-                      id: s.id,
-                      weightKg: s.weight,
-                      reps: s.reps,
-                      rpe: s.rpe,
-                      isWarmup: s.isWarmup,
-                      isFailure: s.type === 'failure',
-                      completedAt: s.completedAt,
-                      isPr: s.isPrWeight || s.isPrVolume,
-                      type: s.type,
-                      repsMode: s.repsMode,
-                      minReps: s.minReps,
-                      maxReps: s.maxReps,
-                      effortMode: s.effortMode,
-                      effortValue: s.effortValue,
-                      effortValueMax: s.effortValueMax,
-                      effortRefExerciseId: s.effortRefExerciseId,
-                      rest_s: s.restS,
-                      is_session_only: s.is_session_only,
-                      completed: s.completedAt !== null,
-                      manual_weight: s.manual_weight,
-                      drop_percent: s.drop_percent,
-                      dropPercent: s.drop_percent,
-                      previous: exercise.previousSets?.[sIdx]
-                        ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
-                        : null,
-                    })),
-                  }}
-                  mode="active"
-                  unit={unit}
-                  isExpanded={expandedMap[exercise.id] !== false}
-                  onToggleExpand={() => handleToggleExerciseExpand(exercise.id)}
-                  canMoveUp={exIndex > 0}
-                  canMoveDown={exIndex < exercises.length - 1}
-                  onCycleRest={() => handleCycleExerciseRest(exercise)}
-                  onUpdateNote={(exId, note) => handleUpdateExerciseNote(exId, note)}
-                  onOpenAddSet={() => {
-                    setAddSetExerciseId(exercise.id);
-                    setSetTypeSheetVisible(true);
-                  }}
-                  onSwapExercise={() => {
-                    navigation.navigate('AddExercises', {
-                      sessionId,
-                      replaceTargetWorkoutExerciseId: exercise.id,
-                      existingExerciseIds: exercises
-                        .map((e) => e.exerciseId)
-                        .filter((id) => id !== exercise.exerciseId),
-                      fromScreen: 'ActiveSession',
-                    });
-                  }}
-                  onRemoveExercise={() => handleRemoveExerciseById(exercise.id)}
-                  onMoveUp={() => handleMoveExercise(exercise.id, 'up')}
-                  onMoveDown={() => handleMoveExercise(exercise.id, 'down')}
-                  onOpenPlateCalculator={(exId) => {
-                    const ex = exercises.find((e) => e.id === exId);
-                    const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
-                    setPlateExerciseName(ex?.name || 'Exercício com barra');
-                    setPlateInitialWeight(currentSet ? currentSet.weight : 60);
-                    setPlateSheetVisible(true);
-                  }}
-                  onToggleComplete={(exId, setVm) => {
-                    const found = exercise.sets.find((s) => s.id === setVm.id);
-                    if (found) handleToggleSetCheck(exercise, found);
-                  }}
-                  onToggleAllComplete={(exId) => {
-                    handleToggleAllComplete(exId);
-                  }}
-                  onActiveChange={(exId, setId, field, val) => {
-                    handleActiveChange(exId, setId, field, val);
-                  }}
-                  onHeaderPress={() => {
-                    setSelectedExerciseForAction(exercise);
-                    setActionSheetVisible(true);
-                  }}
-                  onMenuAction={(exId, action, setId) => {
-                    handleMenuAction(exId, action, setId);
-                  }}
-                />
-              </View>
-            ))}
+            {exercises.map((exercise, exIndex) => {
+              const nextEx = exIndex < exercises.length - 1 ? exercises[exIndex + 1] : null;
+              const prevEx = exIndex > 0 ? exercises[exIndex - 1] : null;
+              const isPaired = Boolean(exercise.supersetId);
+              const isFirstOfPair = isPaired && nextEx?.supersetId === exercise.supersetId;
+              const isSecondOfPair = isPaired && prevEx?.supersetId === exercise.supersetId;
+              const pairPosition = isFirstOfPair ? 'first' : isSecondOfPair ? 'second' : 'none';
+              const pairType = exercise.supersetType || null;
+
+              return (
+                <View
+                  key={exercise.id}
+                  style={[
+                    styles.exerciseBlockContainer,
+                    isFirstOfPair && { marginBottom: -6 },
+                  ]}
+                >
+                  <ExerciseCard
+                    index={exIndex}
+                    exercise={{
+                      id: exercise.id,
+                      exerciseId: exercise.exerciseId,
+                      name: exercise.name,
+                      restS: exercise.restS,
+                      defaultRest: exercise.restS,
+                      defaultRestS: exercise.restS,
+                      note: exercise.note,
+                      supersetId: exercise.supersetId,
+                      supersetType: exercise.supersetType,
+                      sets: exercise.sets.map((s, sIdx) => ({
+                        id: s.id,
+                        weightKg: s.weight,
+                        reps: s.reps,
+                        rpe: s.rpe,
+                        isWarmup: s.isWarmup,
+                        isFailure: s.type === 'failure',
+                        completedAt: s.completedAt,
+                        isPr: s.isPrWeight || s.isPrVolume,
+                        type: s.type,
+                        repsMode: s.repsMode,
+                        minReps: s.minReps,
+                        maxReps: s.maxReps,
+                        effortMode: s.effortMode,
+                        effortValue: s.effortValue,
+                        effortValueMax: s.effortValueMax,
+                        effortRefExerciseId: s.effortRefExerciseId,
+                        rest_s: s.restS,
+                        is_session_only: s.is_session_only,
+                        completed: s.completedAt !== null,
+                        manual_weight: s.manual_weight,
+                        drop_percent: s.drop_percent,
+                        dropPercent: s.drop_percent,
+                        previous: exercise.previousSets?.[sIdx]
+                          ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
+                          : null,
+                      })),
+                    }}
+                    mode="active"
+                    unit={unit}
+                    isExpanded={expandedMap[exercise.id] !== false}
+                    onToggleExpand={() => handleToggleExerciseExpand(exercise.id)}
+                    canMoveUp={exIndex > 0}
+                    canMoveDown={exIndex < exercises.length - 1}
+                    onCycleRest={() => handleCycleExerciseRest(exercise)}
+                    onUpdateNote={(exId, note) => handleUpdateExerciseNote(exId, note)}
+                    onOpenAddSet={() => {
+                      setAddSetExerciseId(exercise.id);
+                      setSetTypeSheetVisible(true);
+                    }}
+                    onSwapExercise={() => {
+                      navigation.navigate('AddExercises', {
+                        sessionId,
+                        replaceTargetWorkoutExerciseId: exercise.id,
+                        existingExerciseIds: exercises
+                          .map((e) => e.exerciseId)
+                          .filter((id) => id !== exercise.exerciseId),
+                        fromScreen: 'ActiveSession',
+                      });
+                    }}
+                    onRemoveExercise={() => handleRemoveExerciseById(exercise.id)}
+                    onMoveUp={() => handleMoveExercise(exercise.id, 'up')}
+                    onMoveDown={() => handleMoveExercise(exercise.id, 'down')}
+                    onOpenPlateCalculator={(exId) => {
+                      const ex = exercises.find((e) => e.id === exId);
+                      const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
+                      setPlateExerciseName(ex?.name || 'Exercício com barra');
+                      setPlateInitialWeight(currentSet ? currentSet.weight : 60);
+                      setPlateSheetVisible(true);
+                    }}
+                    onToggleComplete={(exId, setVm) => {
+                      const found = exercise.sets.find((s) => s.id === setVm.id);
+                      if (found) handleToggleSetCheck(exercise, found);
+                    }}
+                    onToggleAllComplete={(exId) => {
+                      handleToggleAllComplete(exId);
+                    }}
+                    onActiveChange={(exId, setId, field, val) => {
+                      handleActiveChange(exId, setId, field, val);
+                    }}
+                    onUpdateSubReps={(exId, setId, newSub, isComplete) => {
+                      handleUpdateSubReps(exId, setId, newSub, isComplete);
+                    }}
+                    onHeaderPress={() => {
+                      setSelectedExerciseForAction(exercise);
+                      setActionSheetVisible(true);
+                    }}
+                    onMenuAction={(exId, action, setId) => {
+                      handleMenuAction(exId, action, setId);
+                    }}
+                    isPaired={isPaired}
+                    pairPosition={pairPosition}
+                    pairType={pairType}
+                  />
+                </View>
+              );
+            })}
 
             {/* BOTÃO PARA ADICIONAR EXERCÍCIO ADICIONAL AO TREINO */}
             <Pressable
@@ -1812,6 +2038,7 @@ export const ActiveSessionScreen: React.FC = () => {
             setRestRemaining(0);
           }}
           bottomOffset={Math.max(insets.bottom, 12) + 8}
+          label={restLabel}
         />
       )}
 
