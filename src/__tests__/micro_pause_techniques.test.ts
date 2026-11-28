@@ -395,7 +395,7 @@ describe('ETAPA 3 — Micro-pause Techniques (Cluster, Muscle-Round, Myo-Reps, R
           reps: 8,
           sub_reps: '[2,2,2,2]',
           muscleGroup: 'Peito',
-          secondaryMuscles: '["Tríceps", "Ombros"]',
+          secondaryMuscles: '["Tríceps", "Ombro anterior"]',
         },
         {
           completedAt: 123456,
@@ -410,10 +410,10 @@ describe('ETAPA 3 — Micro-pause Techniques (Cluster, Muscle-Round, Myo-Reps, R
       const dist = calcMuscleSetsDistribution(setsWithEx);
       // Peito: 2 séries principais = 2.0
       // Tríceps: 2 participações secundárias = 1.0 (0.5 + 0.5)
-      // Ombros: 1 participação secundária = 0.5
+      // Ombro anterior: 1 participação secundária = 0.5
       const peito = dist.find((d) => d.muscle === 'Peito');
       const triceps = dist.find((d) => d.muscle === 'Tríceps');
-      const ombros = dist.find((d) => d.muscle === 'Ombros');
+      const ombros = dist.find((d) => d.muscle === 'Ombro anterior');
 
       expect(peito?.sets).toBe(2);
       expect(peito?.primarySets).toBe(2);
