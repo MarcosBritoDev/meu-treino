@@ -1,12 +1,32 @@
 import { WorkoutEstimateInput } from './types';
+import { isMicroPauseTechnique, calcMicroPauseIntraRest } from './techniqueMath';
 
 // Duração média estimada para a execução ativa de uma série (em segundos)
 export const AVG_SET_DURATION_S = 45;
 
 /**
+ * Retorna o tempo estimado de execução ativa de uma série individual (em segundos),
+ * somando AVG_SET_DURATION_S (45s) e as micro-pausas intra-série caso seja técnica especial.
+ */
+export function calcSetEstimatedDuration(set: {
+  type?: string | null;
+  technique_config?: string | object | null;
+  techniqueConfig?: string | object | null;
+}): number {
+  const type = set?.type;
+  if (!isMicroPauseTechnique(type)) {
+    return AVG_SET_DURATION_S;
+  }
+  const intra = calcMicroPauseIntraRest(type, set.technique_config ?? set.techniqueConfig);
+  return AVG_SET_DURATION_S + intra;
+}
+
+/**
  * Estima a duração total de um treino em segundos.
  * 
  * Cada série tem ~45s de execução ativa + o tempo de descanso configurado (`restS`).
+ * Séries com técnicas intra-série (Cluster, Muscle-Round, Myo-Reps, Rest-Pause)
+ * somam suas pausas intra-série ao tempo da série.
  * Quando o exercício A fizer par com o B (Bi-set / SuperSet), o descanso das séries do A
  * que têm série correspondente no B é descontado (o descanso ocorre apenas após o B).
  * O último descanso após a série final do treino é desconsiderado.
@@ -22,6 +42,7 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
   let totalSets = 0;
   let totalRestS = 0;
   let lastRestS = 0;
+  let extraIntraRestS = 0;
 
   const exercises = workout.exercises;
   for (let i = 0; i < exercises.length; i++) {
@@ -32,6 +53,25 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
     if (sets <= 0) continue;
 
     totalSets += sets;
+
+    // Calcular micro-pausas intra-série se houver sets planejados ou técnica no exercício
+    const exerciseSets = (ex as any).sets || (ex as any).plannedSets;
+    if (Array.isArray(exerciseSets) && exerciseSets.length > 0) {
+      for (const s of exerciseSets) {
+        if (s && isMicroPauseTechnique(s.type)) {
+          extraIntraRestS += calcMicroPauseIntraRest(
+            s.type,
+            s.technique_config ?? s.techniqueConfig
+          );
+        }
+      }
+    } else if ((ex as any).type && isMicroPauseTechnique((ex as any).type)) {
+      extraIntraRestS +=
+        calcMicroPauseIntraRest(
+          (ex as any).type,
+          (ex as any).technique_config ?? (ex as any).techniqueConfig
+        ) * sets;
+    }
 
     const supersetId = ex.supersetId || (ex as any).superset_id;
     let isFirstOfPair = false;
@@ -86,7 +126,7 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
     return 0;
   }
 
-  const workTime = totalSets * AVG_SET_DURATION_S;
+  const workTime = totalSets * AVG_SET_DURATION_S + extraIntraRestS;
   // Desconta o descanso após a última série do treino
   const adjustedRest = Math.max(0, totalRestS - lastRestS);
 

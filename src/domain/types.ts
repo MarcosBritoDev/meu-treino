@@ -1,6 +1,8 @@
 export * from './exerciseCatalog';
+export * from './techniqueMath';
 
 import type { Muscle } from './exerciseCatalog';
+import type { MicroPauseSetType, TechniqueConfig } from './techniqueMath';
 
 export type MuscleGroup =
   | Muscle
@@ -24,6 +26,10 @@ export interface SetData {
   type?: SetType;
   drop_percent?: number | null;
   dropPercent?: number | null;
+  technique_config?: string | null;
+  techniqueConfig?: string | null;
+  sub_reps?: string | null;
+  subReps?: string | null;
 }
 
 export interface PRResult {
@@ -45,13 +51,25 @@ export interface WorkoutExerciseEstimate {
   superset_id?: string | null;
   supersetType?: SupersetType | string | null;
   superset_type?: SupersetType | string | null;
+  sets?: Array<{
+    type?: SetType | string;
+    technique_config?: string | TechniqueConfig | null;
+    techniqueConfig?: string | TechniqueConfig | null;
+    restS?: number | null;
+    rest_s?: number | null;
+  }>;
 }
 
 export interface WorkoutEstimateInput {
   exercises: WorkoutExerciseEstimate[];
 }
 
-export type SetType = 'warmup' | 'normal' | 'failure' | 'drop';
+export type SetType =
+  | 'warmup'
+  | 'normal'
+  | 'failure'
+  | 'drop'
+  | MicroPauseSetType;
 
 export type RepsMode =
   | 'reps'
@@ -86,6 +104,8 @@ export interface PlannedSet {
   restS?: number | null;
   drop_percent?: number | null;
   dropPercent?: number | null;
+  technique_config?: string | null;
+  techniqueConfig?: string | null;
 }
 
 export interface SessionSet {
@@ -111,5 +131,10 @@ export interface SessionSet {
   isSessionOnly?: boolean;
   drop_percent?: number | null;
   dropPercent?: number | null;
+  technique_config?: string | null;
+  techniqueConfig?: string | null;
+  sub_reps?: string | null;
+  subReps?: string | null;
 }
+
 

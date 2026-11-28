@@ -1,4 +1,5 @@
 export * from './types';
+export * from './techniqueMath';
 export * from './volume';
 export * from './pr';
 export * from './weight';
@@ -16,6 +17,7 @@ export {
   formatDecimalBR,
   formatRepsTarget,
   formatRepsShort,
+  formatRestShort,
   formatEffort,
   formatTarget,
   suggestDropWeightKg,

@@ -780,9 +780,11 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
         effort_ref_exercise_id: string | null;
         rest_s: number | null;
         drop_percent: number | null;
+        technique_config: string | null;
       }>(
         `SELECT id, position, type, reps_mode, min_reps, max_reps, effort_mode,
-                effort_value, effort_value_max, effort_ref_exercise_id, rest_s, drop_percent
+                effort_value, effort_value_max, effort_ref_exercise_id, rest_s, drop_percent,
+                technique_config
          FROM workout_exercise_sets
          WHERE workout_exercise_id = ?
          ORDER BY position ASC`,
@@ -903,8 +905,9 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
                id, session_exercise_id, "index", weight, reps, rpe, is_warmup,
                completed_at, is_pr_weight, is_pr_volume, type, reps_mode,
                min_reps, max_reps, effort_mode, effort_value, effort_value_max,
-               effort_ref_exercise_id, rest_s, is_session_only, drop_percent
-             ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+               effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+               technique_config, sub_reps
+             ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL)`,
             [
               setId,
               seId,
@@ -922,6 +925,7 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
               ps.effort_ref_exercise_id,
               ps.rest_s,
               dropPercent,
+              ps.technique_config ?? null,
             ]
           );
 
@@ -1599,7 +1603,9 @@ export function getWorkoutExerciseSets(workoutExerciseId: string): PlannedSet[] 
        effort_ref_exercise_id AS effortRefExerciseId,
        rest_s AS restS,
        drop_percent AS dropPercent,
-       drop_percent AS drop_percent
+       drop_percent AS drop_percent,
+       technique_config AS techniqueConfig,
+       technique_config AS technique_config
      FROM workout_exercise_sets
      WHERE workout_exercise_id = ?
      ORDER BY position ASC`,
@@ -1688,11 +1694,18 @@ export function saveWorkoutExerciseSets(
           : 20
         : null;
 
+    const techniqueConfig = s.technique_config ?? s.techniqueConfig ?? null;
+    const techniqueConfigStr =
+      typeof techniqueConfig === 'object' && techniqueConfig !== null
+        ? JSON.stringify(techniqueConfig)
+        : (techniqueConfig ?? null);
+
     rawDb.runSync(
       `INSERT INTO workout_exercise_sets (
          id, workout_exercise_id, position, type, reps_mode, min_reps, max_reps,
-         effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, drop_percent
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, drop_percent,
+         technique_config
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         workoutExerciseId,
@@ -1707,6 +1720,7 @@ export function saveWorkoutExerciseSets(
         s.effortRefExerciseId ?? s.effort_ref_exercise_id ?? null,
         s.restS ?? s.rest_s ?? null,
         dropPercent,
+        techniqueConfigStr,
       ]
     );
   }
@@ -1763,7 +1777,11 @@ export function getSessionSets(sessionExerciseId: string): SessionSet[] {
        rest_s AS restS,
        is_session_only AS isSessionOnly,
        drop_percent AS dropPercent,
-       drop_percent AS drop_percent
+       drop_percent AS drop_percent,
+       technique_config AS techniqueConfig,
+       technique_config AS technique_config,
+       sub_reps AS subReps,
+       sub_reps AS sub_reps
      FROM sets
      WHERE session_exercise_id = ?
      ORDER BY "index" ASC`,
@@ -1804,6 +1822,10 @@ export function saveSessionSet(set: {
   isSessionOnly?: boolean;
   drop_percent?: number | null;
   dropPercent?: number | null;
+  technique_config?: string | null;
+  techniqueConfig?: string | null;
+  sub_reps?: string | null;
+  subReps?: string | null;
 }): void {
   const rawDb = getExpoDb();
   const setType = (set.type || 'normal') as SetType;
@@ -1815,13 +1837,26 @@ export function saveSessionSet(set: {
         : 20
       : null;
 
+  const rawTechniqueConfig = set.technique_config ?? set.techniqueConfig ?? null;
+  const techniqueConfigStr =
+    typeof rawTechniqueConfig === 'object' && rawTechniqueConfig !== null
+      ? JSON.stringify(rawTechniqueConfig)
+      : (rawTechniqueConfig ?? null);
+
+  const rawSubReps = set.sub_reps ?? set.subReps ?? null;
+  const subRepsStr =
+    Array.isArray(rawSubReps) || (typeof rawSubReps === 'object' && rawSubReps !== null)
+      ? JSON.stringify(rawSubReps)
+      : (rawSubReps ?? null);
+
   rawDb.runSync(
     `INSERT INTO sets (
        id, session_exercise_id, "index", weight, reps, rpe, is_warmup,
        completed_at, is_pr_weight, is_pr_volume, type, reps_mode,
        min_reps, max_reps, effort_mode, effort_value, effort_value_max,
-       effort_ref_exercise_id, rest_s, is_session_only, drop_percent
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+       technique_config, sub_reps
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        "index" = excluded."index",
        weight = excluded.weight,
@@ -1841,7 +1876,9 @@ export function saveSessionSet(set: {
        effort_ref_exercise_id = excluded.effort_ref_exercise_id,
        rest_s = excluded.rest_s,
        is_session_only = excluded.is_session_only,
-       drop_percent = excluded.drop_percent`,
+       drop_percent = excluded.drop_percent,
+       technique_config = excluded.technique_config,
+       sub_reps = excluded.sub_reps`,
     [
       set.id,
       set.sessionExerciseId,
@@ -1864,6 +1901,8 @@ export function saveSessionSet(set: {
       set.restS ?? null,
       set.isSessionOnly ? 1 : 0,
       dropPercent,
+      techniqueConfigStr,
+      subRepsStr,
     ]
   );
 }

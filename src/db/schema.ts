@@ -103,6 +103,7 @@ export const workoutExerciseSets = sqliteTable('workout_exercise_sets', {
   effortRefExerciseId: text('effort_ref_exercise_id'),
   restS: integer('rest_s'),
   dropPercent: real('drop_percent'),
+  techniqueConfig: text('technique_config'),
 });
 
 /**
@@ -165,6 +166,8 @@ export const sets = sqliteTable('sets', {
   restS: integer('rest_s'),
   isSessionOnly: integer('is_session_only', { mode: 'boolean' }).notNull().default(false),
   dropPercent: real('drop_percent'),
+  techniqueConfig: text('technique_config'),
+  subReps: text('sub_reps'),
 });
 
 export type Setting = typeof settings.$inferSelect;

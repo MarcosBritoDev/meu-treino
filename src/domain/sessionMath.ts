@@ -1,5 +1,26 @@
 import { PlannedSet, SetType, RepsMode, EffortMode, SupersetType, SkipRestResult } from './types';
 export type { PlannedSet, SetType, RepsMode, EffortMode, SupersetType, SkipRestResult } from './types';
+import {
+  isMicroPauseTechnique,
+  parseTechniqueConfig,
+  parseSubReps,
+  sumSubReps,
+  shouldStopMyoReps,
+  calcMicroPauseIntraRest,
+  DEFAULT_CLUSTER_CONFIG,
+  DEFAULT_MUSCLE_ROUND_CONFIG,
+  DEFAULT_MYO_REPS_CONFIG,
+  DEFAULT_REST_PAUSE_CONFIG,
+  TECHNIQUE_PRESETS,
+  MicroPauseSetType,
+  ClusterConfig,
+  MuscleRoundConfig,
+  MyoRepsConfig,
+  RestPauseConfig,
+  TechniqueConfig,
+  TechniqueConfigMap,
+} from './techniqueMath';
+export * from './techniqueMath';
 
 export type Unit = 'kg' | 'lb';
 
@@ -80,6 +101,8 @@ interface SetTargetLike {
   min_reps?: number | null;
   maxReps?: number | null;
   max_reps?: number | null;
+  technique_config?: string | TechniqueConfig | null;
+  techniqueConfig?: string | TechniqueConfig | null;
 }
 
 /**
@@ -90,6 +113,26 @@ export function formatRepsTarget(set: SetTargetLike): string {
   const type = set.type || 'normal';
   if (type === 'failure' || type === 'drop') {
     return 'até a falha';
+  }
+
+  if (isMicroPauseTechnique(type)) {
+    const rawCfg = (set as any).technique_config ?? (set as any).techniqueConfig;
+    if (type === 'cluster') {
+      const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg);
+      return `${cfg?.blocks ?? 4} × ${cfg?.block_reps ?? 2} reps`;
+    }
+    if (type === 'muscle_round') {
+      const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg);
+      return `${cfg?.blocks ?? 6} × ${cfg?.block_reps ?? 4} reps`;
+    }
+    if (type === 'myo_reps') {
+      const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg);
+      return `${cfg?.activation_min ?? 12}–${cfg?.activation_max ?? 20} + mín. ${cfg?.mini_target_reps ?? 4}`;
+    }
+    if (type === 'rest_pause') {
+      const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawCfg);
+      return `Falha + ${cfg?.pauses ?? 2}× RP`;
+    }
   }
 
   const mode = (set.repsMode || set.reps_mode || 'reps_range') as RepsMode;
@@ -133,6 +176,26 @@ export function formatRepsShort(set: SetTargetLike): string {
   const type = set.type || 'normal';
   if (type === 'failure' || type === 'drop') {
     return 'Falha';
+  }
+
+  if (isMicroPauseTechnique(type)) {
+    const rawCfg = (set as any).technique_config ?? (set as any).techniqueConfig;
+    if (type === 'cluster') {
+      const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg);
+      return `${cfg?.blocks ?? 4}×${cfg?.block_reps ?? 2}`;
+    }
+    if (type === 'muscle_round') {
+      const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg);
+      return `${cfg?.blocks ?? 6}×${cfg?.block_reps ?? 4}`;
+    }
+    if (type === 'myo_reps') {
+      const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg);
+      return `${cfg?.activation_min ?? 12}–${cfg?.activation_max ?? 20}+${cfg?.mini_target_reps ?? 4}`;
+    }
+    if (type === 'rest_pause') {
+      const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawCfg);
+      return `RP (${cfg?.pauses ?? 2}×)`;
+    }
   }
 
   const mode = (set.repsMode || set.reps_mode || 'reps_range') as RepsMode;
@@ -180,6 +243,8 @@ interface SetEffortLike {
   effort_ref_exercise_id?: string | null;
   drop_percent?: number | null;
   dropPercent?: number | null;
+  technique_config?: string | TechniqueConfig | null;
+  techniqueConfig?: string | TechniqueConfig | null;
 }
 
 /**
@@ -204,6 +269,26 @@ export function formatEffort(
       return `-${formattedPercent}% da anterior`;
     }
     return '';
+  }
+
+  if (isMicroPauseTechnique(type)) {
+    const rawCfg = (set as any).technique_config ?? (set as any).techniqueConfig;
+    if (type === 'cluster') {
+      const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg);
+      return `Cluster · ${cfg?.intra_rest_s ?? 15}s`;
+    }
+    if (type === 'muscle_round') {
+      const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg);
+      return `Muscle-Round · ${cfg?.intra_rest_s ?? 10}s`;
+    }
+    if (type === 'myo_reps') {
+      const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg);
+      return `Myo-Reps · ${cfg?.intra_rest_s ?? 15}s`;
+    }
+    if (type === 'rest_pause') {
+      const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawCfg);
+      return `Rest-Pause · ${cfg?.intra_rest_s ?? 15}s`;
+    }
   }
 
   if (type !== 'normal') return '';
@@ -434,11 +519,15 @@ export function getSetDisplayLabel(
   if (type === 'warmup') return 'A';
   if (type === 'failure') return 'F';
   if (type === 'drop') return 'D';
+  if (type === 'cluster') return 'CL';
+  if (type === 'muscle_round') return 'MR';
+  if (type === 'myo_reps') return 'MYO';
+  if (type === 'rest_pause') return 'RP';
 
   let normalCount = 0;
   for (let i = 0; i <= index; i++) {
     const t = (sets[i].type || (sets[i].isWarmup ? 'warmup' : 'normal')) as SetType;
-    if (t !== 'warmup' && t !== 'drop') {
+    if (t !== 'warmup' && t !== 'drop' && !isMicroPauseTechnique(t)) {
       normalCount++;
     }
   }
@@ -591,7 +680,7 @@ export function sanitizePlannedSet<T extends Record<string, any>>(set: T): T {
   const s: any = { ...set };
   const type = (s.type || 'normal') as SetType;
 
-  if (type === 'warmup' || type === 'failure' || type === 'drop') {
+  if (type === 'warmup' || type === 'failure' || type === 'drop' || isMicroPauseTechnique(type)) {
     s.effortMode = 'none';
     if ('effort_mode' in s) (s as any).effort_mode = 'none';
     s.effortValue = null;
@@ -705,7 +794,11 @@ export function calcularVolume(sets: SetLike[], equipment?: string): number {
   return round2(
     sets
       .filter((s) => s.completedAt !== null && s.completedAt !== false && isSetInVolume(s))
-      .reduce((sum, s) => sum + (Number(s.weight) || 0) * (Number(s.reps) || 0) * factor, 0),
+      .reduce((sum, s) => {
+        const rawSub = (s as any).sub_reps ?? (s as any).subReps;
+        const reps = Number(s.reps) || (rawSub ? sumSubReps(rawSub) : 0);
+        return sum + (Number(s.weight) || 0) * reps * factor;
+      }, 0),
   );
 }
 
@@ -878,6 +971,10 @@ export function serializeExercisesForDirtyCheck(
     restS?: number | null;
     note?: string | null;
     sets?: Array<any>;
+    supersetId?: string | null;
+    superset_id?: string | null;
+    supersetType?: string | null;
+    superset_type?: string | null;
   }>
 ): string {
   return JSON.stringify(
@@ -886,6 +983,8 @@ export function serializeExercisesForDirtyCheck(
       name: e.name,
       restS: e.restS,
       note: e.note || '',
+      supersetId: e.supersetId ?? (e as any).superset_id ?? null,
+      supersetType: e.supersetType ?? (e as any).superset_type ?? null,
       sets: (e.sets || []).map((s) => ({
         type: s.type || 'normal',
         repsMode: s.repsMode || s.reps_mode || 'reps_range',

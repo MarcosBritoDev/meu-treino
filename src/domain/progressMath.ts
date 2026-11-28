@@ -1,4 +1,5 @@
 import { normalizeMuscleName, parseSecondaryMuscles, sanitizeSecondaryMuscles } from './exerciseCatalog';
+import { isMicroPauseTechnique } from './techniqueMath';
 
 /**
  * Interface de entrada para apuração de séries por grupo muscular.
@@ -41,8 +42,12 @@ export interface MuscleDistributionItem {
  */
 export function calcEpley1RM(
   weightKg: number | null | undefined,
-  reps: number | null | undefined
+  reps: number | null | undefined,
+  type?: string | null
 ): number {
+  if (type && (type === 'warmup' || type === 'drop' || isMicroPauseTechnique(type))) {
+    return 0;
+  }
   if (weightKg == null || reps == null) return 0;
   const w = Number(weightKg);
   const r = Number(reps);
@@ -58,7 +63,7 @@ export function calcEpley1RM(
 
 /**
  * Verifica se uma série é elegível para cálculo de 1RM estimado.
- * Regra: ignora séries 'warmup' e 'drop' (aceita apenas 'normal' e 'failure' concluídas).
+ * Regra: ignora séries 'warmup', 'drop' e micro-pausas (aceita apenas 'normal' e 'failure' concluídas).
  */
 export function isSetEligibleForE1RM(set: {
   completedAt?: number | null | boolean;
@@ -85,7 +90,7 @@ export function isSetEligibleForE1RM(set: {
   }
 
   const type = (set.type || 'normal').trim().toLowerCase();
-  if (type === 'warmup' || type === 'drop') {
+  if (type === 'warmup' || type === 'drop' || isMicroPauseTechnique(type)) {
     return false;
   }
 

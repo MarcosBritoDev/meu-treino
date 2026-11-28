@@ -223,4 +223,40 @@ export const migrations: Migration[] = [
       `ALTER TABLE session_exercises ADD COLUMN superset_type TEXT NULL CHECK (superset_type IN ('biset', 'superset'));`,
     ],
   },
+  {
+    version: 9,
+    name: '0007_micro_pause_techniques',
+    sql: [
+      `PRAGMA foreign_keys = OFF;`,
+      `CREATE TABLE IF NOT EXISTS workout_exercise_sets_new (
+        id TEXT PRIMARY KEY,
+        workout_exercise_id TEXT NOT NULL REFERENCES workout_exercises(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('warmup','normal','failure','drop','cluster','muscle_round','myo_reps','rest_pause')) DEFAULT 'normal',
+        reps_mode TEXT NOT NULL CHECK (reps_mode IN ('reps','reps_range','reps_max','amrap','time','time_range')) DEFAULT 'reps_range',
+        min_reps INTEGER,
+        max_reps INTEGER,
+        effort_mode TEXT NOT NULL CHECK (effort_mode IN ('none','rpe','rpe_range','rir','percent_1rm','percent_1rm_exercise','last_week_plus','last_session_plus')) DEFAULT 'none',
+        effort_value REAL,
+        effort_value_max REAL,
+        effort_ref_exercise_id TEXT,
+        rest_s INTEGER,
+        drop_percent REAL,
+        technique_config TEXT
+      );`,
+      `INSERT INTO workout_exercise_sets_new (
+        id, workout_exercise_id, position, type, reps_mode, min_reps, max_reps,
+        effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, drop_percent
+      )
+      SELECT 
+        id, workout_exercise_id, position, type, reps_mode, min_reps, max_reps,
+        effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, drop_percent
+      FROM workout_exercise_sets;`,
+      `DROP TABLE workout_exercise_sets;`,
+      `ALTER TABLE workout_exercise_sets_new RENAME TO workout_exercise_sets;`,
+      `PRAGMA foreign_keys = ON;`,
+      `ALTER TABLE sets ADD COLUMN technique_config TEXT NULL;`,
+      `ALTER TABLE sets ADD COLUMN sub_reps TEXT NULL;`,
+    ],
+  },
 ];
