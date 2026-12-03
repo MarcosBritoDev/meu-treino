@@ -41,6 +41,7 @@ import {
   parseTechniqueConfig,
   parseSubReps,
   sumSubReps,
+  formatSubRepsCompact,
   ClusterConfig,
   MuscleRoundConfig,
   DEFAULT_CLUSTER_CONFIG,
@@ -744,39 +745,69 @@ const SetRow = memo(function SetRow({
       </View>
 
       {/* 2. META E ANTERIOR (Zero truncamento para técnicas de micro-pausa) */}
-      <View style={s.activeColMeta}>
-        {isMicroPause ? (
-          <>
-            <Text allowFontScaling={true} style={s.activeStatPrimary}>
-              {effort || repsTarget}
+      {isMicroPause && isCompleted ? (
+        <Pressable
+          onPress={() => {
+            triggerHaptic('light');
+            onOpenTechniqueDock?.(set.id);
+          }}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          style={({ pressed }) => [s.activeColMeta, pressed && { opacity: 0.78 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`${effort || repsTarget}, ${repsTarget}${
+            subReps.length > 0 ? `, Feito: ${formatSubRepsCompact(subReps)}` : ''
+          }. Tocar para revisar ou editar blocos da série ${label}`}
+        >
+          <Text allowFontScaling={true} style={s.activeStatPrimary}>
+            {effort || repsTarget}
+          </Text>
+          <Text allowFontScaling={true} style={s.activeStatMetaLine}>
+            {repsTarget}
+          </Text>
+          {subReps.length > 0 ? (
+            <Text
+              allowFontScaling={true}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={s.activeStatBlocks}
+            >
+              {`Feito: ${formatSubRepsCompact(subReps)}`}
             </Text>
-            <Text allowFontScaling={true} style={s.activeStatMetaLine}>
-              {repsTarget}
-            </Text>
-            {isCompleted && subReps.length > 0 ? (
-              <Text allowFontScaling={true} style={s.activeStatBlocks}>
-                {`Feito: ${subReps.join('+')}`}
-              </Text>
-            ) : (
-              <Text allowFontScaling={true} style={s.activeStatPrev}>
-                {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
-              </Text>
-            )}
-          </>
-        ) : (
-          <>
-            <Text allowFontScaling={true} style={s.activeStatPrimary}>
-              {repsTarget}
-              {Boolean(effort) && (
-                <Text allowFontScaling={true} style={s.metaEffortInline}>{` • ${effort}`}</Text>
-              )}
-            </Text>
+          ) : (
             <Text allowFontScaling={true} style={s.activeStatPrev}>
               {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
             </Text>
-          </>
-        )}
-      </View>
+          )}
+        </Pressable>
+      ) : (
+        <View style={s.activeColMeta}>
+          {isMicroPause ? (
+            <>
+              <Text allowFontScaling={true} style={s.activeStatPrimary}>
+                {effort || repsTarget}
+              </Text>
+              <Text allowFontScaling={true} style={s.activeStatMetaLine}>
+                {repsTarget}
+              </Text>
+              <Text allowFontScaling={true} style={s.activeStatPrev}>
+                {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text allowFontScaling={true} style={s.activeStatPrimary}>
+                {repsTarget}
+                {Boolean(effort) && (
+                  <Text allowFontScaling={true} style={s.metaEffortInline}>{` • ${effort}`}</Text>
+                )}
+              </Text>
+              <Text allowFontScaling={true} style={s.activeStatPrev}>
+                {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+              </Text>
+            </>
+          )}
+        </View>
+      )}
 
       {/* 3. CARGA (kg ou lb) */}
       <View style={s.activeColWeight}>

@@ -48,6 +48,7 @@ import {
   DEFAULT_REST_PAUSE_CONFIG,
 } from '../../domain/techniqueMath';
 import { colors } from '../../theme/colors';
+import { BlockGrid } from './BlockGrid';
 import { F } from './tokens';
 
 export interface TechniqueDockSetProps {
@@ -69,6 +70,8 @@ export interface TechniqueDockProps {
   mode?: 'sheet' | 'mini';
   onChangeMode?: (nextMode: 'sheet' | 'mini') => void;
   onMiniHeightChange?: (height: number) => void;
+  onSheetHeightChange?: (height: number) => void;
+  maxHeightOverride?: number | null;
   onMinimizeFocusRestore?: () => void;
   onResetSet?: () => void;
   onClose: () => void;
@@ -84,6 +87,8 @@ interface ConfirmDialogState {
   confirmLabel: string;
   destructive?: boolean;
   onConfirm: () => void;
+  extraActionLabel?: string;
+  onExtraAction?: () => void;
 }
 
 export const TechniqueDock = React.memo(function TechniqueDock({
@@ -93,6 +98,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   mode = 'sheet',
   onChangeMode,
   onMiniHeightChange,
+  onSheetHeightChange,
+  maxHeightOverride,
   onMinimizeFocusRestore,
   onResetSet,
   onClose,
@@ -450,7 +457,6 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       hfLastSecRef.current = 0;
       hfRestTotalRef.current = 0;
       setHfRemaining(0);
-      setFullScreenVisible(false);
       AccessibilityInfo.announceForAccessibility?.('Revisão dos blocos concluídos');
       return;
     }
@@ -527,6 +533,24 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     startHfPhase('prep', 3);
   };
 
+  const handleExtendHfWork = () => {
+    if (hfPhaseRef.current !== 'work') return;
+    triggerHaptic('light');
+    if (hfPaused) {
+      hfPausedMsRef.current += 5000;
+      const nextSec = Math.max(0, Math.ceil(hfPausedMsRef.current / 1000));
+      hfLastSecRef.current = nextSec;
+      setHfRemaining(nextSec);
+    } else {
+      hfEndAtRef.current += 5000;
+      const msLeft = hfEndAtRef.current - Date.now();
+      const nextSec = Math.max(1, Math.ceil(msLeft / 1000));
+      hfLastSecRef.current = nextSec;
+      setHfRemaining(nextSec);
+    }
+    AccessibilityInfo.announceForAccessibility?.('Mais 5 segundos adicionados');
+  };
+
   // Reseta timers e estados transitórios apenas quando trocar de série (set.id)
   useEffect(() => {
     stopStepperRepeat();
@@ -597,7 +621,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     return () => clearInterval(timer);
   }, [handsFree, hfPaused, hfPhase, totalBlocks, workDuration, intraRestS, targetBlockReps]);
 
-  // 7. Desfazer último bloco (modo manual)
+  // 7. Desfazer último bloco (modo manual e Mãos Livres)
   const handleUndoLastBlock = () => {
     if (subReps.length === 0) return;
     triggerHaptic('light');
@@ -608,6 +632,14 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     setSubReps(nextSubs);
     restoreValRef.current = removedVal;
     onUpdateSubReps?.(nextSubs);
+    if (handsFree) {
+      startHfPhase('prep', 3);
+      hfPausedMsRef.current = 3000;
+      setHfPaused(true);
+      AccessibilityInfo.announceForAccessibility?.(
+        `Último bloco desfeito, pronto para o bloco ${nextSubs.length + 1}`
+      );
+    }
   };
 
   // 8. Dados visuais do cabeçalho (alinhados aos tokens Volt Precision Warm)
@@ -680,7 +712,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     );
   };
 
-  const handleManualMainPress = () => {
+  const executeManualMainPress = () => {
     if (isAtCompletedCap) return;
     if (isMyoRepsBelowMin) {
       triggerHaptic('warning');
@@ -693,6 +725,39 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     } else {
       startManualPauseAndSaveBlock();
     }
+  };
+
+  const handleManualMainPress = () => {
+    if (isAtCompletedCap) return;
+    if (stepperValue === 0) {
+      triggerHaptic('warning');
+      setConfirmDialog({
+        title:
+          subReps.length === 0
+            ? 'Registrar 0 reps no Bloco 1?'
+            : 'Registrar 0 reps neste bloco?',
+        message:
+          subReps.length > 0
+            ? 'O contador está em 0 repetições. Deseja realmente registrar 0 reps neste bloco ou encerrar a série?'
+            : 'O contador está em 0 repetições. Deseja realmente registrar 0 reps neste bloco?',
+        confirmLabel: 'Registrar 0 reps',
+        onConfirm: () => {
+          setConfirmDialog(null);
+          executeManualMainPress();
+        },
+        ...(subReps.length > 0
+          ? {
+              extraActionLabel: 'Encerrar série',
+              onExtraAction: () => {
+                setConfirmDialog(null);
+                onFinishSet(subReps, isMyoRepsBelowMin);
+              },
+            }
+          : {}),
+      });
+      return;
+    }
+    executeManualMainPress();
   };
 
   // 10. Minimizar, Swipe-down, BackHandler, Reiniciar e Descartar com diálogo temático
@@ -842,7 +907,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     setConfirmDialog({
       title: 'Reiniciar série?',
       message:
-        'Apagar os blocos registrados e voltar para o Bloco 1 sem fechar este painel?',
+        'Isso apaga todos os blocos registrados e volta para o Bloco 1. Não dá para desfazer.',
       confirmLabel: 'Reiniciar',
       destructive: true,
       onConfirm: executeRestartSetInDock,
@@ -903,12 +968,12 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     executeTruncateFromBlock(targetIdx);
   };
 
-  // 11. Rótulos explícitos (fixo Bloco X/Y vs aberto Bloco X)
+  // 11. Rótulos explícitos (fixo Bloco X de Y vs aberto Bloco X)
   const displayBlockNumber = isFixedTotal
     ? Math.min(subReps.length + 1, totalBlocks)
     : subReps.length + 1;
   const blockCounterLabel = isFixedTotal
-    ? `Bloco ${displayBlockNumber}/${totalBlocks}`
+    ? `Bloco ${displayBlockNumber} de ${totalBlocks}`
     : `Bloco ${displayBlockNumber}`;
 
   let progressStatusText = '';
@@ -997,12 +1062,64 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       : `${techName} · ${weightText}`;
 
   const currentBlockSuggestedReps = getDefaultRepsForBlock(currentBlockIdx);
-  const totalSummaryText =
-    !handsFree && !isManualResting && !isAtCompletedCap
-      ? `${doneSum} feitas + ${stepperValue} neste bloco = ${doneSum + stepperValue} reps`
-      : subReps.length > 0
-        ? `Total: ${doneSum} reps (${subReps.join('+')})`
-        : null;
+  const isManualActive = !handsFree && !isManualResting && !isAtCompletedCap;
+  const isRestingNow = isManualResting || (handsFree && hfPhase === 'rest');
+  const currentBlockDisplayReps = isManualActive
+    ? stepperValue
+    : isFixedTotal
+      ? targetBlockReps
+      : currentBlockSuggestedReps;
+
+  const totalRepsCount = isManualActive ? doneSum + stepperValue : doneSum;
+  const showTotalSummary = isManualActive || subReps.length > 0;
+  const totalPrimaryText = `${totalRepsCount} ${totalRepsCount === 1 ? 'rep' : 'reps'}`;
+  const totalBreakdownText = isManualActive
+    ? subReps.length >= 1
+      ? `(${doneSum} ${doneSum === 1 ? 'feita' : 'feitas'} + ${stepperValue} neste bloco)`
+      : null
+    : subReps.length >= 1
+      ? `(${subReps.join(' + ')})`
+      : null;
+
+  const minSheetFloor = Math.round(windowHeight * 0.4);
+  const defaultMaxSheetHeight = Math.round(windowHeight * 0.72);
+  const resolvedMaxSheetHeight =
+    maxHeightOverride !== undefined && maxHeightOverride !== null && maxHeightOverride > 0
+      ? Math.max(minSheetFloor, Math.min(defaultMaxSheetHeight, Math.round(maxHeightOverride)))
+      : defaultMaxSheetHeight;
+
+  const horizontalBlocksScrollRef = useRef<ScrollView>(null);
+  const horizontalViewportWidthRef = useRef<number>(0);
+
+  const scrollHorizontalBlocksToCurrent = useCallback(
+    (viewportWidth: number) => {
+      if (isFixedTotal || mode !== 'sheet' || viewportWidth <= 0) return;
+      const scrollView = horizontalBlocksScrollRef.current;
+      if (!scrollView) return;
+      const cellWidth = 56;
+      const cellGap = 8;
+      const targetIdx = isAtCompletedCap ? Math.max(0, subReps.length - 1) : subReps.length;
+      const itemRight = targetIdx * (cellWidth + cellGap) + cellWidth;
+      const targetX = Math.max(0, itemRight - viewportWidth + 12);
+      scrollView.scrollTo({ x: targetX, animated: true });
+    },
+    [isFixedTotal, mode, isAtCompletedCap, subReps.length]
+  );
+
+  useEffect(() => {
+    if (isFixedTotal || mode !== 'sheet') return;
+    const timer = setTimeout(() => {
+      scrollHorizontalBlocksToCurrent(horizontalViewportWidthRef.current);
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [
+    isFixedTotal,
+    mode,
+    subReps.length,
+    isAtCompletedCap,
+    set.id,
+    scrollHorizontalBlocksToCurrent,
+  ]);
 
   return (
     <View
@@ -1052,7 +1169,12 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                     {miniStatusText}
                   </Text>
                 </View>
-                <Text allowFontScaling={true} style={s.miniDockSummaryText}>
+                <Text
+                  allowFontScaling={true}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={s.miniDockSummaryText}
+                >
                   {miniSummaryText}
                 </Text>
               </View>
@@ -1089,12 +1211,15 @@ export const TechniqueDock = React.memo(function TechniqueDock({
           {/* Sheet animado */}
           <Animated.View
             accessibilityViewIsModal={true}
+            onLayout={(e) => {
+              const h = Math.round(e.nativeEvent.layout.height);
+              if (h > 0) onSheetHeightChange?.(h);
+            }}
             style={[
               s.sheetContainer,
               {
-                minHeight: Math.round(windowHeight * 0.48),
-                maxHeight: Math.round(windowHeight * 0.72),
-                paddingBottom: Math.max(insets.bottom, 16),
+                maxHeight: resolvedMaxSheetHeight,
+                paddingBottom: Math.max(insets.bottom, 10),
                 transform: [{ translateY: sheetTranslateY }],
               },
             ]}
@@ -1107,9 +1232,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
               <View style={s.sheetHandle} />
             </View>
 
-            {/* 1. CABEÇALHO EM 3 LINHAS (sem truncamento e hierarquia clara) */}
+            {/* 1. CABEÇALHO FIXO NO TOPO (badge + nome + menu ⋯ + minimizar ⌄) */}
             <View style={s.header}>
-              {/* Linha 1: badge + nome completo + menu ⋯ + minimizar ⌄ */}
               <View style={s.headerTopRow}>
                 <View style={s.headerTitleLeft}>
                   <View style={[s.techBadge, { backgroundColor: badgeBg }]}>
@@ -1136,6 +1260,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       triggerHaptic('light');
                       setMoreMenuVisible(true);
                     }}
+                    hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
                     style={({ pressed }) => [
                       s.headerNeutralIconBtn,
                       pressed && { opacity: 0.75 },
@@ -1143,11 +1268,12 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                     accessibilityRole="button"
                     accessibilityLabel="Mais ações"
                   >
-                    <MoreHorizontal size={20} color={colors.onSurface} strokeWidth={2.2} />
+                    <MoreHorizontal size={19} color={colors.onSurface} strokeWidth={2.2} />
                   </Pressable>
 
                   <Pressable
                     onPress={handleMinimize}
+                    hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
                     style={({ pressed }) => [
                       s.headerNeutralIconBtn,
                       pressed && { opacity: 0.75 },
@@ -1155,17 +1281,25 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                     accessibilityRole="button"
                     accessibilityLabel="Minimizar painel"
                   >
-                    <ChevronDown size={20} color={colors.onSurface} strokeWidth={2.4} />
+                    <ChevronDown size={19} color={colors.onSurface} strokeWidth={2.4} />
                   </Pressable>
                 </View>
               </View>
+            </View>
 
-              {/* Linha 2: Nome do exercício + carga (quebra livre sem reticências) */}
+            {/* 2. MIOLO ROLÁVEL: EXERCÍCIO, MÃOS LIVRES, BLOCOS E TOTAL */}
+            <ScrollView
+              style={s.sheetBodyScroll}
+              contentContainerStyle={s.sheetBodyContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Nome do exercício + carga (quebra livre sem reticências) */}
               <Text allowFontScaling={true} style={s.weightText}>
                 {exerciseName ? `${exerciseName} · ${weightText}` : weightText}
               </Text>
 
-              {/* Linha 3: Chip Mãos Livres + aviso explícito da janela de execução (apenas Cluster e Muscle-Round) */}
+              {/* Chip Mãos Livres + aviso explícito da janela de execução (apenas Cluster e Muscle-Round) */}
               {canHandsFree && (
                 <View style={s.headerChipRow}>
                   <Pressable
@@ -1197,122 +1331,73 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
                   {!handsFree && (
                     <Text allowFontScaling={true} style={s.handsFreeHintText}>
-                      {`Execução: ~${workDuration}s · auto-avança`}
+                      {`Execução: ~${workDuration}s · auto-avança (toque em Terminei para adiantar)`}
                     </Text>
                   )}
                 </View>
               )}
-            </View>
 
-            {/* 2. STATUS + CAIXINHAS DE BLOCOS TOCÁVEIS */}
-            <ScrollView
-              style={s.sheetBodyScroll}
-              contentContainerStyle={s.sheetBodyContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              <View style={s.progressLabelsRow}>
-                <Text
-                  allowFontScaling={true}
-                  style={s.progressStatusText}
-                  accessibilityLiveRegion="polite"
-                >
-                  {progressStatusText}
-                </Text>
-
-                {!handsFree && subReps.length > 0 && (
-                  <Pressable
-                    onPress={handleUndoLastBlock}
-                    style={({ pressed }) => [s.undoChip, pressed && { opacity: 0.75 }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Desfazer último bloco"
-                  >
-                    <Undo2 size={14} color={colors.onSurfaceVariant} />
-                    <Text allowFontScaling={true} style={s.undoChipText}>
-                      Desfazer
+              <View style={s.blocksSectionGroup}>
+                <View style={s.progressLabelsRow}>
+                  <View style={s.progressLabelCol}>
+                    {setType === 'rest_pause' && subReps.length >= totalBlocks && (
+                      <Text allowFontScaling={true} style={s.restPauseExtraHint}>
+                        Bloco extra · opcional
+                      </Text>
+                    )}
+                    <Text
+                      allowFontScaling={true}
+                      style={s.progressStatusText}
+                      accessibilityLiveRegion="polite"
+                    >
+                      {progressStatusText}
                     </Text>
-                  </Pressable>
-                )}
-              </View>
+                  </View>
 
-              {/* Caixinhas de blocos */}
-              <View style={s.blocksGrid}>
+                  {subReps.length > 0 && (
+                    <Pressable
+                      onPress={handleUndoLastBlock}
+                      style={({ pressed }) => [s.undoChip, pressed && { opacity: 0.75 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Desfazer último bloco"
+                    >
+                      <Undo2 size={14} color={colors.onSurfaceVariant} />
+                      <Text allowFontScaling={true} style={s.undoChipText}>
+                        Desfazer
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                {/* Caixinhas de blocos: BlockGrid para Cluster/Muscle-Round; ScrollView horizontal para Myo-Reps/Rest-Pause */}
                 {isFixedTotal ? (
-                  Array.from({ length: totalBlocks }).map((_, idx) => {
-                    const isDone = idx < subReps.length;
-                    const isCurrent = idx === subReps.length;
-
-                    if (isDone) {
-                      return (
-                        <Pressable
-                          key={`fixed_${idx}`}
-                          onPress={() => {
-                            triggerHaptic('selection');
-                            setEditingBlock({ index: idx, val: subReps[idx] });
-                          }}
-                          style={({ pressed }) => [
-                            s.blockBox,
-                            s.blockBoxDone,
-                            pressed && { opacity: 0.85 },
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Bloco ${idx + 1} concluído com ${subReps[idx]} repetições. Tocar para editar ou resetar`}
-                        >
-                          <View style={s.blockBoxTopRow}>
-                            <Text allowFontScaling={true} style={s.blockBoxIndexDone}>
-                              {`B${idx + 1}`}
-                            </Text>
-                            <Check size={12} color={colors.success} strokeWidth={2.8} />
-                          </View>
-                          <Text allowFontScaling={true} style={s.blockBoxValDone}>
-                            {subReps[idx]}
-                          </Text>
-                        </Pressable>
-                      );
-                    }
-
-                    if (isCurrent) {
-                      return (
-                        <View
-                          key={`fixed_${idx}`}
-                          style={[s.blockBox, s.blockBoxCurrent]}
-                          accessible={true}
-                          accessibilityLabel={`Bloco ${idx + 1} em execução agora, meta ${targetBlockReps} repetições`}
-                        >
-                          <View style={s.blockBoxTopRow}>
-                            <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
-                              {`B${idx + 1}`}
-                            </Text>
-                            <View style={s.activeDotIndicator} />
-                          </View>
-                          <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
-                            agora
-                          </Text>
-                          <Text allowFontScaling={true} style={s.blockBoxMetaHint}>
-                            {`meta ${targetBlockReps}`}
-                          </Text>
-                        </View>
-                      );
-                    }
-
-                    return (
-                      <View
-                        key={`fixed_${idx}`}
-                        style={[s.blockBox, s.blockBoxPending]}
-                        accessible={true}
-                        accessibilityLabel={`Bloco ${idx + 1} pendente, meta ${targetBlockReps} repetições`}
-                      >
-                        <Text allowFontScaling={true} style={s.blockBoxIndexPending}>
-                          {`B${idx + 1}`}
-                        </Text>
-                        <Text allowFontScaling={true} style={s.blockBoxValPending}>
-                          {targetBlockReps}
-                        </Text>
-                      </View>
-                    );
-                  })
+                  <BlockGrid
+                    totalBlocks={totalBlocks}
+                    subReps={subReps}
+                    targetBlockReps={targetBlockReps}
+                    currentBlockDisplayReps={currentBlockDisplayReps}
+                    isRestingNow={isRestingNow}
+                    onPressDoneBlock={(idx, reps) => {
+                      setEditingBlock({ index: idx, val: reps });
+                    }}
+                  />
                 ) : (
-                  <>
+                  <ScrollView
+                    ref={horizontalBlocksScrollRef}
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={s.horizontalBlocksScroll}
+                    contentContainerStyle={s.horizontalBlocksContent}
+                    keyboardShouldPersistTaps="handled"
+                    onLayout={(e) => {
+                      const w = e.nativeEvent.layout.width;
+                      horizontalViewportWidthRef.current = w;
+                      scrollHorizontalBlocksToCurrent(w);
+                    }}
+                    onContentSizeChange={() => {
+                      scrollHorizontalBlocksToCurrent(horizontalViewportWidthRef.current);
+                    }}
+                  >
                     {/* Blocos concluídos em técnica aberta */}
                     {subReps.map((repsVal, idx) => (
                       <Pressable
@@ -1322,7 +1407,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                           setEditingBlock({ index: idx, val: repsVal });
                         }}
                         style={({ pressed }) => [
-                          s.blockBox,
+                          s.blockBoxHorizontal,
                           s.blockBoxDone,
                           pressed && { opacity: 0.85 },
                         ]}
@@ -1333,7 +1418,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                           <Text allowFontScaling={true} style={s.blockBoxIndexDone}>
                             {`B${idx + 1}`}
                           </Text>
-                          <Check size={12} color={colors.success} strokeWidth={2.8} />
+                          <Check size={12} color={colors.onSuccess} strokeWidth={3} />
                         </View>
                         <Text allowFontScaling={true} style={s.blockBoxValDone}>
                           {repsVal}
@@ -1344,32 +1429,44 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                     {/* Bloco atual apenas quando a técnica aberta ainda não atingiu o teto */}
                     {!isAtCompletedCap && (
                       <View
-                        style={[s.blockBox, s.blockBoxCurrent]}
+                        style={[s.blockBoxHorizontal, s.blockBoxCurrent]}
                         accessible={true}
-                        accessibilityLabel={`Bloco ${subReps.length + 1} em execução agora, meta ${currentBlockSuggestedReps} repetições`}
+                        accessibilityLabel={`Bloco ${subReps.length + 1} em execução agora, ${currentBlockDisplayReps} repetições, meta ${currentBlockSuggestedReps}`}
                       >
-                        <View style={s.blockBoxTopRow}>
-                          <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
-                            {`B${subReps.length + 1}`}
-                          </Text>
-                          <View style={s.activeDotIndicator} />
-                        </View>
-                        <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
-                          agora
+                        <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
+                          {`B${subReps.length + 1}`}
                         </Text>
-                        <Text allowFontScaling={true} style={s.blockBoxMetaHint}>
-                          {`meta ${currentBlockSuggestedReps}`}
+                        <Text allowFontScaling={true} style={s.blockBoxValCurrent}>
+                          {currentBlockDisplayReps}
+                        </Text>
+                        <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
+                          {isRestingNow ? 'Próximo' : 'Agora'}
                         </Text>
                       </View>
                     )}
-                  </>
+                  </ScrollView>
                 )}
               </View>
 
-              {totalSummaryText && (
-                <Text allowFontScaling={true} style={s.totalSummaryRow}>
-                  {totalSummaryText}
-                </Text>
+              {showTotalSummary && (
+                <View
+                  style={s.totalSummaryWrap}
+                  accessible={true}
+                  accessibilityLabel={
+                    totalBreakdownText
+                      ? `Total: ${totalPrimaryText} ${totalBreakdownText}`
+                      : `Total: ${totalPrimaryText}`
+                  }
+                >
+                  <Text allowFontScaling={true} style={s.totalSummaryPrimary}>
+                    {totalPrimaryText}
+                  </Text>
+                  {totalBreakdownText && (
+                    <Text allowFontScaling={true} style={s.totalSummarySecondary}>
+                      {totalBreakdownText}
+                    </Text>
+                  )}
+                </View>
               )}
 
               {/* Aviso claro de encerramento no Myo-Reps (sem usar âmbar de PR) */}
@@ -1388,24 +1485,19 @@ export const TechniqueDock = React.memo(function TechniqueDock({
               {!handsFree ? (
                 isManualResting ? (
                   <View style={s.restActiveWrap}>
-                    <View style={s.restTimerCol}>
-                      <Text
-                        allowFontScaling={true}
-                        style={s.restCountdownDigits}
-                        accessibilityLabel={`Faltam ${manualRestRemaining} segundos de pausa`}
-                      >
-                        {`${String(manualRestRemaining).padStart(2, '0')}s`}
-                      </Text>
-                      <Text
-                        allowFontScaling={true}
-                        style={s.restSubText}
-                        accessibilityLiveRegion="polite"
-                      >
-                        {liveRestAnnouncement || 'Pausa curta'}
-                      </Text>
-                    </View>
+                    <Text
+                      allowFontScaling={true}
+                      style={s.restCountdownDigits}
+                      accessibilityLabel={
+                        liveRestAnnouncement ||
+                        `Faltam ${manualRestRemaining} segundos de pausa`
+                      }
+                      accessibilityLiveRegion="polite"
+                    >
+                      {`${String(manualRestRemaining).padStart(2, '0')}s`}
+                    </Text>
 
-                    <View style={s.restRightBtnGroup}>
+                    <View style={s.restActionsRow}>
                       {!isFixedTotal && subReps.length >= 1 && (
                         <Pressable
                           onPress={() => {
@@ -1418,10 +1510,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                             pressed && { opacity: 0.85 },
                           ]}
                           accessibilityRole="button"
-                          accessibilityLabel={`Concluir série com ${doneSum} repetições`}
+                          accessibilityLabel={`Encerrar série com ${doneSum} repetições`}
                         >
                           <Text allowFontScaling={true} style={s.finishEarlyRestBtnText}>
-                            Concluir
+                            Encerrar série
                           </Text>
                         </Pressable>
                       )}
@@ -1446,43 +1538,36 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                   </View>
                 ) : isAtCompletedCap ? (
                   <View style={s.completedCapWrap}>
-                    <Text allowFontScaling={true} style={s.completedCapSummaryText}>
-                      {`Série concluída · ${doneSum} reps (${subReps.join('+')}). Toque em um bloco para editar.`}
-                    </Text>
-
-                    <View style={s.completedCapActionsRow}>
-                      <Pressable
-                        onPress={handleRequestResetSet}
-                        style={({ pressed }) => [
-                          s.completedCapSecondaryBtn,
-                          pressed && { opacity: 0.85 },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Reiniciar série"
+                    <View style={s.completedCapCopyCol}>
+                      <Text
+                        allowFontScaling={true}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        style={s.completedCapSummaryText}
                       >
-                        <RotateCcw size={16} color={colors.onSurface} strokeWidth={2.2} />
-                        <Text allowFontScaling={true} style={s.completedCapSecondaryBtnText}>
-                          Reiniciar série
-                        </Text>
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => {
-                          triggerHaptic('light');
-                          onClose();
-                        }}
-                        style={({ pressed }) => [
-                          s.completedCapPrimaryBtn,
-                          pressed && { opacity: 0.88 },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Fechar painel da série concluída"
-                      >
-                        <Text allowFontScaling={true} style={s.completedCapPrimaryBtnText}>
-                          Fechar
-                        </Text>
-                      </Pressable>
+                        {`Série concluída · ${doneSum} ${doneSum === 1 ? 'rep' : 'reps'} (${subReps.join('+')})`}
+                      </Text>
+                      <Text allowFontScaling={true} style={s.completedCapHintText}>
+                        Toque em um bloco para editar
+                      </Text>
                     </View>
+
+                    <Pressable
+                      onPress={() => {
+                        triggerHaptic('light');
+                        onClose();
+                      }}
+                      style={({ pressed }) => [
+                        s.completedCapPrimaryBtn,
+                        pressed && { opacity: 0.88 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Fechar painel da série concluída"
+                    >
+                      <Text allowFontScaling={true} style={s.completedCapPrimaryBtnText}>
+                        Fechar
+                      </Text>
+                    </Pressable>
                   </View>
                 ) : (
                   <View style={s.manualControlsColumn}>
@@ -1677,20 +1762,36 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
                   <View style={s.hfControlsGroup}>
                     {hfPhase === 'work' && (
-                      <Pressable
-                        onPress={completeCurrentHfWorkBlock}
-                        style={({ pressed }) => [
-                          s.hfDoneNowBtn,
-                          pressed && { opacity: 0.85 },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Terminei o bloco, iniciar pausa agora"
-                      >
-                        <Check size={16} color={colors.onPrimary} strokeWidth={2.8} />
-                        <Text allowFontScaling={true} style={s.hfDoneNowBtnText}>
-                          Terminei
-                        </Text>
-                      </Pressable>
+                      <>
+                        <Pressable
+                          onPress={handleExtendHfWork}
+                          style={({ pressed }) => [
+                            s.hfExtendBtn,
+                            pressed && { opacity: 0.75 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Adicionar 5 segundos ao bloco atual"
+                        >
+                          <Text allowFontScaling={true} style={s.hfExtendBtnText}>
+                            +5s
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={completeCurrentHfWorkBlock}
+                          style={({ pressed }) => [
+                            s.hfDoneNowBtn,
+                            pressed && { opacity: 0.85 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Terminei o bloco, iniciar pausa agora"
+                        >
+                          <Check size={16} color={colors.onPrimary} strokeWidth={2.8} />
+                          <Text allowFontScaling={true} style={s.hfDoneNowBtnText}>
+                            Terminei
+                          </Text>
+                        </Pressable>
+                      </>
                     )}
 
                     <Pressable
@@ -1732,13 +1833,22 @@ export const TechniqueDock = React.memo(function TechniqueDock({
               )}
             </View>
 
-            {/* 4. MENU INLINE 'MAIS AÇÕES' (⋯) DENTRO DO SHEET (ações distintas) */}
-            {moreMenuVisible && (
-              <View
-                style={s.inlineEditorOverlay}
-                accessibilityViewIsModal={true}
-              >
-                <View style={s.adjustCard}>
+          </Animated.View>
+
+          {/* 4. MENU INLINE 'MAIS AÇÕES' (⋯) FORA DO SHEET (sem corte em 40% de altura) */}
+          {moreMenuVisible && (
+            <View
+              style={s.inlineEditorOverlay}
+              accessibilityViewIsModal={true}
+            >
+              <View style={s.adjustCard}>
+                <ScrollView
+                  style={s.adjustCardScroll}
+                  contentContainerStyle={s.adjustCardContent}
+                  showsVerticalScrollIndicator={false}
+                  bounces={false}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <View style={s.moreMenuHeader}>
                     <Text allowFontScaling={true} style={s.adjustCardTitle}>
                       Ações da série
@@ -1785,17 +1895,25 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       Descartar e sair
                     </Text>
                   </Pressable>
-                </View>
+                </ScrollView>
               </View>
-            )}
+            </View>
+          )}
 
-            {/* 5. EDITOR INLINE / OVERLAY DENTRO DO SHEET PARA BLOCO CONCLUÍDO */}
-            {editingBlock !== null && (
-              <View
-                style={s.inlineEditorOverlay}
-                accessibilityViewIsModal={true}
-              >
-                <View style={s.adjustCard}>
+          {/* 5. EDITOR INLINE / OVERLAY FORA DO SHEET PARA BLOCO CONCLUÍDO */}
+          {editingBlock !== null && (
+            <View
+              style={s.inlineEditorOverlay}
+              accessibilityViewIsModal={true}
+            >
+              <View style={s.adjustCard}>
+                <ScrollView
+                  style={s.adjustCardScroll}
+                  contentContainerStyle={s.adjustCardContent}
+                  showsVerticalScrollIndicator={false}
+                  bounces={false}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <Text allowFontScaling={true} style={s.adjustCardTitle}>
                     {`Editar bloco ${editingBlock.index + 1}`}
                   </Text>
@@ -1885,14 +2003,49 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
                     <Pressable
                       onPress={() => {
-                        triggerHaptic('light');
-                        if (editingBlock) {
-                          const updated = [...subReps];
-                          updated[editingBlock.index] = editingBlock.val;
-                          subRepsRef.current = updated;
-                          setSubReps(updated);
-                          onUpdateSubReps?.(updated);
+                        if (!editingBlock) return;
+                        if (editingBlock.val === 0) {
+                          triggerHaptic('warning');
+                          const targetBlock = editingBlock;
+                          const remainingWithoutZero = subReps.filter(
+                            (_, idx) => idx !== targetBlock.index
+                          );
+                          setConfirmDialog({
+                            title: `Salvar 0 reps no bloco ${targetBlock.index + 1}?`,
+                            message:
+                              remainingWithoutZero.length > 0
+                                ? 'Deseja realmente salvar 0 repetições neste bloco ou encerrar a série sem ele?'
+                                : 'Deseja realmente salvar 0 repetições neste bloco?',
+                            confirmLabel: 'Salvar 0 reps',
+                            onConfirm: () => {
+                              triggerHaptic('light');
+                              const updated = [...subReps];
+                              updated[targetBlock.index] = 0;
+                              subRepsRef.current = updated;
+                              setSubReps(updated);
+                              onUpdateSubReps?.(updated);
+                              setConfirmDialog(null);
+                              setEditingBlock(null);
+                            },
+                            ...(remainingWithoutZero.length > 0
+                              ? {
+                                  extraActionLabel: 'Encerrar série',
+                                  onExtraAction: () => {
+                                    setConfirmDialog(null);
+                                    setEditingBlock(null);
+                                    onFinishSet(remainingWithoutZero, false);
+                                  },
+                                }
+                              : {}),
+                          });
+                          return;
                         }
+                        triggerHaptic('light');
+                        const updated = [...subReps];
+                        updated[editingBlock.index] = editingBlock.val;
+                        subRepsRef.current = updated;
+                        setSubReps(updated);
+                        onUpdateSubReps?.(updated);
                         setEditingBlock(null);
                       }}
                       style={s.adjustConfirmBtn}
@@ -1923,17 +2076,25 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       {`Resetar a partir do bloco ${editingBlock.index + 1}`}
                     </Text>
                   </Pressable>
-                </View>
+                </ScrollView>
               </View>
-            )}
+            </View>
+          )}
 
-            {/* 6. DIÁLOGO TEMÁTICO DE CONFIRMAÇÃO (sem Alert.alert nativo) */}
-            {confirmDialog !== null && (
-              <View
-                style={s.confirmDialogOverlay}
-                accessibilityViewIsModal={true}
-              >
-                <View style={s.adjustCard}>
+          {/* 6. DIÁLOGO TEMÁTICO DE CONFIRMAÇÃO FORA DO SHEET (sem Alert.alert nativo) */}
+          {confirmDialog !== null && (
+            <View
+              style={s.confirmDialogOverlay}
+              accessibilityViewIsModal={true}
+            >
+              <View style={s.adjustCard}>
+                <ScrollView
+                  style={s.adjustCardScroll}
+                  contentContainerStyle={s.adjustCardContent}
+                  showsVerticalScrollIndicator={false}
+                  bounces={false}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <Text allowFontScaling={true} style={s.adjustCardTitle}>
                     {confirmDialog.title}
                   </Text>
@@ -1979,10 +2140,26 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       </Text>
                     </Pressable>
                   </View>
-                </View>
+
+                  {confirmDialog.extraActionLabel && confirmDialog.onExtraAction && (
+                    <Pressable
+                      onPress={confirmDialog.onExtraAction}
+                      style={({ pressed }) => [
+                        s.resetFromBlockBtn,
+                        pressed && { opacity: 0.8 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={confirmDialog.extraActionLabel}
+                    >
+                      <Text allowFontScaling={true} style={s.resetFromBlockBtnText}>
+                        {confirmDialog.extraActionLabel}
+                      </Text>
+                    </Pressable>
+                  )}
+                </ScrollView>
               </View>
-            )}
-          </Animated.View>
+            </View>
+          )}
 
           {/* 7. OVERLAY TELA CHEIA DE ALTO CONTRASTE (Mãos Livres, sem <Modal>) */}
           {fullScreenVisible && handsFree && (
@@ -2019,95 +2196,233 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                 </Pressable>
               </View>
 
-              <View style={s.fullScreenCenter}>
-                <View
-                  style={[
-                    s.fullScreenPhasePill,
-                    hfPhase === 'work' ? s.hfPhaseWork : s.hfPhaseRest,
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={true}
-                    accessibilityLiveRegion="polite"
-                    style={[
-                      s.fullScreenPhasePillText,
-                      hfPhase === 'work' ? s.hfPhaseWorkText : s.hfPhaseRestText,
-                    ]}
-                  >
-                    {hfPhase === 'prep'
-                      ? 'Prepare-se'
-                      : hfPhase === 'work'
-                        ? `Execute ${targetBlockReps} reps`
-                        : 'Pausa curta'}
-                  </Text>
-                </View>
+              {hfPhase === 'review' ? (
+                <>
+                  <View style={s.fullScreenCenter}>
+                    <View style={s.fullScreenReviewCard}>
+                      <Text allowFontScaling={true} style={s.fullScreenReviewTitle}>
+                        Revisão dos blocos
+                      </Text>
+                      <Text allowFontScaling={true} style={s.fullScreenReviewTotal}>
+                        {`${doneSum} ${doneSum === 1 ? 'rep' : 'reps'}`}
+                      </Text>
+                      <Text
+                        allowFontScaling={true}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        style={[
+                          s.fullScreenReviewSummary,
+                          subReps.length === 0 && s.fullScreenReviewSummaryEmpty,
+                        ]}
+                      >
+                        {subReps.length > 0
+                          ? `Feitos: ${subReps.join('+')}`
+                          : 'Nenhum bloco registrado ainda'}
+                      </Text>
+                      {subReps.length > 0 && (
+                        <Pressable
+                          onPress={handleUndoLastBlock}
+                          style={({ pressed }) => [
+                            s.fullScreenReviewUndoBtn,
+                            pressed && { opacity: 0.75 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Desfazer último bloco"
+                        >
+                          <Undo2 size={16} color={colors.onSurface} />
+                          <Text allowFontScaling={true} style={s.fullScreenReviewUndoBtnText}>
+                            Desfazer último bloco
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
 
-                <Text
-                  allowFontScaling={true}
-                  style={[
-                    s.fullScreenGiantTimer,
-                    hfPhase === 'work' ? s.fullScreenTimerWork : s.fullScreenTimerRest,
-                  ]}
-                >
-                  {String(hfRemaining).padStart(2, '0')}
-                </Text>
+                  <View style={s.fullScreenBottomStack}>
+                    {subReps.length < totalBlocks && (
+                      <Pressable
+                        onPress={handleResumeFromReview}
+                        style={({ pressed }) => [
+                          s.fullScreenSecondaryBtn,
+                          { flex: 0 },
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Continuar blocos restantes"
+                      >
+                        <Text allowFontScaling={true} style={s.fullScreenSecondaryBtnText}>
+                          Continuar blocos
+                        </Text>
+                      </Pressable>
+                    )}
 
-                <Text allowFontScaling={true} style={s.fullScreenBlockInfo}>
-                  {blockCounterLabel}
-                </Text>
-              </View>
+                    <View style={s.fullScreenActionsRow}>
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          setFullScreenVisible(false);
+                        }}
+                        style={({ pressed }) => [
+                          s.fullScreenSecondaryBtn,
+                          pressed && { opacity: 0.8 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Ajustar blocos no painel"
+                      >
+                        <Text allowFontScaling={true} style={s.fullScreenSecondaryBtnText}>
+                          Ajustar blocos
+                        </Text>
+                      </Pressable>
 
-              <View style={s.fullScreenBottomStack}>
-                {hfPhase === 'work' && (
-                  <Pressable
-                    onPress={completeCurrentHfWorkBlock}
-                    style={({ pressed }) => [
-                      s.fullScreenDoneNowBtn,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Terminei o bloco, iniciar pausa agora"
-                  >
-                    <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
-                    <Text allowFontScaling={true} style={s.fullScreenDoneNowBtnText}>
-                      Terminei o bloco
+                      <Pressable
+                        disabled={subReps.length === 0}
+                        onPress={() => {
+                          triggerHaptic('success');
+                          onFinishSet(subReps, false);
+                        }}
+                        style={({ pressed }) => [
+                          s.fullScreenFinishBtn,
+                          subReps.length === 0 && s.mainActionBtnDisabled,
+                          pressed && { opacity: 0.88 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          subReps.length === 0
+                            ? 'Conclua ao menos um bloco para salvar'
+                            : `Concluir série com ${doneSum} repetições`
+                        }
+                      >
+                        <Text
+                          allowFontScaling={true}
+                          style={[
+                            s.fullScreenFinishBtnText,
+                            subReps.length === 0 && s.mainActionBtnTextDisabled,
+                          ]}
+                        >
+                          Concluir série
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View style={s.fullScreenCenter}>
+                    <View
+                      style={[
+                        s.fullScreenPhasePill,
+                        hfPhase === 'work' ? s.hfPhaseWork : s.hfPhaseRest,
+                      ]}
+                    >
+                      <Text
+                        allowFontScaling={true}
+                        accessibilityLiveRegion="polite"
+                        style={[
+                          s.fullScreenPhasePillText,
+                          hfPhase === 'work' ? s.hfPhaseWorkText : s.hfPhaseRestText,
+                        ]}
+                      >
+                        {hfPhase === 'prep'
+                          ? 'Prepare-se'
+                          : hfPhase === 'work'
+                            ? `Execute ${targetBlockReps} reps`
+                            : 'Pausa curta'}
+                      </Text>
+                    </View>
+
+                    <Text
+                      allowFontScaling={true}
+                      accessibilityLabel={`${hfRemaining} segundos`}
+                      style={[
+                        s.fullScreenGiantTimer,
+                        hfPhase === 'work' ? s.fullScreenTimerWork : s.fullScreenTimerRest,
+                      ]}
+                    >
+                      {String(hfRemaining).padStart(2, '0')}
                     </Text>
-                  </Pressable>
-                )}
 
-                <View style={s.fullScreenActionsRow}>
-                  <Pressable
-                    onPress={handleToggleHfPause}
-                    style={({ pressed }) => [
-                      s.fullScreenSecondaryBtn,
-                      pressed && { opacity: 0.8 },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={hfPaused ? 'Retomar' : 'Pausar'}
-                  >
-                    <Text allowFontScaling={true} style={s.fullScreenSecondaryBtnText}>
-                      {hfPaused ? 'Retomar' : 'Pausar'}
+                    <Text
+                      allowFontScaling={true}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={s.fullScreenBlockInfo}
+                    >
+                      {subReps.length > 0
+                        ? `${blockCounterLabel} · Feitos: ${subReps.join('+')}`
+                        : blockCounterLabel}
                     </Text>
-                  </Pressable>
+                  </View>
 
-                  <Pressable
-                    onPress={() => {
-                      triggerHaptic('light');
-                      startHfPhase('review', 0);
-                    }}
-                    style={({ pressed }) => [
-                      s.fullScreenPrimaryBtn,
-                      pressed && { opacity: 0.8 },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Revisar blocos concluídos"
-                  >
-                    <Text allowFontScaling={true} style={s.fullScreenPrimaryBtnText}>
-                      Revisar blocos
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
+                  <View style={s.fullScreenBottomStack}>
+                    {hfPhase === 'work' && (
+                      <View style={s.fullScreenWorkRow}>
+                        <Pressable
+                          onPress={completeCurrentHfWorkBlock}
+                          style={({ pressed }) => [
+                            s.fullScreenDoneNowBtn,
+                            { flex: 1 },
+                            pressed && { opacity: 0.85 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Terminei o bloco, iniciar pausa agora"
+                        >
+                          <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
+                          <Text allowFontScaling={true} style={s.fullScreenDoneNowBtnText}>
+                            Terminei o bloco
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={handleExtendHfWork}
+                          style={({ pressed }) => [
+                            s.fullScreenExtendBtn,
+                            pressed && { opacity: 0.8 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Adicionar 5 segundos ao bloco atual"
+                        >
+                          <Text allowFontScaling={true} style={s.fullScreenExtendBtnText}>
+                            +5s
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
+
+                    <View style={s.fullScreenActionsRow}>
+                      <Pressable
+                        onPress={handleToggleHfPause}
+                        style={({ pressed }) => [
+                          s.fullScreenSecondaryBtn,
+                          pressed && { opacity: 0.8 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={hfPaused ? 'Retomar' : 'Pausar'}
+                      >
+                        <Text allowFontScaling={true} style={s.fullScreenSecondaryBtnText}>
+                          {hfPaused ? 'Retomar' : 'Pausar'}
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          startHfPhase('review', 0);
+                        }}
+                        style={({ pressed }) => [
+                          s.fullScreenPrimaryBtn,
+                          pressed && { opacity: 0.8 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Revisar blocos concluídos"
+                      >
+                        <Text allowFontScaling={true} style={s.fullScreenPrimaryBtnText}>
+                          Revisar blocos
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                </>
+              )}
             </View>
           )}
         </View>
@@ -2147,14 +2462,14 @@ const s = StyleSheet.create({
     borderTopRightRadius: 28,
     borderTopWidth: 1,
     borderColor: colors.outlineVariant,
-    paddingTop: 6,
+    paddingTop: 4,
     paddingHorizontal: 16,
   },
   sheetHandleArea: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    minHeight: 28,
+    paddingVertical: 6,
+    minHeight: 20,
   },
   sheetHandle: {
     width: 40,
@@ -2228,16 +2543,15 @@ const s = StyleSheet.create({
     color: colors.background,
   },
 
-  // Header do Sheet (3 linhas)
+  // Header fixo no topo do Sheet
   header: {
-    marginBottom: 12,
-    gap: 6,
+    marginBottom: 6,
   },
   headerTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 48,
+    minHeight: 40,
     gap: 8,
   },
   headerTitleLeft: {
@@ -2262,7 +2576,7 @@ const s = StyleSheet.create({
   },
   techNameText: {
     flexShrink: 1,
-    fontFamily: F.number,
+    fontFamily: F.bodyMedium,
     fontSize: 16,
     color: colors.onSurface,
   },
@@ -2276,13 +2590,13 @@ const s = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
     flexShrink: 0,
   },
   headerNeutralIconBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
@@ -2294,7 +2608,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 10,
-    marginTop: 2,
+    marginTop: 8,
   },
   handsFreeChip: {
     flexDirection: 'row',
@@ -2329,22 +2643,24 @@ const s = StyleSheet.create({
     color: colors.onSurface,
   },
   handsFreeHintText: {
-    fontFamily: F.number,
+    fontFamily: F.body,
     fontSize: 12.5,
     lineHeight: 18,
     color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
 
   // Corpo & Blocos
   sheetBodyScroll: {
-    flexGrow: 1,
+    flexGrow: 0,
     flexShrink: 1,
   },
   sheetBodyContent: {
-    paddingBottom: 12,
-    gap: 12,
+    paddingBottom: 10,
+  },
+  blocksSectionGroup: {
+    marginTop: 8,
+    gap: 6,
   },
   progressLabelsRow: {
     flexDirection: 'row',
@@ -2352,13 +2668,21 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  progressStatusText: {
+  progressLabelCol: {
     flex: 1,
     minWidth: 0,
-    fontFamily: F.number,
+    gap: 2,
+  },
+  restPauseExtraHint: {
+    fontFamily: F.bodyMedium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.primary,
+  },
+  progressStatusText: {
+    fontFamily: F.bodyMedium,
     fontSize: 13.5,
     color: colors.onSurface,
-    fontVariant: ['tabular-nums'],
   },
   undoChip: {
     flexDirection: 'row',
@@ -2378,96 +2702,102 @@ const s = StyleSheet.create({
     fontSize: 13,
     color: colors.onSurface,
   },
-  blocksGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
+  horizontalBlocksScroll: {
+    width: '100%',
   },
-  blockBox: {
-    minWidth: 62,
-    minHeight: 62,
+  horizontalBlocksContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 4,
+  },
+  blockBoxHorizontal: {
+    width: 56,
+    height: 56,
+    flexGrow: 0,
+    flexShrink: 0,
     borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 1,
   },
   blockBoxTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   blockBoxDone: {
-    backgroundColor: colors.successContainer,
+    backgroundColor: colors.success,
     borderWidth: 1,
     borderColor: colors.success,
   },
   blockBoxIndexDone: {
-    fontFamily: F.number,
-    fontSize: 12,
-    color: colors.success,
+    fontFamily: F.numberBold,
+    fontSize: 10.5,
+    lineHeight: 12,
+    color: colors.onSuccess,
     fontVariant: ['tabular-nums'],
   },
   blockBoxValDone: {
     fontFamily: F.numberBold,
-    fontSize: 17,
-    color: colors.onSurface,
+    fontSize: 18,
+    lineHeight: 21,
+    color: colors.onSuccess,
     fontVariant: ['tabular-nums'],
   },
   blockBoxCurrent: {
-    backgroundColor: colors.surfaceContainerActive,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-  },
-  activeDotIndicator: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primaryContainer,
+    borderWidth: 2.5,
+    borderColor: colors.primary,
+    paddingVertical: 1,
+    gap: 0,
   },
   blockBoxIndexCurrent: {
     fontFamily: F.numberBold,
-    fontSize: 12,
+    fontSize: 10.5,
+    lineHeight: 12,
+    color: colors.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  blockBoxValCurrent: {
+    fontFamily: F.numberBold,
+    fontSize: 17,
+    lineHeight: 19,
     color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   blockBoxNowLabel: {
     fontFamily: F.bodyMedium,
-    fontSize: 12,
+    fontSize: 10,
+    lineHeight: 11,
+    color: colors.primary,
+  },
+  totalSummaryWrap: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  totalSummaryPrimary: {
+    fontFamily: F.numberBold,
+    fontSize: 26,
+    lineHeight: 30,
     color: colors.onSurface,
-    marginTop: 1,
-  },
-  blockBoxMetaHint: {
-    fontFamily: F.number,
-    fontSize: 11,
-    color: colors.onSurfaceVariant,
     fontVariant: ['tabular-nums'],
   },
-  blockBoxPending: {
-    backgroundColor: colors.surfaceContainerLow,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-  },
-  blockBoxIndexPending: {
-    fontFamily: F.number,
-    fontSize: 12,
-    color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
-  },
-  blockBoxValPending: {
-    fontFamily: F.numberBold,
-    fontSize: 15,
-    color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
-  },
-  totalSummaryRow: {
-    fontFamily: F.numberBold,
+  totalSummarySecondary: {
+    flexShrink: 1,
+    fontFamily: F.body,
     fontSize: 13,
+    lineHeight: 18,
     color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
   },
 
   myoWarningBanner: {
+    marginTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -2478,10 +2808,9 @@ const s = StyleSheet.create({
   },
   myoWarningText: {
     flex: 1,
-    fontFamily: F.number,
+    fontFamily: F.bodyMedium,
     fontSize: 12,
     color: colors.onErrorContainer,
-    fontVariant: ['tabular-nums'],
   },
 
   // Rodapé de Ação
@@ -2502,8 +2831,8 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surfaceContainerHigh,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
+    borderWidth: 1.5,
+    borderColor: colors.outline,
     borderRadius: 9999,
     paddingHorizontal: 4,
     height: 56,
@@ -2558,10 +2887,9 @@ const s = StyleSheet.create({
     backgroundColor: colors.surfaceDisabled,
   },
   mainActionBtnText: {
-    fontFamily: F.number,
+    fontFamily: F.bodyMedium,
     fontSize: 14,
     color: colors.onPrimary,
-    fontVariant: ['tabular-nums'],
   },
   mainActionBtnTextDisabled: {
     color: colors.onSurfaceDisabled,
@@ -2587,38 +2915,24 @@ const s = StyleSheet.create({
   completedCapWrap: {
     gap: 10,
   },
+  completedCapCopyCol: {
+    gap: 2,
+  },
   completedCapSummaryText: {
-    fontFamily: F.number,
-    fontSize: 13,
+    fontFamily: F.bodyMedium,
+    fontSize: 13.5,
     lineHeight: 18,
-    color: colors.onSurfaceVariant,
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
-  completedCapActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  completedCapSecondaryBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: 56,
-    borderRadius: 9999,
-    backgroundColor: colors.surfaceContainerHigh,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    paddingHorizontal: 14,
-  },
-  completedCapSecondaryBtnText: {
-    fontFamily: F.bodyMedium,
-    fontSize: 14,
-    color: colors.onSurface,
+  completedCapHintText: {
+    fontFamily: F.body,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.onSurfaceVariant,
   },
   completedCapPrimaryBtn: {
-    flex: 1,
+    width: '100%',
     minHeight: 56,
     borderRadius: 9999,
     backgroundColor: colors.primary,
@@ -2632,71 +2946,55 @@ const s = StyleSheet.create({
     color: colors.onPrimary,
   },
 
-  // Pausa manual no rodapé
+  // Pausa manual no rodapé (contador 48 px em linha própria acima dos botões)
   restActiveWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surfaceContainerHigh,
-    borderRadius: 9999,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    paddingLeft: 18,
-    paddingRight: 8,
-    minHeight: 64,
     gap: 8,
-  },
-  restTimerCol: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-    minWidth: 0,
   },
   restCountdownDigits: {
     fontFamily: F.numberBold,
-    fontSize: 26,
+    fontSize: 48,
+    lineHeight: 50,
     color: colors.onSurface,
     fontVariant: ['tabular-nums'],
+    textAlign: 'center',
   },
-  restSubText: {
-    fontFamily: F.number,
-    fontSize: 12.5,
-    color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
-    flexShrink: 1,
-  },
-  restRightBtnGroup: {
+  restActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   finishEarlyRestBtn: {
+    flex: 1,
     minWidth: 48,
     minHeight: 48,
     paddingHorizontal: 14,
-    borderRadius: 24,
-    backgroundColor: colors.success,
+    paddingVertical: 10,
+    borderRadius: 9999,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
   },
   finishEarlyRestBtnText: {
     fontFamily: F.bodyMedium,
-    fontSize: 13,
-    color: colors.onSuccess,
+    fontSize: 14,
+    color: colors.onSurface,
   },
   skipRestBtn: {
+    flex: 1,
     minWidth: 72,
     minHeight: 48,
     paddingHorizontal: 16,
-    borderRadius: 24,
+    paddingVertical: 10,
+    borderRadius: 9999,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   skipRestBtnText: {
     fontFamily: F.bodyMedium,
-    fontSize: 13,
+    fontSize: 14,
     color: colors.onPrimary,
   },
 
@@ -2705,6 +3003,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     minHeight: 56,
     gap: 8,
   },
@@ -2745,8 +3044,26 @@ const s = StyleSheet.create({
   hfControlsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
     flexShrink: 0,
+  },
+  hfExtendBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hfExtendBtnText: {
+    fontFamily: F.numberBold,
+    fontSize: 13,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
   },
   hfDoneNowBtn: {
     flexDirection: 'row',
@@ -2889,6 +3206,93 @@ const s = StyleSheet.create({
   fullScreenBottomStack: {
     gap: 12,
   },
+  fullScreenWorkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  fullScreenExtendBtn: {
+    minWidth: 72,
+    height: 56,
+    paddingHorizontal: 16,
+    borderRadius: 9999,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullScreenExtendBtnText: {
+    fontFamily: F.numberBold,
+    fontSize: 16,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  fullScreenReviewCard: {
+    width: '100%',
+    backgroundColor: colors.surfaceContainer,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    padding: 24,
+    alignItems: 'center',
+    gap: 8,
+  },
+  fullScreenReviewTitle: {
+    fontFamily: F.bodyMedium,
+    fontSize: 15,
+    color: colors.onSurfaceVariant,
+  },
+  fullScreenReviewTotal: {
+    fontFamily: F.numberBold,
+    fontSize: 36,
+    lineHeight: 42,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  fullScreenReviewSummary: {
+    fontFamily: F.number,
+    fontSize: 15,
+    lineHeight: 22,
+    color: colors.success,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+  },
+  fullScreenReviewSummaryEmpty: {
+    color: colors.onSurfaceVariant,
+  },
+  fullScreenReviewUndoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    marginTop: 6,
+  },
+  fullScreenReviewUndoBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 14,
+    color: colors.onSurface,
+  },
+  fullScreenFinishBtn: {
+    flex: 1.2,
+    height: 56,
+    borderRadius: 9999,
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullScreenFinishBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 16,
+    color: colors.onSuccess,
+  },
   fullScreenDoneNowBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2938,12 +3342,10 @@ const s = StyleSheet.create({
     color: colors.onSurface,
   },
 
-  // Editor Inline/Overlay dentro do próprio Sheet (sem <Modal>)
+  // Editor Inline/Overlay dentro do sheetLayer (sem <Modal>, sem corte em 40%)
   inlineEditorOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: colors.overlay,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
@@ -2952,37 +3354,40 @@ const s = StyleSheet.create({
   confirmDialogOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: colors.overlay,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
-    zIndex: 80,
+    zIndex: 50,
   },
   adjustCard: {
     width: '100%',
-    maxWidth: 320,
+    maxWidth: 340,
+    maxHeight: '85%',
     backgroundColor: colors.surfaceContainerHigh,
     borderRadius: 24,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
+    overflow: 'hidden',
+  },
+  adjustCardScroll: {
+    width: '100%',
+  },
+  adjustCardContent: {
     padding: 18,
     alignItems: 'center',
     gap: 14,
   },
   adjustCardTitle: {
-    fontFamily: F.number,
+    fontFamily: F.bodyMedium,
     fontSize: 16,
     color: colors.onSurface,
-    fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
   confirmDialogMessage: {
-    fontFamily: F.number,
+    fontFamily: F.body,
     fontSize: 14,
     lineHeight: 20,
     color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
   adjustStepperRow: {
@@ -3014,11 +3419,13 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 10,
+    paddingVertical: 10,
   },
   adjustCancelBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
     color: colors.onSurface,
+    textAlign: 'center',
   },
   adjustConfirmBtn: {
     flex: 1,
@@ -3028,11 +3435,13 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 10,
+    paddingVertical: 10,
   },
   adjustConfirmBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
     color: colors.onSuccess,
+    textAlign: 'center',
   },
   confirmDialogDangerBtn: {
     flex: 1,
@@ -3042,11 +3451,13 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 10,
+    paddingVertical: 10,
   },
   confirmDialogDangerBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
     color: colors.onError,
+    textAlign: 'center',
   },
   resetFromBlockBtn: {
     width: '100%',
@@ -3062,10 +3473,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
   },
   resetFromBlockBtnText: {
-    fontFamily: F.number,
+    fontFamily: F.bodyMedium,
     fontSize: 13,
     color: colors.onSurface,
-    fontVariant: ['tabular-nums'],
   },
   moreMenuHeader: {
     width: '100%',

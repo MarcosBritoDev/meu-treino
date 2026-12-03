@@ -6,6 +6,7 @@ import {
   Pressable,
   TextInput,
   Modal,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -152,6 +153,7 @@ export const ActiveSessionScreen: React.FC = () => {
   // Mantém a tela acesa durante todo o treino em andamento
   useKeepAwake();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
 
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteParams>();
@@ -186,7 +188,17 @@ export const ActiveSessionScreen: React.FC = () => {
   const [activeTechniqueSetId, setActiveTechniqueSetIdState] = useState<string | null>(null);
   const [techniqueDockMode, setTechniqueDockModeState] = useState<'sheet' | 'mini'>('sheet');
   const [miniDockHeight, setMiniDockHeight] = useState<number>(MINI_DOCK_HEIGHT);
+  const [measuredSheetHeight, setMeasuredSheetHeight] = useState<number>(0);
+  const [sheetMaxHeightOverride, setSheetMaxHeightOverride] = useState<number | null>(null);
+  const [scrollViewportHeight, setScrollViewportHeight] = useState<number>(0);
+  const [layoutTick, setLayoutTick] = useState<number>(0);
   const [resetTechniqueConfirmSetId, setResetTechniqueConfirmSetId] = useState<string | null>(null);
+
+  const scrollViewRef = useRef<ScrollView>(null);
+  const currentScrollYRef = useRef<number>(0);
+  const exercisesListYRef = useRef<number>(0);
+  const exerciseLayoutsRef = useRef<Record<string, { y: number; height: number }>>({});
+  const pendingScrollSetIdRef = useRef<string | null>(null);
 
   const setActiveTechniqueSetId = useCallback(
     (
@@ -2257,6 +2269,103 @@ export const ActiveSessionScreen: React.FC = () => {
 
   const isTechniqueSheetOpen = activeTechniqueEntry !== null && techniqueDockMode === 'sheet';
 
+  useEffect(() => {
+    if (isTechniqueSheetOpen && activeTechniqueSetId) {
+      pendingScrollSetIdRef.current = activeTechniqueSetId;
+      setSheetMaxHeightOverride(null);
+    } else {
+      pendingScrollSetIdRef.current = null;
+      setMeasuredSheetHeight(0);
+      setSheetMaxHeightOverride(null);
+    }
+  }, [isTechniqueSheetOpen, activeTechniqueSetId]);
+
+  useEffect(() => {
+    if (
+      !isTechniqueSheetOpen ||
+      !activeTechniqueEntry ||
+      measuredSheetHeight <= 0 ||
+      scrollViewportHeight <= 0
+    ) {
+      return;
+    }
+
+    const targetSetId = activeTechniqueEntry.set.id;
+    if (pendingScrollSetIdRef.current !== targetSetId) {
+      return;
+    }
+
+    const { exercise, set } = activeTechniqueEntry;
+    const exLayout = exerciseLayoutsRef.current[exercise.id];
+    if (!exLayout || exLayout.height <= 0) {
+      return;
+    }
+
+    const exIdx = exercises.findIndex((e) => e.id === exercise.id);
+    const nextEx = exIdx >= 0 && exIdx < exercises.length - 1 ? exercises[exIdx + 1] : null;
+    const isFirstOfPair = Boolean(exercise.supersetId) && nextEx?.supersetId === exercise.supersetId;
+
+    const headerOffset = isFirstOfPair ? 158 : 117;
+    const footerOffset = isFirstOfPair ? 80 : 88;
+    const totalSets = Math.max(1, exercise.sets.length);
+    const setIdx = Math.max(0, exercise.sets.findIndex((s) => s.id === set.id));
+    const rowsAreaHeight = Math.max(58 * totalSets, exLayout.height - headerOffset - footerOffset);
+    const approxRowHeight = rowsAreaHeight / totalSets;
+
+    const rowTopInCard = headerOffset + approxRowHeight * setIdx;
+    const rowBottomInCard = headerOffset + approxRowHeight * (setIdx + 1);
+
+    const rowTop = exercisesListYRef.current + exLayout.y + rowTopInCard;
+    const rowBottom = exercisesListYRef.current + exLayout.y + rowBottomInCard;
+    const rowMargin = 12;
+    const neededAboveSheet = Math.ceil(rowBottom - rowTop + rowMargin * 2);
+
+    const minSheetHeight = Math.round(windowHeight * 0.4);
+    const availableAboveSheet = scrollViewportHeight - measuredSheetHeight;
+
+    if (availableAboveSheet < neededAboveSheet && measuredSheetHeight > minSheetHeight) {
+      const nextMax = Math.max(
+        minSheetHeight,
+        Math.floor(scrollViewportHeight - neededAboveSheet)
+      );
+      if (nextMax < measuredSheetHeight && sheetMaxHeightOverride !== nextMax) {
+        setSheetMaxHeightOverride(nextMax);
+        return;
+      }
+    }
+
+    const effectiveAvailable = Math.max(0, scrollViewportHeight - measuredSheetHeight);
+    const visibleTop = currentScrollYRef.current;
+    const visibleBottom = visibleTop + effectiveAvailable;
+    const isFullyVisibleAboveSheet =
+      rowTop - rowMargin >= visibleTop && rowBottom + rowMargin <= visibleBottom;
+
+    if (!isFullyVisibleAboveSheet) {
+      const rowCenter = (rowTop + rowBottom) / 2;
+      let targetY = Math.max(0, Math.round(rowCenter - effectiveAvailable / 2));
+      if (rowBottom + rowMargin > targetY + effectiveAvailable) {
+        targetY = Math.max(0, Math.round(rowBottom + rowMargin - effectiveAvailable));
+      }
+
+      const timer = setTimeout(() => {
+        scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
+        pendingScrollSetIdRef.current = null;
+      }, 50);
+      return () => clearTimeout(timer);
+    } else {
+      pendingScrollSetIdRef.current = null;
+    }
+  }, [
+    isTechniqueSheetOpen,
+    activeTechniqueEntry,
+    exercises,
+    measuredSheetHeight,
+    scrollViewportHeight,
+    windowHeight,
+    sheetMaxHeightOverride,
+    layoutTick,
+  ]);
+
   // Volume total vivo da sessão (recalculado automaticamente a partir da fonte de verdade)
   const sessionVolumeKg = useMemo(() => {
     return exercises.reduce(
@@ -2269,7 +2378,11 @@ export const ActiveSessionScreen: React.FC = () => {
     const miniHeight =
       activeTechniqueEntry && techniqueDockMode === 'mini' ? miniDockHeight : 0;
     const restHeight = !activeTechniqueEntry && restActive ? REST_TIMER_HEIGHT : 0;
-    const sheetExtra = isTechniqueSheetOpen ? SHEET_DOCK_HEIGHT : 0;
+    const sheetExtra = isTechniqueSheetOpen
+      ? measuredSheetHeight > 0
+        ? measuredSheetHeight
+        : SHEET_DOCK_HEIGHT
+      : 0;
     const floatingClearance =
       sheetExtra > 0 ? sheetExtra : Math.max(miniHeight, restHeight);
     return 48 + floatingClearance + insets.bottom;
@@ -2278,6 +2391,7 @@ export const ActiveSessionScreen: React.FC = () => {
     techniqueDockMode,
     miniDockHeight,
     isTechniqueSheetOpen,
+    measuredSheetHeight,
     restActive,
     insets.bottom,
   ]);
@@ -2335,6 +2449,20 @@ export const ActiveSessionScreen: React.FC = () => {
       </View>
 
       <ScrollView
+        ref={scrollViewRef}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0) setScrollViewportHeight(h);
+        }}
+        onScroll={(e) => {
+          currentScrollYRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        onContentSizeChange={() => {
+          if (pendingScrollSetIdRef.current) {
+            setLayoutTick((t) => t + 1);
+          }
+        }}
         importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={isTechniqueSheetOpen}
         contentContainerStyle={[
@@ -2424,6 +2552,12 @@ export const ActiveSessionScreen: React.FC = () => {
         ) : (
           <View
             style={styles.exercisesList}
+            onLayout={(e) => {
+              exercisesListYRef.current = e.nativeEvent.layout.y;
+              if (pendingScrollSetIdRef.current) {
+                setLayoutTick((t) => t + 1);
+              }
+            }}
             importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
             accessibilityElementsHidden={isTechniqueSheetOpen}
           >
@@ -2439,6 +2573,16 @@ export const ActiveSessionScreen: React.FC = () => {
               return (
                 <View
                   key={exercise.id}
+                  onLayout={(e) => {
+                    const { y, height } = e.nativeEvent.layout;
+                    const prev = exerciseLayoutsRef.current[exercise.id];
+                    if (!prev || Math.abs(prev.y - y) > 1 || Math.abs(prev.height - height) > 1) {
+                      exerciseLayoutsRef.current[exercise.id] = { y, height };
+                      if (pendingScrollSetIdRef.current) {
+                        setLayoutTick((t) => t + 1);
+                      }
+                    }
+                  }}
                   style={[
                     styles.exerciseBlockContainer,
                     isFirstOfPair && { marginBottom: -6 },
@@ -2534,7 +2678,10 @@ export const ActiveSessionScreen: React.FC = () => {
                       handleUpdateSubReps(setId, newSub, isComplete);
                     }}
                     activeDockSetId={activeTechniqueSetId}
-                    onOpenTechniqueDock={(_exId, setId) => {
+                    onOpenTechniqueDock={(exId, setId) => {
+                      setExpandedMap((prev) =>
+                        prev[exId] === false ? { ...prev, [exId]: true } : prev
+                      );
                       setActiveTechniqueSetId(setId);
                       setTechniqueDockMode('sheet');
                     }}
@@ -2597,6 +2744,8 @@ export const ActiveSessionScreen: React.FC = () => {
           mode={techniqueDockMode}
           onChangeMode={setTechniqueDockMode}
           onMiniHeightChange={setMiniDockHeight}
+          onSheetHeightChange={setMeasuredSheetHeight}
+          maxHeightOverride={sheetMaxHeightOverride}
           onResetSet={() => onResetTechniqueSet(activeTechniqueEntry.set.id, true)}
           onClose={() => {
             setActiveTechniqueSetId(null);

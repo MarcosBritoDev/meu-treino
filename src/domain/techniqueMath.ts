@@ -269,3 +269,21 @@ export function getDefaultSubReps(
 
   return [];
 }
+
+/**
+ * Formata resumo curto de subReps para a linha compacta da tabela:
+ * - Todos iguais (2+ blocos): `${qtd}×${reps}` (ex.: [4,4,4,4,4,4] -> "6×4")
+ * - Sequência curta (<= 18 chars e <= 5 blocos): `15+4+4+4`
+ * - Sequência longa: `${qtd} blocos · ${primeiro} → ${último}` (ex.: "10 blocos · 8 → 3")
+ */
+export function formatSubRepsCompact(subReps: number[]): string {
+  if (!Array.isArray(subReps) || subReps.length === 0) return '';
+  if (subReps.length >= 2 && subReps.every((r) => r === subReps[0])) {
+    return `${subReps.length}×${subReps[0]}`;
+  }
+  const full = subReps.join('+');
+  if (full.length <= 18 && subReps.length <= 5) {
+    return full;
+  }
+  return `${subReps.length} blocos · ${subReps[0]} → ${subReps[subReps.length - 1]}`;
+}
