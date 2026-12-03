@@ -589,11 +589,62 @@ const SetRow = memo(function SetRow({
 
   const subReps = parseSubReps(set.sub_reps ?? set.subReps);
   const totalSubReps = sumSubReps(subReps);
+
+  // --- Micro-pause Reps display logic (read-only Pressable) ---
+  const isMicroPause = isAdvanced; // cluster, muscle_round, myo_reps, rest_pause
+  const isCompleted = done || Boolean(set.completed);
+
+  // Compute target total for cluster / muscle_round from technique_config
+  const computeMicroPauseTarget = (): number | null => {
+    const rawCfg = set.technique_config ?? set.techniqueConfig;
+    if (setType === 'cluster') {
+      const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg) || DEFAULT_CLUSTER_CONFIG;
+      return cfg.blocks * cfg.block_reps;
+    }
+    if (setType === 'muscle_round') {
+      const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg) || DEFAULT_MUSCLE_ROUND_CONFIG;
+      return cfg.blocks * cfg.block_reps;
+    }
+    return null;
+  };
+
+  const hasDefinedTarget = setType === 'cluster' || setType === 'muscle_round';
+
+  // Determine what to show in the Reps cell for micro-pause techniques
+  let microRepsText = '';
+  let microRepsColor = '#7D746B';
+  if (isMicroPause) {
+    if (isCompleted) {
+      // State 3: Completed — show total done
+      const finalReps = subReps.length > 0 ? totalSubReps : (set.reps ?? 0);
+      microRepsText = String(finalReps);
+      microRepsColor = '#F5EFE8';
+    } else if (subReps.length > 0) {
+      // State 2: In progress — partial
+      const sum = totalSubReps;
+      if (hasDefinedTarget) {
+        const target = computeMicroPauseTarget() ?? 0;
+        microRepsText = `${sum}/${target}`;
+      } else {
+        microRepsText = `${sum}+`;
+      }
+      microRepsColor = '#FF7A59';
+    } else {
+      // State 1: Not started
+      if (hasDefinedTarget) {
+        const target = computeMicroPauseTarget();
+        microRepsText = target ? String(target) : '—';
+      } else {
+        microRepsText = '—';
+      }
+      microRepsColor = '#7D746B';
+    }
+  }
+
+  // Non-micro-pause display reps (unchanged)
   const displayReps =
-    isAdvanced && subReps.length > 0
-      ? String(totalSubReps)
-      : set.reps !== null && set.reps !== undefined
-      ? String(set.reps)
+    !isMicroPause
+      ? (set.reps !== null && set.reps !== undefined ? String(set.reps) : '')
       : '';
 
   return (
@@ -658,9 +709,13 @@ const SetRow = memo(function SetRow({
             <Text style={s.metaEffortInline}>{` • ${effort}`}</Text>
           )}
         </Text>
-        {done && isAdvanced && subReps.length > 0 ? (
+        {isCompleted && isMicroPause && subReps.length > 0 ? (
           <Text style={s.activeStatBlocks} numberOfLines={1} ellipsizeMode="tail">
-            {`Blocos: ${subReps.join('+')}`}
+            {`Feito: ${subReps.join('+')}`}
+          </Text>
+        ) : done && isAdvanced && subReps.length > 0 ? (
+          <Text style={s.activeStatBlocks} numberOfLines={1} ellipsizeMode="tail">
+            {`Feito: ${subReps.join('+')}`}
           </Text>
         ) : (
           <Text
@@ -699,29 +754,53 @@ const SetRow = memo(function SetRow({
         />
       </View>
 
-      {/* 4. REPS */}
+      {/* 4. REPS — micro-pause: read-only Pressable; demais: TextInput */}
       <View style={s.activeColReps}>
-        <TextInput
-          ref={repsInputRef}
-          value={displayReps}
-          onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
-          onFocus={() => {
-            setIsRepsFocused(true);
-            onEditReps?.(set.id);
-          }}
-          onBlur={() => setIsRepsFocused(false)}
-          placeholder="0"
-          placeholderTextColor="#7D746B"
-          keyboardType="numeric"
-          returnKeyType="done"
-          selectTextOnFocus
-          style={[
-            s.activeBoxInput,
-            isRepsFocused && s.activeBoxInputFocused,
-            done && s.activeBoxInputDone,
-          ]}
-          accessibilityLabel={`${displayReps} repetições`}
-        />
+        {isMicroPause ? (
+          <Pressable
+            onPress={() => onOpenTechniqueDock?.(set.id)}
+            style={({ pressed }) => [
+              s.microPauseRepsBox,
+              pressed && { opacity: 0.75 },
+              isCompleted && s.activeBoxInputDone,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`${microRepsText} repetições, abrir dock da técnica`}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[
+                s.microPauseRepsText,
+                { color: microRepsColor },
+              ]}
+            >
+              {microRepsText}
+            </Text>
+          </Pressable>
+        ) : (
+          <TextInput
+            ref={repsInputRef}
+            value={displayReps}
+            onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
+            onFocus={() => {
+              setIsRepsFocused(true);
+              onEditReps?.(set.id);
+            }}
+            onBlur={() => setIsRepsFocused(false)}
+            placeholder="0"
+            placeholderTextColor="#7D746B"
+            keyboardType="numeric"
+            returnKeyType="done"
+            selectTextOnFocus
+            style={[
+              s.activeBoxInput,
+              isRepsFocused && s.activeBoxInputFocused,
+              done && s.activeBoxInputDone,
+            ]}
+            accessibilityLabel={`${displayReps} repetições`}
+          />
+        )}
       </View>
 
       {/* 5. AÇÃO (Checkmark ✓ ou Play ▶ para micro-pausa pendente) */}
@@ -1111,6 +1190,25 @@ const s = StyleSheet.create({
     borderColor: '#C084FC',
     borderWidth: 1.5,
     backgroundColor: 'rgba(192, 132, 252, 0.08)',
+  },
+  microPauseRepsBox: {
+    width: '100%',
+    height: 46,
+    minHeight: 48,
+    backgroundColor: '#2D2925',
+    borderWidth: 1,
+    borderColor: 'transparent',
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 2,
+  },
+  microPauseRepsText: {
+    fontSize: 13,
+    fontFamily: F.numberBold,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'] as any,
+    textAlign: 'center',
   },
   checkPressable: {
     width: 44,

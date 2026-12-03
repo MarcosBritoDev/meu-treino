@@ -28,6 +28,11 @@ export const Toast: React.FC<ToastProps> = ({
   const [fadeAnim] = useState(new Animated.Value(0));
   const [translateY] = useState(new Animated.Value(20));
 
+  // Ref estável para onDismiss — evita loop infinito quando o pai
+  // passa uma arrow function inline (nova referência a cada render).
+  const onDismissRef = React.useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
   useEffect(() => {
     if (visible) {
       Animated.parallel([
@@ -55,7 +60,7 @@ export const Toast: React.FC<ToastProps> = ({
             duration: 200,
             useNativeDriver: true,
           }),
-        ]).start(() => onDismiss());
+        ]).start(() => onDismissRef.current());
       }, durationMs);
 
       return () => clearTimeout(timer);
@@ -63,7 +68,8 @@ export const Toast: React.FC<ToastProps> = ({
       fadeAnim.setValue(0);
       translateY.setValue(20);
     }
-  }, [visible, durationMs, fadeAnim, translateY, onDismiss]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, durationMs, fadeAnim, translateY]);
 
   if (!visible) return null;
 

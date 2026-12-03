@@ -1162,8 +1162,44 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!targetSet) return;
 
     const rawCfg = targetSet.technique_config ?? (targetSet as any).techniqueConfig;
-    const newTotalReps = sumSubReps(newSubReps);
     const subRepsJson = JSON.stringify(newSubReps);
+
+    // When all blocks are undone (subReps empty), reset to not-started state
+    if (newSubReps.length === 0) {
+      rawDb.runSync(
+        `UPDATE sets
+         SET sub_reps = NULL, completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0
+         WHERE id = ?`,
+        [setId]
+      );
+
+      setExercises((prev) =>
+        prev.map((ex) =>
+          ex.id === exerciseId
+            ? {
+                ...ex,
+                sets: ex.sets.map((s) =>
+                  s.id === setId
+                    ? {
+                        ...s,
+                        sub_reps: null,
+                        subReps: null,
+                        completedAt: null,
+                        isPrWeight: false,
+                        isPrVolume: false,
+                      }
+                    : s
+                ),
+              }
+            : ex
+        )
+      );
+
+      triggerHaptic('light');
+      return;
+    }
+
+    const newTotalReps = sumSubReps(newSubReps);
 
     let myoStopped = false;
     if (targetSet.type === 'myo_reps') {
@@ -1953,7 +1989,7 @@ export const ActiveSessionScreen: React.FC = () => {
           styles.scrollContent,
           {
             paddingBottom:
-              (activeDockSet ? 220 : restActive ? 140 : 48) + insets.bottom,
+              (activeDockSet ? 220 + 180 : restActive ? 140 : 48) + insets.bottom,
           },
         ]}
         showsVerticalScrollIndicator={false}

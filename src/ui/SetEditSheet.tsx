@@ -639,6 +639,8 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
                               : styles.chipBtnTextUnselected,
                             isDropDisabled && styles.chipBtnTextDisabled,
                           ]}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
                         >
                           {getTypeLabel(t)}
                         </Text>
@@ -1927,6 +1929,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
+    paddingHorizontal: 4,
   },
   chipBtnSelected: {
     backgroundColor: colors.primary, // #FF7A59
