@@ -1,14 +1,19 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
   Pressable,
   StyleSheet,
-  Modal,
+  Animated,
+  AccessibilityInfo,
+  BackHandler,
+  PanResponder,
+  ScrollView,
+  useWindowDimensions,
+  findNodeHandle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  X,
   Radio,
   Play,
   Pause,
@@ -19,6 +24,12 @@ import {
   Undo2,
   Check,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Timer,
+  MoreHorizontal,
+  X,
 } from 'lucide-react-native';
 import { triggerHaptic } from '../haptics';
 import { Unit, formatWeight } from '../../domain/sessionMath';
@@ -26,6 +37,7 @@ import {
   parseTechniqueConfig,
   parseSubReps,
   sumSubReps,
+  shouldStopMyoReps,
   ClusterConfig,
   MuscleRoundConfig,
   MyoRepsConfig,
@@ -35,6 +47,7 @@ import {
   DEFAULT_MYO_REPS_CONFIG,
   DEFAULT_REST_PAUSE_CONFIG,
 } from '../../domain/techniqueMath';
+import { colors } from '../../theme/colors';
 import { F } from './tokens';
 
 export interface TechniqueDockSetProps {
@@ -53,6 +66,11 @@ export interface TechniqueDockProps {
   set: TechniqueDockSetProps;
   exerciseName?: string;
   unit: Unit;
+  mode?: 'sheet' | 'mini';
+  onChangeMode?: (nextMode: 'sheet' | 'mini') => void;
+  onMiniHeightChange?: (height: number) => void;
+  onMinimizeFocusRestore?: () => void;
+  onResetSet?: () => void;
   onClose: () => void;
   onFinishSet: (subReps: number[], stoppedByMin: boolean) => void;
   onUpdateSubReps?: (subReps: number[]) => void;
@@ -60,15 +78,29 @@ export interface TechniqueDockProps {
 
 type HandsFreePhase = 'prep' | 'work' | 'rest' | 'review';
 
+interface ConfirmDialogState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+}
+
 export const TechniqueDock = React.memo(function TechniqueDock({
   set,
   exerciseName,
   unit,
+  mode = 'sheet',
+  onChangeMode,
+  onMiniHeightChange,
+  onMinimizeFocusRestore,
+  onResetSet,
   onClose,
   onFinishSet,
   onUpdateSubReps,
 }: TechniqueDockProps) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const setType = set.type || 'cluster';
   const rawCfg = set.technique_config ?? set.techniqueConfig;
 
@@ -84,7 +116,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     () =>
       setType === 'muscle_round'
         ? parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg) ||
-        DEFAULT_MUSCLE_ROUND_CONFIG
+          DEFAULT_MUSCLE_ROUND_CONFIG
         : null,
     [setType, rawCfg]
   );
@@ -102,6 +134,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
         : null,
     [setType, rawCfg]
   );
+
+  const isFixedTotal = setType === 'cluster' || setType === 'muscle_round';
 
   const totalBlocks = useMemo(() => {
     if (setType === 'cluster') return clusterCfg?.blocks || 4;
@@ -127,12 +161,93 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const canHandsFree = setType === 'cluster' || setType === 'muscle_round';
 
-  // 2. Estado de blocos realizados
+  // 2. Estado de animação, Reduce Motion, swipe-down e gerenciamento de foco (sem <Modal> nativo)
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotionRef = useRef(false);
+  const sheetAnim = useRef(new Animated.Value(mode === 'sheet' ? 1 : 0)).current;
+  const dragY = useRef(new Animated.Value(0)).current;
+  const prevModeRef = useRef<'sheet' | 'mini'>(mode);
+  const sheetTitleRef = useRef<React.ElementRef<typeof Text>>(null);
+  const miniDockBarRef = useRef<React.ElementRef<typeof Pressable>>(null);
+
+  useEffect(() => {
+    reduceMotionRef.current = reduceMotion;
+  }, [reduceMotion]);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener?.(
+      'reduceMotionChanged',
+      (enabled) => {
+        setReduceMotion(Boolean(enabled));
+      }
+    );
+    return () => {
+      mounted = false;
+      subscription?.remove?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const targetValue = mode === 'sheet' ? 1 : 0;
+    const isInitialOrSame = prevModeRef.current === mode;
+    prevModeRef.current = mode;
+    dragY.setValue(0);
+
+    if (reduceMotion) {
+      sheetAnim.setValue(targetValue);
+    } else if (isInitialOrSame) {
+      sheetAnim.setValue(targetValue);
+    } else {
+      if (mode === 'sheet') {
+        sheetAnim.setValue(0);
+      }
+      Animated.timing(sheetAnim, {
+        toValue: targetValue,
+        duration: mode === 'sheet' ? 200 : 140,
+        useNativeDriver: true,
+      }).start();
+    }
+
+    if (mode === 'sheet') {
+      const focusTimer = setTimeout(() => {
+        const node = findNodeHandle(sheetTitleRef.current);
+        if (node) {
+          AccessibilityInfo.setAccessibilityFocus?.(node);
+        }
+      }, 140);
+      return () => clearTimeout(focusTimer);
+    }
+  }, [mode, reduceMotion, sheetAnim, dragY]);
+
+  const backdropOpacity = sheetAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 1],
+  });
+
+  const sheetBaseTranslateY = sheetAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [reduceMotion ? 0 : 40, 0],
+  });
+
+  const sheetTranslateY = useMemo(
+    () => Animated.add(sheetBaseTranslateY, dragY),
+    [sheetBaseTranslateY, dragY]
+  );
+
+  // 3. Estado de blocos realizados
   const initialSubReps = useMemo(
     () => parseSubReps(set.sub_reps ?? set.subReps),
     [set.sub_reps, set.subReps]
   );
   const [subReps, setSubReps] = useState<number[]>(initialSubReps);
+  const [moreMenuVisible, setMoreMenuVisible] = useState<boolean>(false);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   const subRepsRef = useRef<number[]>(initialSubReps);
   const onUpdateSubRepsRef = useRef(onUpdateSubReps);
@@ -148,8 +263,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const currentBlockIdx = subReps.length;
 
-  // 3. Valor padrão para o próximo bloco no stepper
-  // 3. Valor padrão para o próximo bloco no stepper (sempre baseado na meta da técnica, nunca no total set.reps)
+  // 4. Sugestão do 1º bloco vinda SEMPRE da meta da técnica (nunca de set.reps)
   const getDefaultRepsForBlock = (idx: number): number => {
     if (setType === 'cluster') return clusterCfg?.block_reps || 2;
     if (setType === 'muscle_round') return muscleRoundCfg?.block_reps || 4;
@@ -179,17 +293,74 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     restoreValRef.current = null;
   }, [set.id, subReps.length, setType]);
 
-  // 4. Modo Manual: Pausa intra-série baseada em timestamp real (zero drift)
+  // Hold-to-repeat do stepper (- / +) para modo manual e editor inline
+  const repeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repeatIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const didRepeatRef = useRef<boolean>(false);
+
+  const stopStepperRepeat = useCallback(() => {
+    if (repeatTimeoutRef.current !== null) {
+      clearTimeout(repeatTimeoutRef.current);
+      repeatTimeoutRef.current = null;
+    }
+    if (repeatIntervalRef.current !== null) {
+      clearInterval(repeatIntervalRef.current);
+      repeatIntervalRef.current = null;
+    }
+  }, []);
+
+  const startStepperRepeat = useCallback(
+    (stepFn: () => void) => {
+      stopStepperRepeat();
+      didRepeatRef.current = false;
+      repeatTimeoutRef.current = setTimeout(() => {
+        didRepeatRef.current = true;
+        triggerHaptic('selection');
+        stepFn();
+        repeatIntervalRef.current = setInterval(() => {
+          triggerHaptic('selection');
+          stepFn();
+        }, 110);
+      }, 350);
+    },
+    [stopStepperRepeat]
+  );
+
+  const handleStepperTap = useCallback(
+    (stepFn: () => void) => {
+      if (didRepeatRef.current) {
+        didRepeatRef.current = false;
+        return;
+      }
+      triggerHaptic('selection');
+      stepFn();
+    },
+    []
+  );
+
+  useEffect(() => stopStepperRepeat, [stopStepperRepeat]);
+
+  // 5. Modo Manual: Pausa intra-série baseada em timestamp real (polling 50ms, zero drift)
   const [isManualResting, setIsManualResting] = useState<boolean>(false);
   const [manualRestRemaining, setManualRestRemaining] = useState<number>(0);
+  const [liveRestAnnouncement, setLiveRestAnnouncement] = useState<string>('');
   const manualEndAtRef = useRef<number>(0);
   const manualLastSecRef = useRef<number>(0);
+  const manualTotalRef = useRef<number>(0);
+  const manualMilestoneRef = useRef<{ ten: boolean; five: boolean; end: boolean }>({
+    ten: false,
+    five: false,
+    end: false,
+  });
 
   const stopManualRest = () => {
     manualEndAtRef.current = 0;
     manualLastSecRef.current = 0;
+    manualTotalRef.current = 0;
+    manualMilestoneRef.current = { ten: false, five: false, end: false };
     setIsManualResting(false);
     setManualRestRemaining(0);
+    setLiveRestAnnouncement('');
   };
 
   useEffect(() => {
@@ -203,12 +374,33 @@ export const TechniqueDock = React.memo(function TechniqueDock({
         manualLastSecRef.current = secLeft;
         setManualRestRemaining(secLeft);
 
+        if (
+          secLeft === 10 &&
+          manualTotalRef.current > 10 &&
+          !manualMilestoneRef.current.ten
+        ) {
+          manualMilestoneRef.current.ten = true;
+          setLiveRestAnnouncement('10 segundos restantes');
+          AccessibilityInfo.announceForAccessibility?.('10 segundos restantes');
+        }
+        if (
+          secLeft === 5 &&
+          manualTotalRef.current > 5 &&
+          !manualMilestoneRef.current.five
+        ) {
+          manualMilestoneRef.current.five = true;
+          setLiveRestAnnouncement('5 segundos restantes');
+          AccessibilityInfo.announceForAccessibility?.('5 segundos restantes');
+        }
         if (secLeft === 3 || secLeft === 2 || secLeft === 1) {
           triggerHaptic('light');
         }
-        if (secLeft <= 0) {
+        if (secLeft <= 0 && !manualMilestoneRef.current.end) {
+          manualMilestoneRef.current.end = true;
           triggerHaptic('success');
           setIsManualResting(false);
+          setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
+          AccessibilityInfo.announceForAccessibility?.('Pausa encerrada, próximo bloco');
         }
       }
     }, 50);
@@ -216,7 +408,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     return () => clearInterval(timer);
   }, [isManualResting]);
 
-  // 5. Modo Mãos Livres (Piloto Automático baseado em timestamp real)
+  // 6. Modo Mãos Livres (Piloto Automático baseado em timestamp real, polling 50ms)
   const [handsFree, setHandsFree] = useState<boolean>(false);
   const [hfPhase, setHfPhase] = useState<HandsFreePhase>('prep');
   const [hfPaused, setHfPaused] = useState<boolean>(false);
@@ -227,12 +419,23 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   const hfEndAtRef = useRef<number>(0);
   const hfPausedMsRef = useRef<number>(0);
   const hfLastSecRef = useRef<number>(3);
+  const hfRestTotalRef = useRef<number>(0);
+  const hfRestMilestoneRef = useRef<{ ten: boolean; five: boolean }>({
+    ten: false,
+    five: false,
+  });
 
-  const [adjustBlockModal, setAdjustBlockModal] = useState<{ index: number; val: number } | null>(
+  // Editor inline de bloco concluído (índice N) dentro do próprio Sheet
+  const [editingBlock, setEditingBlock] = useState<{ index: number; val: number } | null>(
     null
   );
 
-  // Duração ágil de execução (~2.5s por rep: 6s para Cluster de 2 reps, 10s para Muscle-Round de 4 reps)
+  useEffect(() => {
+    if (editingBlock === null) {
+      stopStepperRepeat();
+    }
+  }, [editingBlock, stopStepperRepeat]);
+
   const workDuration = useMemo(() => {
     return Math.min(16, Math.max(6, Math.round(targetBlockReps * 2.5)));
   }, [targetBlockReps]);
@@ -245,16 +448,32 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     if (nextPhase === 'review') {
       hfEndAtRef.current = 0;
       hfLastSecRef.current = 0;
+      hfRestTotalRef.current = 0;
       setHfRemaining(0);
       setFullScreenVisible(false);
+      AccessibilityInfo.announceForAccessibility?.('Revisão dos blocos concluídos');
       return;
     }
     hfEndAtRef.current = Date.now() + durationSec * 1000;
     hfLastSecRef.current = durationSec;
     setHfRemaining(durationSec);
+    if (nextPhase === 'prep') {
+      AccessibilityInfo.announceForAccessibility?.(`Prepare-se: ${durationSec} segundos`);
+    } else if (nextPhase === 'work') {
+      AccessibilityInfo.announceForAccessibility?.(
+        `Bloco ${subRepsRef.current.length + 1}: execute ${targetBlockReps} repetições`
+      );
+    } else if (nextPhase === 'rest') {
+      hfRestTotalRef.current = durationSec;
+      hfRestMilestoneRef.current = { ten: false, five: false };
+      setLiveRestAnnouncement(`Pausa curta iniciada: ${durationSec} segundos`);
+      AccessibilityInfo.announceForAccessibility?.(
+        `Pausa curta iniciada: ${durationSec} segundos`
+      );
+    }
   };
 
-  // Conclui o bloco atual do Mãos Livres (seja por timer ou pelo botão "Terminei")
+  // Conclui o bloco atual do Mãos Livres (bloqueio de toque duplo via hfPhaseRef)
   const completeCurrentHfWorkBlock = () => {
     if (hfPhaseRef.current !== 'work') return;
     const nextSubReps = [...subRepsRef.current, targetBlockReps];
@@ -308,14 +527,17 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     startHfPhase('prep', 3);
   };
 
-  // Reseta timers e modais caso o usuário troque de série com o dock aberto
+  // Reseta timers e estados transitórios apenas quando trocar de série (set.id)
   useEffect(() => {
+    stopStepperRepeat();
     stopManualRest();
     setHandsFree(false);
     setHfPaused(false);
     setFullScreenVisible(false);
-    setAdjustBlockModal(null);
-  }, [set.id]);
+    setEditingBlock(null);
+    setMoreMenuVisible(false);
+    setConfirmDialog(null);
+  }, [set.id, stopStepperRepeat]);
 
   // Timer do Mãos Livres: 1 único interval leve (50ms), renderizando só na virada do segundo
   useEffect(() => {
@@ -331,6 +553,26 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       if (secLeft > 0) {
         setHfRemaining(secLeft);
         if (
+          hfPhaseRef.current === 'rest' &&
+          secLeft === 10 &&
+          hfRestTotalRef.current > 10 &&
+          !hfRestMilestoneRef.current.ten
+        ) {
+          hfRestMilestoneRef.current.ten = true;
+          setLiveRestAnnouncement('10 segundos restantes');
+          AccessibilityInfo.announceForAccessibility?.('10 segundos restantes');
+        }
+        if (
+          hfPhaseRef.current === 'rest' &&
+          secLeft === 5 &&
+          hfRestTotalRef.current > 5 &&
+          !hfRestMilestoneRef.current.five
+        ) {
+          hfRestMilestoneRef.current.five = true;
+          setLiveRestAnnouncement('5 segundos restantes');
+          AccessibilityInfo.announceForAccessibility?.('5 segundos restantes');
+        }
+        if (
           (hfPhaseRef.current === 'prep' || hfPhaseRef.current === 'rest') &&
           secLeft <= 3
         ) {
@@ -342,6 +584,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       const phase = hfPhaseRef.current;
       if (phase === 'prep' || phase === 'rest') {
         triggerHaptic('medium');
+        if (phase === 'rest') {
+          setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
+          AccessibilityInfo.announceForAccessibility?.('Pausa encerrada, próximo bloco');
+        }
         startHfPhase('work', workDuration);
       } else if (phase === 'work') {
         completeCurrentHfWorkBlock();
@@ -351,7 +597,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     return () => clearInterval(timer);
   }, [handsFree, hfPaused, hfPhase, totalBlocks, workDuration, intraRestS, targetBlockReps]);
 
-  // 6. Desfazer último bloco (modo manual)
+  // 7. Desfazer último bloco (modo manual)
   const handleUndoLastBlock = () => {
     if (subReps.length === 0) return;
     triggerHaptic('light');
@@ -360,31 +606,31 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     const nextSubs = subReps.slice(0, -1);
     subRepsRef.current = nextSubs;
     setSubReps(nextSubs);
-    onUpdateSubReps?.(nextSubs);
     restoreValRef.current = removedVal;
+    onUpdateSubReps?.(nextSubs);
   };
 
-  // 7. Dados visuais do cabeçalho
+  // 8. Dados visuais do cabeçalho (alinhados aos tokens Volt Precision Warm)
   let techBadge = 'CL';
-  let techName = 'Cluster';
-  let badgeBg = 'rgba(255, 122, 89, 0.15)';
-  let badgeTextColor = '#FF7A59';
+  let techName = 'Cluster Set';
+  let badgeBg: string = colors.primaryContainer;
+  let badgeTextColor: string = colors.primary;
 
   if (setType === 'muscle_round') {
     techBadge = 'MR';
     techName = 'Muscle-Round';
-    badgeBg = 'rgba(255, 122, 89, 0.15)';
-    badgeTextColor = '#FF7A59';
+    badgeBg = colors.techniquePlumContainer;
+    badgeTextColor = colors.techniquePlum;
   } else if (setType === 'myo_reps') {
     techBadge = 'MYO';
     techName = 'Myo-Reps';
-    badgeBg = 'rgba(123, 201, 143, 0.15)';
-    badgeTextColor = '#7BC98F';
+    badgeBg = colors.successContainer;
+    badgeTextColor = colors.success;
   } else if (setType === 'rest_pause') {
     techBadge = 'RP';
     techName = 'Rest-Pause';
-    badgeBg = 'rgba(255, 107, 107, 0.15)';
-    badgeTextColor = '#FF6B6B';
+    badgeBg = colors.errorContainer;
+    badgeTextColor = colors.onErrorContainer;
   }
 
   const rawWeight = set.weightKg ?? set.weight;
@@ -393,771 +639,1712 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       ? `${formatWeight(rawWeight, unit)} ${unit}`
       : `0 ${unit}`;
 
-  // 8. Lógica do botão principal do modo Manual
+  // 9. Lógica de teto de técnica e botão principal do modo Manual
   const myoMinTarget = myoRepsCfg?.mini_target_reps || 4;
+  const isMyoAtCap = useMemo(() => {
+    if (setType !== 'myo_reps') return false;
+    return shouldStopMyoReps(myoRepsCfg, subReps) || subReps.length >= totalBlocks;
+  }, [setType, myoRepsCfg, subReps, totalBlocks]);
+
+  const isAtFixedCap = isFixedTotal && subReps.length >= totalBlocks;
+  const isAtCompletedCap = isAtFixedCap || isMyoAtCap;
+
   const isMyoRepsBelowMin =
     setType === 'myo_reps' &&
     currentBlockIdx >= 1 &&
     myoRepsCfg !== null &&
     stepperValue < myoMinTarget;
 
-  const isLastBlock = currentBlockIdx >= totalBlocks - 1;
-  const totalRepsWithCurrent = sumSubReps([...subReps, stepperValue]);
+  // Em técnicas fixas (Cluster / Muscle-Round) ou ao atingir o máximo de mini-séries do Myo-Reps,
+  // o último bloco permitido conclui a série sem permitir ultrapassar o teto.
+  const isLastAllowedBlock =
+    (isFixedTotal || setType === 'myo_reps') && currentBlockIdx >= totalBlocks - 1;
+  const doneSum = sumSubReps(subReps);
+
+  const startManualPauseAndSaveBlock = () => {
+    triggerHaptic('medium');
+    const nextSubs = [...subReps, stepperValue];
+    subRepsRef.current = nextSubs;
+    setSubReps(nextSubs);
+    onUpdateSubReps?.(nextSubs);
+
+    manualTotalRef.current = intraRestS;
+    manualMilestoneRef.current = { ten: false, five: false, end: false };
+    manualEndAtRef.current = Date.now() + intraRestS * 1000;
+    manualLastSecRef.current = intraRestS;
+    setManualRestRemaining(intraRestS);
+    setIsManualResting(true);
+    setLiveRestAnnouncement(`Pausa curta iniciada: ${intraRestS} segundos`);
+    AccessibilityInfo.announceForAccessibility?.(
+      `Pausa curta iniciada: ${intraRestS} segundos`
+    );
+  };
 
   const handleManualMainPress = () => {
+    if (isAtCompletedCap) return;
     if (isMyoRepsBelowMin) {
       triggerHaptic('warning');
       const finalSubs = [...subReps, stepperValue];
       onFinishSet(finalSubs, true);
-    } else if (isLastBlock) {
+    } else if (isLastAllowedBlock) {
       triggerHaptic('success');
       const finalSubs = [...subReps, stepperValue];
       onFinishSet(finalSubs, false);
     } else {
-      triggerHaptic('medium');
-      const nextSubs = [...subReps, stepperValue];
-      subRepsRef.current = nextSubs;
-      setSubReps(nextSubs);
-      onUpdateSubReps?.(nextSubs);
-
-      manualEndAtRef.current = Date.now() + intraRestS * 1000;
-      manualLastSecRef.current = intraRestS;
-      setManualRestRemaining(intraRestS);
-      setIsManualResting(true);
+      startManualPauseAndSaveBlock();
     }
   };
 
-  // 9. Texto de status com meta clara e legível
-  const displayBlockNumber = Math.min(subReps.length + 1, totalBlocks);
+  // 10. Minimizar, Swipe-down, BackHandler, Reiniciar e Descartar com diálogo temático
+  const handleMinimize = useCallback(() => {
+    triggerHaptic('light');
+    stopStepperRepeat();
+    setConfirmDialog(null);
+    setFullScreenVisible(false);
+    setMoreMenuVisible(false);
+    if (onChangeMode) {
+      onChangeMode('mini');
+      setTimeout(() => {
+        const node = findNodeHandle(miniDockBarRef.current);
+        if (node) {
+          AccessibilityInfo.setAccessibilityFocus?.(node);
+        }
+        onMinimizeFocusRestore?.();
+      }, 180);
+    } else {
+      onClose();
+    }
+  }, [onChangeMode, onMinimizeFocusRestore, onClose, stopStepperRepeat]);
+
+  const handleMinimizeRef = useRef(handleMinimize);
+  useEffect(() => {
+    handleMinimizeRef.current = handleMinimize;
+  }, [handleMinimize]);
+
+  const sheetDragPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_, gestureState) =>
+          gestureState.dy > 4 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
+        onPanResponderMove: (_, gestureState) => {
+          if (!reduceMotionRef.current && gestureState.dy > 0) {
+            dragY.setValue(gestureState.dy);
+          }
+        },
+        onPanResponderRelease: (_, gestureState) => {
+          if (gestureState.dy > 72 || gestureState.vy > 0.6) {
+            dragY.setValue(0);
+            handleMinimizeRef.current();
+            return;
+          }
+          if (reduceMotionRef.current) {
+            dragY.setValue(0);
+          } else {
+            Animated.spring(dragY, {
+              toValue: 0,
+              useNativeDriver: true,
+              bounciness: 4,
+            }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          if (reduceMotionRef.current) {
+            dragY.setValue(0);
+          } else {
+            Animated.spring(dragY, {
+              toValue: 0,
+              useNativeDriver: true,
+              bounciness: 4,
+            }).start();
+          }
+        },
+      }),
+    [dragY]
+  );
+
+  // Pilha de BackHandler do Android: overlays -> fullScreen -> sheet->mini -> false
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (confirmDialog !== null) {
+        setConfirmDialog(null);
+        return true;
+      }
+      if (moreMenuVisible) {
+        setMoreMenuVisible(false);
+        return true;
+      }
+      if (editingBlock !== null) {
+        setEditingBlock(null);
+        return true;
+      }
+      if (fullScreenVisible) {
+        setFullScreenVisible(false);
+        return true;
+      }
+      if (mode === 'sheet') {
+        handleMinimizeRef.current();
+        return true;
+      }
+      return false;
+    });
+
+    return () => subscription.remove();
+  }, [confirmDialog, moreMenuVisible, editingBlock, fullScreenVisible, mode]);
+
+  const handleExpand = () => {
+    triggerHaptic('light');
+    if (onChangeMode) {
+      onChangeMode('sheet');
+    }
+  };
+
+  // Reiniciar série: limpa subReps = [], para timers e PERMANECE no dock pronto no Bloco 1
+  const executeRestartSetInDock = () => {
+    stopStepperRepeat();
+    stopManualRest();
+    setHandsFree(false);
+    setHfPaused(false);
+    setFullScreenVisible(false);
+    setEditingBlock(null);
+    setMoreMenuVisible(false);
+    setConfirmDialog(null);
+
+    subRepsRef.current = [];
+    setSubReps([]);
+    const firstDefault = getDefaultRepsForBlock(0);
+    restoreValRef.current = firstDefault;
+    setStepperValue(firstDefault);
+    onUpdateSubRepsRef.current?.([]);
+    AccessibilityInfo.announceForAccessibility?.('Série reiniciada no bloco 1');
+  };
+
+  // Descartar e sair: reseta a série e fecha o dock
+  const executeDiscardAndExit = () => {
+    stopStepperRepeat();
+    stopManualRest();
+    setHandsFree(false);
+    setHfPaused(false);
+    setFullScreenVisible(false);
+    setEditingBlock(null);
+    setMoreMenuVisible(false);
+    setConfirmDialog(null);
+    if (onResetSet) {
+      onResetSet();
+    } else {
+      onClose();
+    }
+  };
+
+  const handleRequestResetSet = () => {
+    triggerHaptic('medium');
+    setMoreMenuVisible(false);
+    setConfirmDialog({
+      title: 'Reiniciar série?',
+      message:
+        'Apagar os blocos registrados e voltar para o Bloco 1 sem fechar este painel?',
+      confirmLabel: 'Reiniciar',
+      destructive: true,
+      onConfirm: executeRestartSetInDock,
+    });
+  };
+
+  const handleRequestDiscardAndExit = () => {
+    triggerHaptic('medium');
+    setMoreMenuVisible(false);
+    setConfirmDialog({
+      title: 'Descartar e sair?',
+      message: 'Apagar todos os blocos registrados nesta série e fechar o painel?',
+      confirmLabel: 'Descartar e sair',
+      destructive: true,
+      onConfirm: executeDiscardAndExit,
+    });
+  };
+
+  const executeTruncateFromBlock = (targetIdx: number) => {
+    triggerHaptic('medium');
+    const removedVal = subReps[targetIdx];
+    const truncated = subReps.slice(0, targetIdx);
+
+    stopManualRest();
+    if (handsFree) {
+      setHfPaused(false);
+      startHfPhase('prep', 3);
+    }
+
+    subRepsRef.current = truncated;
+    setSubReps(truncated);
+    restoreValRef.current = removedVal;
+    onUpdateSubReps?.(truncated);
+    setEditingBlock(null);
+    setConfirmDialog(null);
+    AccessibilityInfo.announceForAccessibility?.(
+      `Bloco ${targetIdx + 1} pronto para trabalhar`
+    );
+  };
+
+  const handleRequestResetFromBlock = (targetIdx: number) => {
+    const trailingCount = subReps.length - 1 - targetIdx;
+    if (trailingCount > 0) {
+      triggerHaptic('medium');
+      const trailingLabel =
+        trailingCount === 1
+          ? '1 bloco seguinte'
+          : `${trailingCount} blocos seguintes`;
+      setConfirmDialog({
+        title: `Resetar a partir do bloco ${targetIdx + 1}?`,
+        message: `Isso apagará o bloco ${targetIdx + 1} e mais ${trailingLabel}.`,
+        confirmLabel: 'Resetar blocos',
+        destructive: true,
+        onConfirm: () => executeTruncateFromBlock(targetIdx),
+      });
+      return;
+    }
+    executeTruncateFromBlock(targetIdx);
+  };
+
+  // 11. Rótulos explícitos (fixo Bloco X/Y vs aberto Bloco X)
+  const displayBlockNumber = isFixedTotal
+    ? Math.min(subReps.length + 1, totalBlocks)
+    : subReps.length + 1;
+  const blockCounterLabel = isFixedTotal
+    ? `Bloco ${displayBlockNumber}/${totalBlocks}`
+    : `Bloco ${displayBlockNumber}`;
+
   let progressStatusText = '';
   if (handsFree) {
     if (hfPhase === 'prep') {
-      progressStatusText = `Prepare-se · bloco ${displayBlockNumber} de ${totalBlocks}`;
+      progressStatusText = `Prepare-se · ${blockCounterLabel}`;
     } else if (hfPhase === 'work') {
-      progressStatusText = `Bloco ${displayBlockNumber} de ${totalBlocks} · meta ${targetBlockReps} reps`;
+      progressStatusText = `${blockCounterLabel} · meta ${targetBlockReps} reps`;
     } else if (hfPhase === 'rest') {
-      progressStatusText = `Pausa curta · próximo bloco ${displayBlockNumber} de ${totalBlocks}`;
+      progressStatusText = `Pausa curta · próximo ${blockCounterLabel}`;
     } else if (hfPhase === 'review') {
       progressStatusText =
         subReps.length > 0
-          ? `Revisão · ${subReps.length} de ${totalBlocks} blocos`
+          ? isFixedTotal
+            ? `Revisão · ${subReps.length}/${totalBlocks} blocos`
+            : `Revisão · ${subReps.length} blocos`
           : 'Nenhum bloco registrado ainda';
     }
   } else if (isManualResting) {
-    progressStatusText = `Pausa curta · próximo bloco ${displayBlockNumber} de ${totalBlocks}`;
+    progressStatusText = `Pausa curta · próximo ${blockCounterLabel}`;
+  } else if (isAtCompletedCap) {
+    progressStatusText = isFixedTotal
+      ? `Série concluída · ${subReps.length}/${totalBlocks} blocos`
+      : `Série concluída · ${subReps.length} blocos`;
   } else {
     if (setType === 'myo_reps') {
       const minA = myoRepsCfg?.activation_min || 12;
       const maxA = myoRepsCfg?.activation_max || 20;
       progressStatusText =
         currentBlockIdx === 0
-          ? `Ativação · meta ${minA}–${maxA} reps`
-          : `Mini-série ${currentBlockIdx} de ${myoRepsCfg?.max_mini_sets || 5} · mín. ${myoMinTarget} reps`;
+          ? `${blockCounterLabel} · Ativação (${minA}–${maxA} reps)`
+          : `${blockCounterLabel} · Mini-série (mín. ${myoMinTarget} reps)`;
     } else if (setType === 'rest_pause') {
       progressStatusText =
         currentBlockIdx === 0
-          ? 'Série base · até a falha'
-          : `Rest-Pause ${currentBlockIdx} de ${restPauseCfg?.pauses || 2} · até a falha`;
+          ? `${blockCounterLabel} · Série base até a falha`
+          : `${blockCounterLabel} · Rest-Pause até a falha`;
     } else {
-      progressStatusText = `Bloco ${displayBlockNumber} de ${totalBlocks} · meta ${targetBlockReps} reps`;
+      progressStatusText = `${blockCounterLabel} · meta ${targetBlockReps} reps`;
     }
   }
 
+  // Mini-dock status string (sem inventar Bloco 1/Y antes de concluir o 1º bloco)
+  const miniStatusText = useMemo(() => {
+    if (isManualResting) {
+      return `Pausa · ${String(manualRestRemaining).padStart(2, '0')}s`;
+    }
+    if (handsFree) {
+      if (hfPhase === 'prep') {
+        return `Prepare-se · ${String(hfRemaining).padStart(2, '0')}s`;
+      }
+      if (hfPhase === 'work') {
+        return `${blockCounterLabel} · ${String(hfRemaining).padStart(2, '0')}s`;
+      }
+      if (hfPhase === 'rest') {
+        return `Pausa · ${String(hfRemaining).padStart(2, '0')}s`;
+      }
+      return isFixedTotal
+        ? `Revisão · ${subReps.length}/${totalBlocks}`
+        : `Revisão · ${subReps.length} blocos`;
+    }
+    if (isAtCompletedCap) {
+      return `Concluída · ${doneSum} reps`;
+    }
+    if (subReps.length === 0) {
+      return 'Em andamento';
+    }
+    return blockCounterLabel;
+  }, [
+    isManualResting,
+    manualRestRemaining,
+    handsFree,
+    hfPhase,
+    hfRemaining,
+    blockCounterLabel,
+    subReps.length,
+    totalBlocks,
+    isFixedTotal,
+    isAtCompletedCap,
+    doneSum,
+  ]);
+
+  const miniSummaryText =
+    subReps.length > 0
+      ? `${subReps.join('+')} · ${doneSum} reps`
+      : `${techName} · ${weightText}`;
+
+  const currentBlockSuggestedReps = getDefaultRepsForBlock(currentBlockIdx);
+  const totalSummaryText =
+    !handsFree && !isManualResting && !isAtCompletedCap
+      ? `${doneSum} feitas + ${stepperValue} neste bloco = ${doneSum + stepperValue} reps`
+      : subReps.length > 0
+        ? `Total: ${doneSum} reps (${subReps.join('+')})`
+        : null;
+
   return (
-    <View style={[s.container, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-      {/* 1. CABEÇALHO COMPACTO DO DOCK */}
-      <View style={s.header}>
-        <View style={s.headerLeft}>
-          <View style={[s.techBadge, { backgroundColor: badgeBg }]}>
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={[s.techBadgeText, { color: badgeTextColor }]}
-            >
-              {techBadge}
-            </Text>
-          </View>
-          <Text style={s.techNameText} numberOfLines={1}>
-            {techName}
-          </Text>
-          <Text style={s.weightText} numberOfLines={1}>
-            {weightText}
-          </Text>
-        </View>
-
-        <View style={s.headerRight}>
-          {canHandsFree && (
-            <Pressable
-              onPress={toggleHandsFree}
-              style={[s.handsFreeChip, handsFree && s.handsFreeChipActive]}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityRole="button"
-              accessibilityLabel={
-                handsFree ? 'Voltar ao modo manual' : 'Ativar modo mãos livres'
-              }
-            >
-              <Radio size={13} color={handsFree ? '#1A1715' : '#B7ADA3'} />
-              <Text style={[s.handsFreeChipText, handsFree && s.handsFreeChipTextActive]}>
-                Mãos livres
-              </Text>
-            </Pressable>
-          )}
-
+    <View
+      style={mode === 'sheet' ? s.rootSheet : s.rootMini}
+      pointerEvents="box-none"
+    >
+      {/* =====================================================================
+          MODO 'mini': Mini-Dock fixo no rodapé (sem desmontar e sem pausar)
+         ===================================================================== */}
+      {mode === 'mini' && (
+        <View
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            if (h > 0) onMiniHeightChange?.(h);
+          }}
+          style={[
+            s.miniDockContainer,
+            { paddingBottom: Math.max(insets.bottom, 12) },
+          ]}
+        >
           <Pressable
-            onPress={() => {
-              triggerHaptic('light');
-              stopManualRest();
-              onClose();
-            }}
-            style={s.closeBtn}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            ref={miniDockBarRef}
+            onPress={handleExpand}
+            style={({ pressed }) => [
+              s.miniDockBar,
+              pressed && { opacity: 0.9 },
+            ]}
             accessibilityRole="button"
-            accessibilityLabel="Fechar dock da técnica"
+            accessibilityLabel={`Expandir painel da técnica ${techName}. Status: ${miniStatusText}. ${miniSummaryText}`}
           >
-            <X size={20} color="#B7ADA3" />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* 2. BARRA DE PROGRESSO SEGMENTADA (SEGMENTOS CONCLUÍDOS SÃO EDITÁVEIS) */}
-      <View style={s.progressSection}>
-        <View style={s.segmentTrack}>
-          {Array.from({ length: totalBlocks }).map((_, idx) => {
-            const isDone = idx < subReps.length;
-            const isCurrent = idx === subReps.length;
-            if (isDone) {
-              return (
-                <Pressable
-                  key={idx}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setAdjustBlockModal({ index: idx, val: subReps[idx] });
-                  }}
-                  hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
-                  style={[s.segmentBar, s.segmentBarDone]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Editar bloco ${idx + 1}, ${subReps[idx]} repetições`}
-                />
-              );
-            }
-            return (
-              <View
-                key={idx}
-                style={[
-                  s.segmentBar,
-                  isCurrent ? s.segmentBarCurrent : s.segmentBarPending,
-                ]}
-              />
-            );
-          })}
-        </View>
-
-        <View style={s.progressLabelsRow}>
-          <Text style={s.progressStatusText} numberOfLines={1}>
-            {progressStatusText}
-          </Text>
-
-          <View style={s.progressRightMeta}>
-            {subReps.length > 0 && (
-              <Pressable
-                onPress={() => {
-                  triggerHaptic('selection');
-                  const lastIdx = subReps.length - 1;
-                  setAdjustBlockModal({ index: lastIdx, val: subReps[lastIdx] });
-                }}
-                hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-                accessibilityRole="button"
-                accessibilityLabel={`Blocos concluídos: ${subReps.join(' mais ')}. Toque para editar`}
-              >
-                <Text style={s.progressSummaryText} numberOfLines={1}>
-                  {subReps.join('+')}
+            <View style={s.miniDockLeft}>
+              <View style={[s.techBadge, { backgroundColor: badgeBg }]}>
+                <Text
+                  allowFontScaling={true}
+                  style={[s.techBadgeText, { color: badgeTextColor }]}
+                >
+                  {techBadge}
                 </Text>
-              </Pressable>
-            )}
+              </View>
 
-            {!handsFree && subReps.length > 0 && (
-              <Pressable
-                onPress={handleUndoLastBlock}
-                style={({ pressed }) => [s.undoChip, pressed && { opacity: 0.7 }]}
-                hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-                accessibilityRole="button"
-                accessibilityLabel="Desfazer último bloco"
-              >
-                <Undo2 size={12} color="#B7ADA3" />
-                <Text style={s.undoChipText}>Desfazer</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-      </View>
+              <View style={s.miniDockInfo}>
+                <View style={s.miniDockStatusRow}>
+                  {(isManualResting || (handsFree && hfPhase === 'rest')) && (
+                    <Timer size={14} color={colors.onSurfaceVariant} strokeWidth={2.3} />
+                  )}
+                  <Text allowFontScaling={true} style={s.miniDockStatusText}>
+                    {miniStatusText}
+                  </Text>
+                </View>
+                <Text allowFontScaling={true} style={s.miniDockSummaryText}>
+                  {miniSummaryText}
+                </Text>
+              </View>
+            </View>
 
-      {/* AVISO CLARO DE ENCERRAMENTO NO MYO-REPS (SEM USAR ÂMBAR DE PR) */}
-      {!handsFree && !isManualResting && isMyoRepsBelowMin && (
-        <View style={s.myoWarningBanner}>
-          <AlertTriangle size={14} color="#FF6B6B" />
-          <Text style={s.myoWarningText} numberOfLines={1}>
-            {`Abaixo do mínimo (${myoMinTarget} reps) · encerrará a série`}
-          </Text>
+            <View
+              style={s.miniExpandBtn}
+              importantForAccessibility="no-hide-descendants"
+            >
+              <ChevronUp size={16} color={colors.background} strokeWidth={2.5} />
+              <Text allowFontScaling={true} style={s.miniExpandBtnText}>
+                Expandir
+              </Text>
+            </View>
+          </Pressable>
         </View>
       )}
 
-      {/* 3. CONTEÚDO PRINCIPAL (MODO MANUAL VS MODO MÃOS LIVRES) */}
-      {!handsFree ? (
-        <View style={s.actionRow}>
-          {isManualResting ? (
-            <View style={s.restActiveWrap}>
-              <View style={s.restTimerCol}>
-                <Text style={s.restCountdownDigits}>
-                  {`${String(manualRestRemaining).padStart(2, '0')}s`}
-                </Text>
-                <Text style={s.restSubText}>Pausa curta</Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  triggerHaptic('light');
-                  stopManualRest();
-                }}
-                style={({ pressed }) => [s.skipRestBtn, pressed && { opacity: 0.8 }]}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                accessibilityRole="button"
-                accessibilityLabel="Pular pausa intra-série"
-              >
-                <Text style={s.skipRestBtnText}>Pular</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={s.manualControlsRow}>
-              <View style={s.stepperBox}>
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setStepperValue((v) => Math.max(0, v - 1));
-                  }}
-                  style={({ pressed }) => [s.stepperBtn, pressed && s.stepperBtnPressed]}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Diminuir repetições"
-                >
-                  <Minus size={18} color="#F5EFE8" strokeWidth={2.4} />
-                </Pressable>
+      {/* =====================================================================
+          MODO 'sheet': Bottom Sheet de Foco (~50% da tela, sem <Modal>)
+         ===================================================================== */}
+      {mode === 'sheet' && (
+        <View style={s.sheetLayer} pointerEvents="box-none">
+          {/* Backdrop animado */}
+          <Animated.View style={[s.backdrop, { opacity: backdropOpacity }]}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={handleMinimize}
+              accessibilityRole="button"
+              accessibilityLabel="Minimizar painel da técnica"
+            />
+          </Animated.View>
 
-                <View style={s.stepperValCol}>
-                  <Text style={s.stepperValText}>{stepperValue}</Text>
-                  <Text style={s.stepperUnitText}>
-                    {stepperValue === 1 ? 'rep' : 'reps'}
+          {/* Sheet animado */}
+          <Animated.View
+            accessibilityViewIsModal={true}
+            style={[
+              s.sheetContainer,
+              {
+                minHeight: Math.round(windowHeight * 0.48),
+                maxHeight: Math.round(windowHeight * 0.72),
+                paddingBottom: Math.max(insets.bottom, 16),
+                transform: [{ translateY: sheetTranslateY }],
+              },
+            ]}
+          >
+            {/* Alça visual com gesto de arrastar para baixo */}
+            <View
+              style={s.sheetHandleArea}
+              {...sheetDragPanResponder.panHandlers}
+            >
+              <View style={s.sheetHandle} />
+            </View>
+
+            {/* 1. CABEÇALHO EM 3 LINHAS (sem truncamento e hierarquia clara) */}
+            <View style={s.header}>
+              {/* Linha 1: badge + nome completo + menu ⋯ + minimizar ⌄ */}
+              <View style={s.headerTopRow}>
+                <View style={s.headerTitleLeft}>
+                  <View style={[s.techBadge, { backgroundColor: badgeBg }]}>
+                    <Text
+                      allowFontScaling={true}
+                      style={[s.techBadgeText, { color: badgeTextColor }]}
+                    >
+                      {techBadge}
+                    </Text>
+                  </View>
+
+                  <Text
+                    ref={sheetTitleRef}
+                    allowFontScaling={true}
+                    style={s.techNameText}
+                  >
+                    {techName}
                   </Text>
                 </View>
 
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setStepperValue((v) => v + 1);
-                  }}
-                  style={({ pressed }) => [s.stepperBtn, pressed && s.stepperBtnPressed]}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Aumentar repetições"
-                >
-                  <Plus size={18} color="#F5EFE8" strokeWidth={2.4} />
-                </Pressable>
+                <View style={s.headerRight}>
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('light');
+                      setMoreMenuVisible(true);
+                    }}
+                    style={({ pressed }) => [
+                      s.headerNeutralIconBtn,
+                      pressed && { opacity: 0.75 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Mais ações"
+                  >
+                    <MoreHorizontal size={20} color={colors.onSurface} strokeWidth={2.2} />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleMinimize}
+                    style={({ pressed }) => [
+                      s.headerNeutralIconBtn,
+                      pressed && { opacity: 0.75 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Minimizar painel"
+                  >
+                    <ChevronDown size={20} color={colors.onSurface} strokeWidth={2.4} />
+                  </Pressable>
+                </View>
               </View>
 
-              <Pressable
-                onPress={handleManualMainPress}
-                style={({ pressed }) => [
-                  s.mainActionBtn,
-                  isMyoRepsBelowMin
-                    ? s.mainActionBtnAlert
-                    : isLastBlock
-                      ? s.mainActionBtnGreen
-                      : s.mainActionBtnCoral,
-                  pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  isMyoRepsBelowMin
-                    ? 'Abaixo do mínimo, encerrar e salvar série'
-                    : isLastBlock
-                      ? `Finalizar série com ${totalRepsWithCurrent} repetições`
-                      : `Concluir bloco e pausar ${intraRestS} segundos`
-                }
-              >
-                <Text style={s.mainActionBtnText} numberOfLines={1}>
-                  {isMyoRepsBelowMin
-                    ? 'Encerrar série'
-                    : isLastBlock
-                      ? `Finalizar (${totalRepsWithCurrent})`
-                      : `Feito · Pausar ${intraRestS}s`}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-        </View>
-      ) : (
-        <View style={s.actionRow}>
-          {hfPhase === 'review' ? (
-            <View style={s.reviewContainer}>
-              {subReps.length > 0 && (
-                <View style={s.reviewPillsRow}>
-                  {subReps.map((reps, idx) => (
-                    <Pressable
-                      key={idx}
-                      onPress={() => {
-                        triggerHaptic('selection');
-                        setAdjustBlockModal({ index: idx, val: reps });
-                      }}
-                      style={s.reviewPill}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Bloco ${idx + 1}: ${reps} reps. Toque para ajustar.`}
+              {/* Linha 2: Nome do exercício + carga (quebra livre sem reticências) */}
+              <Text allowFontScaling={true} style={s.weightText}>
+                {exerciseName ? `${exerciseName} · ${weightText}` : weightText}
+              </Text>
+
+              {/* Linha 3: Chip Mãos Livres + aviso explícito da janela de execução (apenas Cluster e Muscle-Round) */}
+              {canHandsFree && (
+                <View style={s.headerChipRow}>
+                  <Pressable
+                    onPress={toggleHandsFree}
+                    style={[s.handsFreeChip, handsFree && s.handsFreeChipActive]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: handsFree }}
+                    accessibilityLabel={
+                      handsFree
+                        ? 'Mãos livres ligado, tocar para voltar ao modo manual'
+                        : `Mãos livres desligado, execução de aproximadamente ${workDuration} segundos com avanço automático, tocar para ativar`
+                    }
+                  >
+                    {handsFree ? (
+                      <View style={s.handsFreeDotOn} />
+                    ) : (
+                      <Radio size={15} color={colors.onSurfaceVariant} strokeWidth={2.2} />
+                    )}
+                    <Text
+                      allowFontScaling={true}
+                      style={[
+                        s.handsFreeChipText,
+                        handsFree && s.handsFreeChipTextActive,
+                      ]}
                     >
-                      <Text style={s.reviewPillText}>{reps}</Text>
-                    </Pressable>
-                  ))}
+                      {handsFree ? 'Mãos livres: ligado' : 'Mãos livres'}
+                    </Text>
+                  </Pressable>
+
+                  {!handsFree && (
+                    <Text allowFontScaling={true} style={s.handsFreeHintText}>
+                      {`Execução: ~${workDuration}s · auto-avança`}
+                    </Text>
+                  )}
                 </View>
               )}
+            </View>
 
-              <View style={s.reviewActionsRow}>
-                {subReps.length < totalBlocks && (
+            {/* 2. STATUS + CAIXINHAS DE BLOCOS TOCÁVEIS */}
+            <ScrollView
+              style={s.sheetBodyScroll}
+              contentContainerStyle={s.sheetBodyContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={s.progressLabelsRow}>
+                <Text
+                  allowFontScaling={true}
+                  style={s.progressStatusText}
+                  accessibilityLiveRegion="polite"
+                >
+                  {progressStatusText}
+                </Text>
+
+                {!handsFree && subReps.length > 0 && (
                   <Pressable
-                    onPress={handleResumeFromReview}
+                    onPress={handleUndoLastBlock}
+                    style={({ pressed }) => [s.undoChip, pressed && { opacity: 0.75 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Desfazer último bloco"
+                  >
+                    <Undo2 size={14} color={colors.onSurfaceVariant} />
+                    <Text allowFontScaling={true} style={s.undoChipText}>
+                      Desfazer
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {/* Caixinhas de blocos */}
+              <View style={s.blocksGrid}>
+                {isFixedTotal ? (
+                  Array.from({ length: totalBlocks }).map((_, idx) => {
+                    const isDone = idx < subReps.length;
+                    const isCurrent = idx === subReps.length;
+
+                    if (isDone) {
+                      return (
+                        <Pressable
+                          key={`fixed_${idx}`}
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setEditingBlock({ index: idx, val: subReps[idx] });
+                          }}
+                          style={({ pressed }) => [
+                            s.blockBox,
+                            s.blockBoxDone,
+                            pressed && { opacity: 0.85 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Bloco ${idx + 1} concluído com ${subReps[idx]} repetições. Tocar para editar ou resetar`}
+                        >
+                          <View style={s.blockBoxTopRow}>
+                            <Text allowFontScaling={true} style={s.blockBoxIndexDone}>
+                              {`B${idx + 1}`}
+                            </Text>
+                            <Check size={12} color={colors.success} strokeWidth={2.8} />
+                          </View>
+                          <Text allowFontScaling={true} style={s.blockBoxValDone}>
+                            {subReps[idx]}
+                          </Text>
+                        </Pressable>
+                      );
+                    }
+
+                    if (isCurrent) {
+                      return (
+                        <View
+                          key={`fixed_${idx}`}
+                          style={[s.blockBox, s.blockBoxCurrent]}
+                          accessible={true}
+                          accessibilityLabel={`Bloco ${idx + 1} em execução agora, meta ${targetBlockReps} repetições`}
+                        >
+                          <View style={s.blockBoxTopRow}>
+                            <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
+                              {`B${idx + 1}`}
+                            </Text>
+                            <View style={s.activeDotIndicator} />
+                          </View>
+                          <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
+                            agora
+                          </Text>
+                          <Text allowFontScaling={true} style={s.blockBoxMetaHint}>
+                            {`meta ${targetBlockReps}`}
+                          </Text>
+                        </View>
+                      );
+                    }
+
+                    return (
+                      <View
+                        key={`fixed_${idx}`}
+                        style={[s.blockBox, s.blockBoxPending]}
+                        accessible={true}
+                        accessibilityLabel={`Bloco ${idx + 1} pendente, meta ${targetBlockReps} repetições`}
+                      >
+                        <Text allowFontScaling={true} style={s.blockBoxIndexPending}>
+                          {`B${idx + 1}`}
+                        </Text>
+                        <Text allowFontScaling={true} style={s.blockBoxValPending}>
+                          {targetBlockReps}
+                        </Text>
+                      </View>
+                    );
+                  })
+                ) : (
+                  <>
+                    {/* Blocos concluídos em técnica aberta */}
+                    {subReps.map((repsVal, idx) => (
+                      <Pressable
+                        key={`open_done_${idx}`}
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          setEditingBlock({ index: idx, val: repsVal });
+                        }}
+                        style={({ pressed }) => [
+                          s.blockBox,
+                          s.blockBoxDone,
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Bloco ${idx + 1} concluído com ${repsVal} repetições. Tocar para editar ou resetar`}
+                      >
+                        <View style={s.blockBoxTopRow}>
+                          <Text allowFontScaling={true} style={s.blockBoxIndexDone}>
+                            {`B${idx + 1}`}
+                          </Text>
+                          <Check size={12} color={colors.success} strokeWidth={2.8} />
+                        </View>
+                        <Text allowFontScaling={true} style={s.blockBoxValDone}>
+                          {repsVal}
+                        </Text>
+                      </Pressable>
+                    ))}
+
+                    {/* Bloco atual apenas quando a técnica aberta ainda não atingiu o teto */}
+                    {!isAtCompletedCap && (
+                      <View
+                        style={[s.blockBox, s.blockBoxCurrent]}
+                        accessible={true}
+                        accessibilityLabel={`Bloco ${subReps.length + 1} em execução agora, meta ${currentBlockSuggestedReps} repetições`}
+                      >
+                        <View style={s.blockBoxTopRow}>
+                          <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
+                            {`B${subReps.length + 1}`}
+                          </Text>
+                          <View style={s.activeDotIndicator} />
+                        </View>
+                        <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
+                          agora
+                        </Text>
+                        <Text allowFontScaling={true} style={s.blockBoxMetaHint}>
+                          {`meta ${currentBlockSuggestedReps}`}
+                        </Text>
+                      </View>
+                    )}
+                  </>
+                )}
+              </View>
+
+              {totalSummaryText && (
+                <Text allowFontScaling={true} style={s.totalSummaryRow}>
+                  {totalSummaryText}
+                </Text>
+              )}
+
+              {/* Aviso claro de encerramento no Myo-Reps (sem usar âmbar de PR) */}
+              {!handsFree && !isManualResting && !isAtCompletedCap && isMyoRepsBelowMin && (
+                <View style={s.myoWarningBanner}>
+                  <AlertTriangle size={14} color={colors.error} />
+                  <Text allowFontScaling={true} style={s.myoWarningText}>
+                    {`Abaixo do mínimo (${myoMinTarget} reps) · encerrará a série`}
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+
+            {/* 3. RODAPÉ DE AÇÃO (MANUAL VS MÃOS LIVRES VS SÉRIE JÁ CONCLUÍDA) */}
+            <View style={s.footerActionArea}>
+              {!handsFree ? (
+                isManualResting ? (
+                  <View style={s.restActiveWrap}>
+                    <View style={s.restTimerCol}>
+                      <Text
+                        allowFontScaling={true}
+                        style={s.restCountdownDigits}
+                        accessibilityLabel={`Faltam ${manualRestRemaining} segundos de pausa`}
+                      >
+                        {`${String(manualRestRemaining).padStart(2, '0')}s`}
+                      </Text>
+                      <Text
+                        allowFontScaling={true}
+                        style={s.restSubText}
+                        accessibilityLiveRegion="polite"
+                      >
+                        {liveRestAnnouncement || 'Pausa curta'}
+                      </Text>
+                    </View>
+
+                    <View style={s.restRightBtnGroup}>
+                      {!isFixedTotal && subReps.length >= 1 && (
+                        <Pressable
+                          onPress={() => {
+                            triggerHaptic('success');
+                            stopManualRest();
+                            onFinishSet(subReps, false);
+                          }}
+                          style={({ pressed }) => [
+                            s.finishEarlyRestBtn,
+                            pressed && { opacity: 0.85 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Concluir série com ${doneSum} repetições`}
+                        >
+                          <Text allowFontScaling={true} style={s.finishEarlyRestBtnText}>
+                            Concluir
+                          </Text>
+                        </Pressable>
+                      )}
+
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          stopManualRest();
+                        }}
+                        style={({ pressed }) => [
+                          s.skipRestBtn,
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Pular pausa intra-série"
+                      >
+                        <Text allowFontScaling={true} style={s.skipRestBtnText}>
+                          Pular
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : isAtCompletedCap ? (
+                  <View style={s.completedCapWrap}>
+                    <Text allowFontScaling={true} style={s.completedCapSummaryText}>
+                      {`Série concluída · ${doneSum} reps (${subReps.join('+')}). Toque em um bloco para editar.`}
+                    </Text>
+
+                    <View style={s.completedCapActionsRow}>
+                      <Pressable
+                        onPress={handleRequestResetSet}
+                        style={({ pressed }) => [
+                          s.completedCapSecondaryBtn,
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Reiniciar série"
+                      >
+                        <RotateCcw size={16} color={colors.onSurface} strokeWidth={2.2} />
+                        <Text allowFontScaling={true} style={s.completedCapSecondaryBtnText}>
+                          Reiniciar série
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          onClose();
+                        }}
+                        style={({ pressed }) => [
+                          s.completedCapPrimaryBtn,
+                          pressed && { opacity: 0.88 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Fechar painel da série concluída"
+                      >
+                        <Text allowFontScaling={true} style={s.completedCapPrimaryBtnText}>
+                          Fechar
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <View style={s.manualControlsColumn}>
+                    <View style={s.manualControlsRow}>
+                      <View style={s.stepperBox}>
+                        <Pressable
+                          onPressIn={() =>
+                            startStepperRepeat(() =>
+                              setStepperValue((v) => Math.max(0, v - 1))
+                            )
+                          }
+                          onPressOut={stopStepperRepeat}
+                          onPress={() =>
+                            handleStepperTap(() =>
+                              setStepperValue((v) => Math.max(0, v - 1))
+                            )
+                          }
+                          style={({ pressed }) => [
+                            s.stepperBtn,
+                            pressed && s.stepperBtnPressed,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Diminuir repetições"
+                          accessibilityValue={{ now: stepperValue, min: 0 }}
+                        >
+                          <Minus size={20} color={colors.onSurface} strokeWidth={2.4} />
+                        </Pressable>
+
+                        <View
+                          style={s.stepperValCol}
+                          accessible={true}
+                          accessibilityLabel={`${stepperValue} ${stepperValue === 1 ? 'repetição' : 'repetições'}`}
+                          accessibilityValue={{ now: stepperValue, min: 0 }}
+                        >
+                          <Text allowFontScaling={true} style={s.stepperValText}>
+                            {stepperValue}
+                          </Text>
+                          <Text allowFontScaling={true} style={s.stepperUnitText}>
+                            {stepperValue === 1 ? 'rep' : 'reps'}
+                          </Text>
+                        </View>
+
+                        <Pressable
+                          onPressIn={() =>
+                            startStepperRepeat(() => setStepperValue((v) => v + 1))
+                          }
+                          onPressOut={stopStepperRepeat}
+                          onPress={() =>
+                            handleStepperTap(() => setStepperValue((v) => v + 1))
+                          }
+                          style={({ pressed }) => [
+                            s.stepperBtn,
+                            pressed && s.stepperBtnPressed,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Aumentar repetições"
+                          accessibilityValue={{ now: stepperValue, min: 0 }}
+                        >
+                          <Plus size={20} color={colors.onSurface} strokeWidth={2.4} />
+                        </Pressable>
+                      </View>
+
+                      <Pressable
+                        onPress={handleManualMainPress}
+                        style={({ pressed }) => [
+                          s.mainActionBtn,
+                          isMyoRepsBelowMin
+                            ? s.mainActionBtnAlert
+                            : isLastAllowedBlock
+                              ? s.mainActionBtnGreen
+                              : s.mainActionBtnCoral,
+                          pressed && { opacity: 0.88, transform: [{ scale: 0.99 }] },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          isMyoRepsBelowMin
+                            ? `Registrar bloco de ${stepperValue} repetições e encerrar série`
+                            : isLastAllowedBlock
+                              ? `Registrar bloco de ${stepperValue} repetições e concluir série`
+                              : `Registrar bloco de ${stepperValue} repetições e pausar ${intraRestS} segundos`
+                        }
+                      >
+                        <Text allowFontScaling={true} style={s.mainActionBtnText}>
+                          {isMyoRepsBelowMin
+                            ? 'Encerrar série'
+                            : isLastAllowedBlock
+                              ? 'Concluir série'
+                              : `Feito · Pausar ${intraRestS}s`}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {!isFixedTotal && subReps.length >= 1 && (
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('success');
+                          onFinishSet(subReps, false);
+                        }}
+                        style={({ pressed }) => [
+                          s.secondaryFinishOpenBtn,
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Concluir série agora com ${doneSum} repetições registradas`}
+                      >
+                        <Check size={16} color={colors.success} strokeWidth={2.6} />
+                        <Text
+                          allowFontScaling={true}
+                          style={s.secondaryFinishOpenBtnText}
+                        >
+                          Concluir série
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )
+              ) : hfPhase === 'review' ? (
+                <View style={s.reviewActionsRow}>
+                  {subReps.length < totalBlocks && (
+                    <Pressable
+                      onPress={handleResumeFromReview}
+                      style={({ pressed }) => [
+                        s.reviewResumeBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Continuar blocos restantes"
+                    >
+                      <Text allowFontScaling={true} style={s.reviewResumeBtnText}>
+                        Continuar
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  <Pressable
+                    disabled={subReps.length === 0}
+                    onPress={() => {
+                      triggerHaptic('success');
+                      onFinishSet(subReps, false);
+                    }}
                     style={({ pressed }) => [
-                      s.reviewResumeBtn,
+                      s.mainActionBtn,
+                      s.mainActionBtnGreen,
+                      subReps.length === 0 && s.mainActionBtnDisabled,
+                      pressed && { opacity: 0.88, transform: [{ scale: 0.99 }] },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      subReps.length === 0
+                        ? 'Conclua ao menos um bloco para salvar'
+                        : `Concluir série com ${doneSum} repetições`
+                    }
+                  >
+                    <Text
+                      allowFontScaling={true}
+                      style={[
+                        s.mainActionBtnText,
+                        subReps.length === 0 && s.mainActionBtnTextDisabled,
+                      ]}
+                    >
+                      {subReps.length === 0 ? 'Nenhum bloco feito' : 'Concluir série'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={s.hfActiveRow}>
+                  <View style={s.hfTimerGroup}>
+                    <Text allowFontScaling={true} style={s.hfTimerText}>
+                      {`${String(hfRemaining).padStart(2, '0')}s`}
+                    </Text>
+                    <View
+                      style={[
+                        s.hfPhaseBadge,
+                        hfPhase === 'work' ? s.hfPhaseWork : s.hfPhaseRest,
+                      ]}
+                    >
+                      <Text
+                        allowFontScaling={true}
+                        style={[
+                          s.hfPhaseBadgeText,
+                          hfPhase === 'work' ? s.hfPhaseWorkText : s.hfPhaseRestText,
+                        ]}
+                      >
+                        {hfPhase === 'prep'
+                          ? 'Prepare-se'
+                          : hfPhase === 'work'
+                            ? `Execute ${targetBlockReps} reps`
+                            : 'Pausa curta'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={s.hfControlsGroup}>
+                    {hfPhase === 'work' && (
+                      <Pressable
+                        onPress={completeCurrentHfWorkBlock}
+                        style={({ pressed }) => [
+                          s.hfDoneNowBtn,
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Terminei o bloco, iniciar pausa agora"
+                      >
+                        <Check size={16} color={colors.onPrimary} strokeWidth={2.8} />
+                        <Text allowFontScaling={true} style={s.hfDoneNowBtnText}>
+                          Terminei
+                        </Text>
+                      </Pressable>
+                    )}
+
+                    <Pressable
+                      onPress={handleToggleHfPause}
+                      style={({ pressed }) => [s.hfIconBtn, pressed && { opacity: 0.75 }]}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        hfPaused ? 'Retomar mãos livres' : 'Pausar mãos livres'
+                      }
+                    >
+                      {hfPaused ? (
+                        <Play size={18} color={colors.onSurface} fill={colors.onSurface} />
+                      ) : (
+                        <Pause size={18} color={colors.onSurface} fill={colors.onSurface} />
+                      )}
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        triggerHaptic('light');
+                        setFullScreenVisible(true);
+                      }}
+                      style={({ pressed }) => [
+                        s.hfScreenBtn,
+                        pressed && { opacity: 0.75 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Abrir modo tela cheia de alto contraste"
+                    >
+                      <Maximize2 size={18} color={colors.onSurface} />
+                      {hfPhase !== 'work' && (
+                        <Text allowFontScaling={true} style={s.hfScreenBtnText}>
+                          Tela
+                        </Text>
+                      )}
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </View>
+
+            {/* 4. MENU INLINE 'MAIS AÇÕES' (⋯) DENTRO DO SHEET (ações distintas) */}
+            {moreMenuVisible && (
+              <View
+                style={s.inlineEditorOverlay}
+                accessibilityViewIsModal={true}
+              >
+                <View style={s.adjustCard}>
+                  <View style={s.moreMenuHeader}>
+                    <Text allowFontScaling={true} style={s.adjustCardTitle}>
+                      Ações da série
+                    </Text>
+                    <Pressable
+                      onPress={() => setMoreMenuVisible(false)}
+                      style={({ pressed }) => [
+                        s.moreMenuCloseBtn,
+                        pressed && { opacity: 0.75 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Fechar menu de ações"
+                    >
+                      <X size={20} color={colors.onSurface} />
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    onPress={handleRequestResetSet}
+                    style={({ pressed }) => [
+                      s.moreMenuItemBtn,
                       pressed && { opacity: 0.8 },
                     ]}
                     accessibilityRole="button"
-                    accessibilityLabel="Continuar blocos restantes"
+                    accessibilityLabel="Reiniciar série e continuar no bloco 1"
                   >
-                    <Text style={s.reviewResumeBtnText}>Continuar</Text>
+                    <RotateCcw size={18} color={colors.onSurface} strokeWidth={2.2} />
+                    <Text allowFontScaling={true} style={s.moreMenuItemText}>
+                      Reiniciar série
+                    </Text>
                   </Pressable>
-                )}
+
+                  <Pressable
+                    onPress={handleRequestDiscardAndExit}
+                    style={({ pressed }) => [
+                      s.moreMenuItemBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Descartar blocos e sair do painel"
+                  >
+                    <X size={18} color={colors.error} strokeWidth={2.2} />
+                    <Text allowFontScaling={true} style={[s.moreMenuItemText, s.moreMenuItemDangerText]}>
+                      Descartar e sair
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {/* 5. EDITOR INLINE / OVERLAY DENTRO DO SHEET PARA BLOCO CONCLUÍDO */}
+            {editingBlock !== null && (
+              <View
+                style={s.inlineEditorOverlay}
+                accessibilityViewIsModal={true}
+              >
+                <View style={s.adjustCard}>
+                  <Text allowFontScaling={true} style={s.adjustCardTitle}>
+                    {`Editar bloco ${editingBlock.index + 1}`}
+                  </Text>
+
+                  <View style={s.adjustStepperRow}>
+                    <Pressable
+                      onPressIn={() =>
+                        startStepperRepeat(() =>
+                          setEditingBlock((prev) =>
+                            prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
+                          )
+                        )
+                      }
+                      onPressOut={stopStepperRepeat}
+                      onPress={() =>
+                        handleStepperTap(() =>
+                          setEditingBlock((prev) =>
+                            prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
+                          )
+                        )
+                      }
+                      style={({ pressed }) => [
+                        s.stepperBtn,
+                        pressed && s.stepperBtnPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Diminuir repetições do bloco"
+                      accessibilityValue={{ now: editingBlock.val, min: 0 }}
+                    >
+                      <Minus size={20} color={colors.onSurface} />
+                    </Pressable>
+
+                    <View
+                      style={s.stepperValCol}
+                      accessible={true}
+                      accessibilityLabel={`${editingBlock.val} ${editingBlock.val === 1 ? 'repetição' : 'repetições'}`}
+                      accessibilityValue={{ now: editingBlock.val, min: 0 }}
+                    >
+                      <Text allowFontScaling={true} style={s.adjustValText}>
+                        {editingBlock.val}
+                      </Text>
+                      <Text allowFontScaling={true} style={s.stepperUnitText}>
+                        {editingBlock.val === 1 ? 'rep' : 'reps'}
+                      </Text>
+                    </View>
+
+                    <Pressable
+                      onPressIn={() =>
+                        startStepperRepeat(() =>
+                          setEditingBlock((prev) =>
+                            prev ? { ...prev, val: prev.val + 1 } : null
+                          )
+                        )
+                      }
+                      onPressOut={stopStepperRepeat}
+                      onPress={() =>
+                        handleStepperTap(() =>
+                          setEditingBlock((prev) =>
+                            prev ? { ...prev, val: prev.val + 1 } : null
+                          )
+                        )
+                      }
+                      style={({ pressed }) => [
+                        s.stepperBtn,
+                        pressed && s.stepperBtnPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Aumentar repetições do bloco"
+                      accessibilityValue={{ now: editingBlock.val, min: 0 }}
+                    >
+                      <Plus size={20} color={colors.onSurface} />
+                    </Pressable>
+                  </View>
+
+                  {/* Ação 1: Salvar reps (não pausa nem reinicia timer de pausa em andamento) */}
+                  <View style={s.adjustActionsRow}>
+                    <Pressable
+                      onPress={() => setEditingBlock(null)}
+                      style={s.adjustCancelBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancelar edição do bloco"
+                    >
+                      <Text allowFontScaling={true} style={s.adjustCancelBtnText}>
+                        Cancelar
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        triggerHaptic('light');
+                        if (editingBlock) {
+                          const updated = [...subReps];
+                          updated[editingBlock.index] = editingBlock.val;
+                          subRepsRef.current = updated;
+                          setSubReps(updated);
+                          onUpdateSubReps?.(updated);
+                        }
+                        setEditingBlock(null);
+                      }}
+                      style={s.adjustConfirmBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Salvar ${editingBlock.val} repetições no bloco ${editingBlock.index + 1}`}
+                    >
+                      <Text allowFontScaling={true} style={s.adjustConfirmBtnText}>
+                        Salvar reps
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {/* Ação 2: Resetar a partir do bloco N (pede confirmação se houver blocos seguintes) */}
+                  <Pressable
+                    onPress={() => {
+                      if (!editingBlock) return;
+                      handleRequestResetFromBlock(editingBlock.index);
+                    }}
+                    style={({ pressed }) => [
+                      s.resetFromBlockBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Resetar a partir do bloco ${editingBlock.index + 1}`}
+                  >
+                    <RotateCcw size={15} color={colors.onSurface} />
+                    <Text allowFontScaling={true} style={s.resetFromBlockBtnText}>
+                      {`Resetar a partir do bloco ${editingBlock.index + 1}`}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {/* 6. DIÁLOGO TEMÁTICO DE CONFIRMAÇÃO (sem Alert.alert nativo) */}
+            {confirmDialog !== null && (
+              <View
+                style={s.confirmDialogOverlay}
+                accessibilityViewIsModal={true}
+              >
+                <View style={s.adjustCard}>
+                  <Text allowFontScaling={true} style={s.adjustCardTitle}>
+                    {confirmDialog.title}
+                  </Text>
+                  <Text allowFontScaling={true} style={s.confirmDialogMessage}>
+                    {confirmDialog.message}
+                  </Text>
+
+                  <View style={s.adjustActionsRow}>
+                    <Pressable
+                      onPress={() => setConfirmDialog(null)}
+                      style={({ pressed }) => [
+                        s.adjustCancelBtn,
+                        pressed && { opacity: 0.8 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancelar"
+                    >
+                      <Text allowFontScaling={true} style={s.adjustCancelBtnText}>
+                        Cancelar
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={confirmDialog.onConfirm}
+                      style={({ pressed }) => [
+                        confirmDialog.destructive
+                          ? s.confirmDialogDangerBtn
+                          : s.adjustConfirmBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={confirmDialog.confirmLabel}
+                    >
+                      <Text
+                        allowFontScaling={true}
+                        style={
+                          confirmDialog.destructive
+                            ? s.confirmDialogDangerBtnText
+                            : s.adjustConfirmBtnText
+                        }
+                      >
+                        {confirmDialog.confirmLabel}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            )}
+          </Animated.View>
+
+          {/* 7. OVERLAY TELA CHEIA DE ALTO CONTRASTE (Mãos Livres, sem <Modal>) */}
+          {fullScreenVisible && handsFree && (
+            <View
+              accessibilityViewIsModal={true}
+              style={[
+                s.fullScreenContainer,
+                {
+                  paddingTop: Math.max(insets.top, 24),
+                  paddingBottom: Math.max(insets.bottom, 24),
+                },
+              ]}
+            >
+              <View style={s.fullScreenHeader}>
+                <View style={{ flex: 1, marginRight: 12 }}>
+                  <Text allowFontScaling={true} style={s.fullScreenExerciseName}>
+                    {exerciseName || 'Exercício'}
+                  </Text>
+                  <Text allowFontScaling={true} style={s.fullScreenTechSubtitle}>
+                    {`${techName} · ${weightText}`}
+                  </Text>
+                </View>
 
                 <Pressable
-                  disabled={subReps.length === 0}
                   onPress={() => {
-                    triggerHaptic('success');
-                    onFinishSet(subReps, false);
+                    triggerHaptic('light');
+                    setFullScreenVisible(false);
                   }}
-                  style={({ pressed }) => [
-                    s.mainActionBtn,
-                    s.mainActionBtnGreen,
-                    subReps.length === 0 && s.mainActionBtnDisabled,
-                    pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
-                  ]}
+                  style={s.fullScreenMinimizeBtn}
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    subReps.length === 0
-                      ? 'Conclua ao menos um bloco para salvar'
-                      : `Salvar série com ${sumSubReps(subReps)} repetições`
-                  }
+                  accessibilityLabel="Minimizar tela cheia"
                 >
-                  <Text style={s.mainActionBtnText} numberOfLines={1}>
-                    {subReps.length === 0
-                      ? 'Nenhum bloco feito'
-                      : `Salvar (${sumSubReps(subReps)} reps)`}
-                  </Text>
+                  <Minimize2 size={24} color={colors.onSurface} />
                 </Pressable>
               </View>
-            </View>
-          ) : (
-            <View style={s.hfActiveRow}>
-              <View style={s.hfTimerGroup}>
-                <Text style={s.hfTimerText}>
-                  {`${String(hfRemaining).padStart(2, '0')}s`}
-                </Text>
+
+              <View style={s.fullScreenCenter}>
                 <View
                   style={[
-                    s.hfPhaseBadge,
+                    s.fullScreenPhasePill,
                     hfPhase === 'work' ? s.hfPhaseWork : s.hfPhaseRest,
                   ]}
                 >
                   <Text
+                    allowFontScaling={true}
+                    accessibilityLiveRegion="polite"
                     style={[
-                      s.hfPhaseBadgeText,
+                      s.fullScreenPhasePillText,
                       hfPhase === 'work' ? s.hfPhaseWorkText : s.hfPhaseRestText,
                     ]}
                   >
                     {hfPhase === 'prep'
-                      ? 'Início'
+                      ? 'Prepare-se'
                       : hfPhase === 'work'
-                        ? `Faça ${targetBlockReps}`
-                        : 'Pausa'}
+                        ? `Execute ${targetBlockReps} reps`
+                        : 'Pausa curta'}
                   </Text>
                 </View>
+
+                <Text
+                  allowFontScaling={true}
+                  style={[
+                    s.fullScreenGiantTimer,
+                    hfPhase === 'work' ? s.fullScreenTimerWork : s.fullScreenTimerRest,
+                  ]}
+                >
+                  {String(hfRemaining).padStart(2, '0')}
+                </Text>
+
+                <Text allowFontScaling={true} style={s.fullScreenBlockInfo}>
+                  {blockCounterLabel}
+                </Text>
               </View>
 
-              <View style={s.hfControlsGroup}>
+              <View style={s.fullScreenBottomStack}>
                 {hfPhase === 'work' && (
                   <Pressable
                     onPress={completeCurrentHfWorkBlock}
                     style={({ pressed }) => [
-                      s.hfDoneNowBtn,
+                      s.fullScreenDoneNowBtn,
                       pressed && { opacity: 0.85 },
                     ]}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                     accessibilityRole="button"
                     accessibilityLabel="Terminei o bloco, iniciar pausa agora"
                   >
-                    <Check size={15} color="#1A1715" strokeWidth={2.8} />
-                    <Text style={s.hfDoneNowBtnText}>Terminei</Text>
+                    <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
+                    <Text allowFontScaling={true} style={s.fullScreenDoneNowBtnText}>
+                      Terminei o bloco
+                    </Text>
                   </Pressable>
                 )}
 
-                <Pressable
-                  onPress={handleToggleHfPause}
-                  style={({ pressed }) => [s.hfIconBtn, pressed && { opacity: 0.7 }]}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={hfPaused ? 'Retomar mãos livres' : 'Pausar mãos livres'}
-                >
-                  {hfPaused ? (
-                    <Play size={18} color="#F5EFE8" fill="#F5EFE8" />
-                  ) : (
-                    <Pause size={18} color="#F5EFE8" fill="#F5EFE8" />
-                  )}
-                </Pressable>
+                <View style={s.fullScreenActionsRow}>
+                  <Pressable
+                    onPress={handleToggleHfPause}
+                    style={({ pressed }) => [
+                      s.fullScreenSecondaryBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={hfPaused ? 'Retomar' : 'Pausar'}
+                  >
+                    <Text allowFontScaling={true} style={s.fullScreenSecondaryBtnText}>
+                      {hfPaused ? 'Retomar' : 'Pausar'}
+                    </Text>
+                  </Pressable>
 
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('light');
-                    setFullScreenVisible(true);
-                  }}
-                  style={({ pressed }) => [s.hfScreenBtn, pressed && { opacity: 0.7 }]}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Abrir modo tela cheia de alto contraste"
-                >
-                  <Maximize2 size={16} color="#F5EFE8" />
-                  {hfPhase !== 'work' && <Text style={s.hfScreenBtnText}>Tela</Text>}
-                </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('light');
+                      startHfPhase('review', 0);
+                    }}
+                    style={({ pressed }) => [
+                      s.fullScreenPrimaryBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Revisar blocos concluídos"
+                  >
+                    <Text allowFontScaling={true} style={s.fullScreenPrimaryBtnText}>
+                      Revisar blocos
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             </View>
           )}
         </View>
-      )}
-
-      {/* 4. MODAL TELA CHEIA DE ALTO CONTRASTE */}
-      <Modal
-        visible={fullScreenVisible}
-        animationType="fade"
-        onRequestClose={() => setFullScreenVisible(false)}
-      >
-        <View
-          style={[
-            s.fullScreenContainer,
-            {
-              paddingTop: Math.max(insets.top, 24),
-              paddingBottom: Math.max(insets.bottom, 24),
-            },
-          ]}
-        >
-          <View style={s.fullScreenHeader}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <Text style={s.fullScreenExerciseName} numberOfLines={1}>
-                {exerciseName || 'Exercício'}
-              </Text>
-              <Text style={s.fullScreenTechSubtitle}>{`${techName} · ${weightText}`}</Text>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                triggerHaptic('light');
-                setFullScreenVisible(false);
-              }}
-              style={s.fullScreenMinimizeBtn}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              accessibilityRole="button"
-              accessibilityLabel="Minimizar tela cheia"
-            >
-              <Minimize2 size={24} color="#F5EFE8" />
-            </Pressable>
-          </View>
-
-          <View style={s.fullScreenCenter}>
-            <View
-              style={[
-                s.fullScreenPhasePill,
-                hfPhase === 'work' ? s.hfPhaseWork : s.hfPhaseRest,
-              ]}
-            >
-              <Text
-                style={[
-                  s.fullScreenPhasePillText,
-                  hfPhase === 'work' ? s.hfPhaseWorkText : s.hfPhaseRestText,
-                ]}
-              >
-                {hfPhase === 'prep'
-                  ? 'Prepare-se'
-                  : hfPhase === 'work'
-                    ? `Execute ${targetBlockReps} reps`
-                    : 'Pausa curta'}
-              </Text>
-            </View>
-
-            <Text
-              style={[
-                s.fullScreenGiantTimer,
-                hfPhase === 'work' ? s.fullScreenTimerWork : s.fullScreenTimerRest,
-              ]}
-            >
-              {String(hfRemaining).padStart(2, '0')}
-            </Text>
-
-            <Text style={s.fullScreenBlockInfo}>
-              {`Bloco ${displayBlockNumber} de ${totalBlocks}`}
-            </Text>
-          </View>
-
-          <View style={s.fullScreenBottomStack}>
-            {hfPhase === 'work' && (
-              <Pressable
-                onPress={completeCurrentHfWorkBlock}
-                style={({ pressed }) => [
-                  s.fullScreenDoneNowBtn,
-                  pressed && { opacity: 0.85 },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Terminei o bloco, iniciar pausa agora"
-              >
-                <Check size={20} color="#1A1715" strokeWidth={2.8} />
-                <Text style={s.fullScreenDoneNowBtnText}>Terminei o bloco</Text>
-              </Pressable>
-            )}
-
-            <View style={s.fullScreenActionsRow}>
-              <Pressable
-                onPress={handleToggleHfPause}
-                style={({ pressed }) => [
-                  s.fullScreenSecondaryBtn,
-                  pressed && { opacity: 0.8 },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={hfPaused ? 'Retomar' : 'Pausar'}
-              >
-                <Text style={s.fullScreenSecondaryBtnText}>
-                  {hfPaused ? 'Retomar' : 'Pausar'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  triggerHaptic('light');
-                  startHfPhase('review', 0);
-                }}
-                style={({ pressed }) => [s.fullScreenPrimaryBtn, pressed && { opacity: 0.8 }]}
-                accessibilityRole="button"
-                accessibilityLabel="Revisar blocos concluídos"
-              >
-                <Text style={s.fullScreenPrimaryBtnText}>Revisar blocos</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 5. MODAL DE AJUSTE RÁPIDO DE REPS (FUNCIONA NO MANUAL E NA REVISÃO) */}
-      {adjustBlockModal !== null && (
-        <Modal
-          transparent
-          visible={adjustBlockModal !== null}
-          animationType="fade"
-          onRequestClose={() => setAdjustBlockModal(null)}
-        >
-          <Pressable style={s.modalOverlay} onPress={() => setAdjustBlockModal(null)}>
-            <Pressable style={s.adjustCard} onPress={(e) => e.stopPropagation()}>
-              <Text style={s.adjustCardTitle}>
-                {`Ajustar bloco ${adjustBlockModal.index + 1}`}
-              </Text>
-
-              <View style={s.adjustStepperRow}>
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setAdjustBlockModal((prev) =>
-                      prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
-                    );
-                  }}
-                  style={s.stepperBtn}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Diminuir repetições"
-                >
-                  <Minus size={20} color="#F5EFE8" />
-                </Pressable>
-
-                <View style={s.stepperValCol}>
-                  <Text style={s.adjustValText}>{adjustBlockModal.val}</Text>
-                  <Text style={s.stepperUnitText}>
-                    {adjustBlockModal.val === 1 ? 'rep' : 'reps'}
-                  </Text>
-                </View>
-
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setAdjustBlockModal((prev) =>
-                      prev ? { ...prev, val: prev.val + 1 } : null
-                    );
-                  }}
-                  style={s.stepperBtn}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Aumentar repetições"
-                >
-                  <Plus size={20} color="#F5EFE8" />
-                </Pressable>
-              </View>
-
-              <View style={s.adjustActionsRow}>
-                <Pressable
-                  onPress={() => setAdjustBlockModal(null)}
-                  style={s.adjustCancelBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancelar ajuste"
-                >
-                  <Text style={s.adjustCancelBtnText}>Cancelar</Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => {
-                    triggerHaptic('light');
-                    if (adjustBlockModal) {
-                      const updated = [...subReps];
-                      updated[adjustBlockModal.index] = adjustBlockModal.val;
-                      subRepsRef.current = updated;
-                      setSubReps(updated);
-                      onUpdateSubReps?.(updated);
-                    }
-                    setAdjustBlockModal(null);
-                  }}
-                  style={s.adjustConfirmBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Confirmar ajuste"
-                >
-                  <Text style={s.adjustConfirmBtnText}>Salvar</Text>
-                </Pressable>
-              </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
       )}
     </View>
   );
 });
 
 const s = StyleSheet.create({
-  container: {
+  rootSheet: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 999,
+  },
+  rootMini: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#23201D',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 122, 89, 0.4)',
-    paddingTop: 10,
-    paddingHorizontal: 16,
     zIndex: 999,
   },
+  sheetLayer: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.overlay,
+  },
+  sheetContainer: {
+    width: '100%',
+    backgroundColor: colors.surfaceContainer,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    borderColor: colors.outlineVariant,
+    paddingTop: 6,
+    paddingHorizontal: 16,
+  },
+  sheetHandleArea: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    minHeight: 28,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.outline,
+  },
 
-  header: {
+  // Mini-Dock
+  miniDockContainer: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    backgroundColor: colors.transparent,
+  },
+  miniDockBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 34,
-    marginBottom: 8,
+    minHeight: 64,
+    backgroundColor: colors.surfaceContainer,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
   },
-  headerLeft: {
+  miniDockLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  miniDockInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  miniDockStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  miniDockStatusText: {
+    fontFamily: F.numberBold,
+    fontSize: 14,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  miniDockSummaryText: {
+    fontFamily: F.number,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+  },
+  miniExpandBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 24,
+    backgroundColor: colors.onSurface,
+    flexShrink: 0,
+  },
+  miniExpandBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 13,
+    color: colors.background,
+  },
+
+  // Header do Sheet (3 linhas)
+  header: {
+    marginBottom: 12,
+    gap: 6,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 48,
     gap: 8,
+  },
+  headerTitleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     flex: 1,
     minWidth: 0,
   },
   techBadge: {
-    minWidth: 32,
-    height: 22,
-    borderRadius: 6,
+    minWidth: 38,
+    height: 26,
+    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 6,
   },
   techBadgeText: {
     fontFamily: F.numberBold,
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   techNameText: {
-    fontFamily: F.bodyMedium,
-    fontSize: 14,
-    color: '#F5EFE8',
-    fontWeight: '600',
+    flexShrink: 1,
+    fontFamily: F.number,
+    fontSize: 16,
+    color: colors.onSurface,
   },
   weightText: {
-    fontFamily: F.numberBold,
+    fontFamily: F.number,
     fontSize: 13,
-    color: '#B7ADA3',
+    lineHeight: 18,
+    color: colors.onSurfaceVariant,
     fontVariant: ['tabular-nums'],
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
+  },
+  headerNeutralIconBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 2,
   },
   handsFreeChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    height: 32,
-    paddingHorizontal: 10,
+    justifyContent: 'center',
+    gap: 7,
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 14,
     borderRadius: 9999,
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
   },
   handsFreeChipActive: {
-    backgroundColor: '#FF7A59',
-    borderColor: '#FF7A59',
+    backgroundColor: colors.successContainer,
+    borderColor: colors.success,
+  },
+  handsFreeDotOn: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.success,
   },
   handsFreeChipText: {
     fontFamily: F.bodyMedium,
-    fontSize: 12,
-    color: '#B7ADA3',
-    fontWeight: '500',
+    fontSize: 13,
+    color: colors.onSurface,
   },
   handsFreeChipTextActive: {
-    color: '#1A1715',
-    fontWeight: '700',
+    fontFamily: F.bodyMedium,
+    color: colors.onSurface,
   },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+  handsFreeHintText: {
+    fontFamily: F.number,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
 
-  progressSection: {
-    marginBottom: 10,
+  // Corpo & Blocos
+  sheetBodyScroll: {
+    flexGrow: 1,
+    flexShrink: 1,
   },
-  segmentTrack: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: 6,
-    marginBottom: 7,
-  },
-  segmentBar: {
-    flex: 1,
-    height: 5,
-    borderRadius: 3,
-  },
-  segmentBarDone: {
-    backgroundColor: '#7BC98F',
-  },
-  segmentBarCurrent: {
-    backgroundColor: '#FF7A59',
-  },
-  segmentBarPending: {
-    backgroundColor: '#38332F',
+  sheetBodyContent: {
+    paddingBottom: 12,
+    gap: 12,
   },
   progressLabelsRow: {
     flexDirection: 'row',
@@ -1168,37 +2355,116 @@ const s = StyleSheet.create({
   progressStatusText: {
     flex: 1,
     minWidth: 0,
-    fontFamily: F.bodyMedium,
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#F5EFE8',
-  },
-  progressRightMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexShrink: 0,
-  },
-  progressSummaryText: {
-    fontFamily: F.numberBold,
-    fontSize: 12,
-    color: '#7BC98F',
+    fontFamily: F.number,
+    fontSize: 13.5,
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   undoChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    justifyContent: 'center',
+    gap: 6,
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 14,
     borderRadius: 9999,
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
   },
   undoChipText: {
     fontFamily: F.bodyMedium,
+    fontSize: 13,
+    color: colors.onSurface,
+  },
+  blocksGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  blockBox: {
+    minWidth: 62,
+    minHeight: 62,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blockBoxTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  blockBoxDone: {
+    backgroundColor: colors.successContainer,
+    borderWidth: 1,
+    borderColor: colors.success,
+  },
+  blockBoxIndexDone: {
+    fontFamily: F.number,
+    fontSize: 12,
+    color: colors.success,
+    fontVariant: ['tabular-nums'],
+  },
+  blockBoxValDone: {
+    fontFamily: F.numberBold,
+    fontSize: 17,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  blockBoxCurrent: {
+    backgroundColor: colors.surfaceContainerActive,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+  },
+  activeDotIndicator: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.primary,
+  },
+  blockBoxIndexCurrent: {
+    fontFamily: F.numberBold,
+    fontSize: 12,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  blockBoxNowLabel: {
+    fontFamily: F.bodyMedium,
+    fontSize: 12,
+    color: colors.onSurface,
+    marginTop: 1,
+  },
+  blockBoxMetaHint: {
+    fontFamily: F.number,
     fontSize: 11,
-    color: '#B7ADA3',
-    fontWeight: '600',
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+  },
+  blockBoxPending: {
+    backgroundColor: colors.surfaceContainerLow,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+  },
+  blockBoxIndexPending: {
+    fontFamily: F.number,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+  },
+  blockBoxValPending: {
+    fontFamily: F.numberBold,
+    fontSize: 15,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+  },
+  totalSummaryRow: {
+    fontFamily: F.numberBold,
+    fontSize: 13,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
   },
 
   myoWarningBanner: {
@@ -1206,24 +2472,27 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: 'rgba(255, 107, 107, 0.14)',
-    marginBottom: 8,
+    backgroundColor: colors.errorContainer,
   },
   myoWarningText: {
     flex: 1,
-    fontFamily: F.bodyMedium,
+    fontFamily: F.number,
     fontSize: 12,
-    color: '#FF8A80',
-    fontWeight: '600',
+    color: colors.onErrorContainer,
+    fontVariant: ['tabular-nums'],
   },
 
-  actionRow: {
-    minHeight: 52,
-    justifyContent: 'center',
+  // Rodapé de Ação
+  footerActionArea: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.outlineVariant,
   },
-
+  manualControlsColumn: {
+    gap: 8,
+  },
   manualControlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1232,130 +2501,223 @@ const s = StyleSheet.create({
   stepperBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
     borderRadius: 9999,
     paddingHorizontal: 4,
-    height: 50,
+    height: 56,
   },
   stepperBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepperBtnPressed: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: colors.surfaceBright,
   },
   stepperValCol: {
-    minWidth: 42,
+    minWidth: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepperValText: {
     textAlign: 'center',
     fontFamily: F.numberBold,
-    fontSize: 20,
-    lineHeight: 22,
-    fontWeight: '700',
-    color: '#F5EFE8',
+    fontSize: 22,
+    lineHeight: 24,
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   stepperUnitText: {
     fontFamily: F.body,
-    fontSize: 10,
-    lineHeight: 12,
-    color: '#B7ADA3',
+    fontSize: 14,
+    lineHeight: 16,
+    color: colors.onSurfaceVariant,
   },
   mainActionBtn: {
     flex: 1,
-    height: 50,
+    minHeight: 56,
     borderRadius: 9999,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
   mainActionBtnCoral: {
-    backgroundColor: '#FF7A59',
+    backgroundColor: colors.primary,
   },
   mainActionBtnGreen: {
-    backgroundColor: '#7BC98F',
+    backgroundColor: colors.success,
   },
   mainActionBtnAlert: {
-    backgroundColor: '#FF6B6B',
+    backgroundColor: colors.error,
   },
   mainActionBtnDisabled: {
-    opacity: 0.4,
+    backgroundColor: colors.surfaceDisabled,
   },
   mainActionBtnText: {
+    fontFamily: F.number,
+    fontSize: 14,
+    color: colors.onPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  mainActionBtnTextDisabled: {
+    color: colors.onSurfaceDisabled,
+  },
+  secondaryFinishOpenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 56,
+    borderRadius: 9999,
+    backgroundColor: colors.successContainer,
+    borderWidth: 1,
+    borderColor: colors.success,
+  },
+  secondaryFinishOpenBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 14,
-    fontWeight: '700',
-    color: '#1A1715',
+    color: colors.onSurface,
   },
 
+  // Rodapé de série já concluída (cap fixo / Myo-Reps finalizado)
+  completedCapWrap: {
+    gap: 10,
+  },
+  completedCapSummaryText: {
+    fontFamily: F.number,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+  },
+  completedCapActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  completedCapSecondaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 56,
+    borderRadius: 9999,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    paddingHorizontal: 14,
+  },
+  completedCapSecondaryBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 14,
+    color: colors.onSurface,
+  },
+  completedCapPrimaryBtn: {
+    flex: 1,
+    minHeight: 56,
+    borderRadius: 9999,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  completedCapPrimaryBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 14,
+    color: colors.onPrimary,
+  },
+
+  // Pausa manual no rodapé
   restActiveWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     borderRadius: 9999,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
     paddingLeft: 18,
-    paddingRight: 6,
-    height: 50,
+    paddingRight: 8,
+    minHeight: 64,
+    gap: 8,
   },
   restTimerCol: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
   restCountdownDigits: {
     fontFamily: F.numberBold,
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#FF7A59',
+    fontSize: 26,
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   restSubText: {
-    fontFamily: F.body,
-    fontSize: 12,
-    color: '#B7ADA3',
+    fontFamily: F.number,
+    fontSize: 12.5,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  restRightBtnGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  finishEarlyRestBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 24,
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  finishEarlyRestBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 13,
+    color: colors.onSuccess,
   },
   skipRestBtn: {
-    height: 38,
+    minWidth: 72,
+    minHeight: 48,
     paddingHorizontal: 16,
-    borderRadius: 19,
-    backgroundColor: '#38332F',
+    borderRadius: 24,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   skipRestBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
-    color: '#F5EFE8',
-    fontWeight: '600',
+    color: colors.onPrimary,
   },
 
+  // Mãos Livres
   hfActiveRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 50,
+    minHeight: 56,
+    gap: 8,
   },
   hfTimerGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    flexShrink: 1,
   },
   hfTimerText: {
     fontFamily: F.numberBold,
     fontSize: 26,
-    fontWeight: '700',
-    color: '#F5EFE8',
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   hfPhaseBadge: {
@@ -1364,95 +2726,71 @@ const s = StyleSheet.create({
     borderRadius: 9999,
   },
   hfPhaseWork: {
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: colors.primaryContainer,
   },
   hfPhaseWorkText: {
-    color: '#FF7A59',
+    color: colors.primary,
   },
   hfPhaseRest: {
-    backgroundColor: 'rgba(123, 201, 143, 0.15)',
+    backgroundColor: colors.successContainer,
   },
   hfPhaseRestText: {
-    color: '#7BC98F',
+    color: colors.success,
   },
   hfPhaseBadgeText: {
     fontFamily: F.numberBold,
     fontSize: 12,
-    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   hfControlsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   hfDoneNowBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
-    height: 44,
-    paddingHorizontal: 12,
-    borderRadius: 22,
-    backgroundColor: '#FF7A59',
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 24,
+    backgroundColor: colors.primary,
   },
   hfDoneNowBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
-    fontWeight: '700',
-    color: '#1A1715',
+    color: colors.onPrimary,
   },
   hfIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#2D2925',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
   },
   hfScreenBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    height: 44,
+    minWidth: 48,
+    minHeight: 48,
     paddingHorizontal: 12,
-    borderRadius: 22,
-    backgroundColor: '#2D2925',
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
   },
   hfScreenBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
-    color: '#F5EFE8',
-    fontWeight: '600',
-  },
-
-  reviewContainer: {
-    gap: 10,
-  },
-  reviewPillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  reviewPill: {
-    minWidth: 44,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#7BC98F',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-  },
-  reviewPillText: {
-    fontFamily: F.numberBold,
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1A1715',
-    fontVariant: ['tabular-nums'],
+    color: colors.onSurface,
   },
   reviewActionsRow: {
     flexDirection: 'row',
@@ -1460,27 +2798,29 @@ const s = StyleSheet.create({
     gap: 10,
   },
   reviewResumeBtn: {
-    height: 50,
+    minWidth: 48,
+    minHeight: 56,
     paddingHorizontal: 18,
     borderRadius: 9999,
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
   },
   reviewResumeBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 14,
-    fontWeight: '600',
-    color: '#F5EFE8',
+    color: colors.onSurface,
   },
 
+  // Overlay Tela Cheia (sem <Modal>)
   fullScreenContainer: {
-    flex: 1,
-    backgroundColor: '#141210',
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.surfaceDim,
     paddingHorizontal: 20,
     justifyContent: 'space-between',
+    zIndex: 1000,
   },
   fullScreenHeader: {
     flexDirection: 'row',
@@ -1490,20 +2830,22 @@ const s = StyleSheet.create({
   fullScreenExerciseName: {
     fontFamily: F.numberBold,
     fontSize: 22,
-    fontWeight: '700',
-    color: '#F5EFE8',
+    color: colors.onSurface,
   },
   fullScreenTechSubtitle: {
-    fontFamily: F.body,
+    fontFamily: F.number,
     fontSize: 14,
-    color: '#B7ADA3',
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
     marginTop: 2,
   },
   fullScreenMinimizeBtn: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#23201D',
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1521,26 +2863,26 @@ const s = StyleSheet.create({
   fullScreenPhasePillText: {
     fontFamily: F.numberBold,
     fontSize: 18,
-    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   fullScreenGiantTimer: {
     fontFamily: F.numberBold,
     fontSize: 96,
     lineHeight: 104,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
   fullScreenTimerWork: {
-    color: '#FF7A59',
+    color: colors.primary,
   },
   fullScreenTimerRest: {
-    color: '#7BC98F',
+    color: colors.success,
   },
   fullScreenBlockInfo: {
-    fontFamily: F.bodyMedium,
+    fontFamily: F.number,
     fontSize: 18,
-    color: '#B7ADA3',
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
     marginTop: 20,
     textAlign: 'center',
   },
@@ -1554,13 +2896,12 @@ const s = StyleSheet.create({
     gap: 8,
     height: 56,
     borderRadius: 9999,
-    backgroundColor: '#FF7A59',
+    backgroundColor: colors.primary,
   },
   fullScreenDoneNowBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 16,
-    fontWeight: '700',
-    color: '#1A1715',
+    color: colors.onPrimary,
   },
   fullScreenActionsRow: {
     flexDirection: 'row',
@@ -1570,102 +2911,194 @@ const s = StyleSheet.create({
     flex: 1,
     height: 56,
     borderRadius: 9999,
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: '#3A3531',
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
   },
   fullScreenSecondaryBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 16,
-    fontWeight: '600',
-    color: '#F5EFE8',
+    color: colors.onSurface,
   },
   fullScreenPrimaryBtn: {
     flex: 1.2,
     height: 56,
     borderRadius: 9999,
-    backgroundColor: '#7BC98F',
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
   },
   fullScreenPrimaryBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 16,
-    fontWeight: '700',
-    color: '#1A1715',
+    color: colors.onSurface,
   },
 
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  // Editor Inline/Overlay dentro do próprio Sheet (sem <Modal>)
+  inlineEditorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.overlay,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: 16,
+    zIndex: 50,
+  },
+  confirmDialogOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.overlay,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+    zIndex: 80,
   },
   adjustCard: {
-    width: 260,
-    backgroundColor: '#23201D',
-    borderRadius: 20,
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#3A3531',
-    padding: 20,
+    borderColor: colors.outlineVariant,
+    padding: 18,
     alignItems: 'center',
+    gap: 14,
   },
   adjustCardTitle: {
-    fontFamily: F.bodyMedium,
-    fontSize: 15,
-    color: '#F5EFE8',
-    marginBottom: 16,
+    fontFamily: F.number,
+    fontSize: 16,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+  },
+  confirmDialogMessage: {
+    fontFamily: F.number,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
   adjustStepperRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
-    marginBottom: 20,
+    gap: 18,
   },
   adjustValText: {
-    minWidth: 44,
+    minWidth: 48,
     textAlign: 'center',
     fontFamily: F.numberBold,
-    fontSize: 26,
-    lineHeight: 28,
-    fontWeight: '700',
-    color: '#FF7A59',
+    fontSize: 28,
+    lineHeight: 30,
+    color: colors.primary,
     fontVariant: ['tabular-nums'],
   },
   adjustActionsRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
     width: '100%',
   },
   adjustCancelBtn: {
     flex: 1,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#2D2925',
+    minHeight: 48,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 10,
   },
   adjustCancelBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
-    color: '#B7ADA3',
+    color: colors.onSurface,
   },
   adjustConfirmBtn: {
     flex: 1,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#FF7A59',
+    minHeight: 48,
+    borderRadius: 24,
+    backgroundColor: colors.success,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 10,
   },
   adjustConfirmBtnText: {
     fontFamily: F.bodyMedium,
     fontSize: 13,
-    color: '#1A1715',
-    fontWeight: '700',
+    color: colors.onSuccess,
+  },
+  confirmDialogDangerBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 24,
+    backgroundColor: colors.error,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  confirmDialogDangerBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 13,
+    color: colors.onError,
+  },
+  resetFromBlockBtn: {
+    width: '100%',
+    minHeight: 48,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+  },
+  resetFromBlockBtnText: {
+    fontFamily: F.number,
+    fontSize: 13,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  moreMenuHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  moreMenuCloseBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreMenuItemBtn: {
+    width: '100%',
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+  },
+  moreMenuItemText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 14,
+    color: colors.onSurface,
+  },
+  moreMenuItemDangerText: {
+    color: colors.error,
   },
 });

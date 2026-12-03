@@ -36,9 +36,19 @@ export const colors = {
   onPr: '#1A1715',
   prContainer: '#3D2E12',
 
+  // Técnica secundária (Muscle-Round — rosa-ameixa quente, distinto do âmbar exclusivo de PR)
+  techniquePlum: '#E2A3C7',
+  techniquePlumContainer: '#36212D',
+
+  // Superfícies de estado ativo e desabilitado
+  surfaceContainerActive: '#2E2925',
+  surfaceDisabled: '#38332F',
+  onSurfaceDisabled: '#B7ADA3',
+
   // Status
   success: '#7BC98F',                 // Verde suave
   onSuccess: '#1A1715',
+  successContainer: '#1B2D22',        // Tint verde suave para blocos concluídos e estados ativos
   error: '#FF6B6B',                   // Vermelho suave / perigo
   onError: '#1A1715',
   errorContainer: '#4A1F1F',

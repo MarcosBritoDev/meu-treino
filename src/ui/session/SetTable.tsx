@@ -1,5 +1,6 @@
 import React, { memo, useState, useRef } from 'react';
 import {
+  Alert,
   Modal,
   Pressable,
   StyleSheet,
@@ -17,6 +18,7 @@ import {
   ArrowDown,
   Trash2,
   Play,
+  Timer,
 } from 'lucide-react-native';
 import { colors } from '../../theme/colors';
 import { F } from './tokens';
@@ -39,17 +41,31 @@ import {
   parseTechniqueConfig,
   parseSubReps,
   sumSubReps,
-  shouldStopMyoReps,
   ClusterConfig,
   MuscleRoundConfig,
-  MyoRepsConfig,
-  RestPauseConfig,
   DEFAULT_CLUSTER_CONFIG,
   DEFAULT_MUSCLE_ROUND_CONFIG,
-  DEFAULT_MYO_REPS_CONFIG,
-  DEFAULT_REST_PAUSE_CONFIG,
 } from '../../domain/techniqueMath';
 import { triggerHaptic } from '../haptics';
+
+const MICRO_PAUSE_INFO: Record<string, { title: string; body: string }> = {
+  cluster: {
+    title: 'Cluster Set (CL)',
+    body: 'Blocos curtos com pausas intra-série fixas (ex.: 15s) entre si, mantendo qualidade técnica e carga alta.',
+  },
+  muscle_round: {
+    title: 'Muscle-Round (MR)',
+    body: 'Quantidade fixa de blocos curtos (ex.: 6 × 4 reps) com pausas breves de 10s entre blocos.',
+  },
+  myo_reps: {
+    title: 'Myo-Reps (MYO)',
+    body: 'Série de ativação seguida por mini-séries abertas com pausas curtas até atingir o mínimo de repetições.',
+  },
+  rest_pause: {
+    title: 'Rest-Pause (RP)',
+    body: 'Série base até a falha seguida por blocos abertos adicionais após pausas breves de recuperação.',
+  },
+};
 
 export interface SetVM {
   id: string;
@@ -133,6 +149,7 @@ export interface SetTableProps {
   onSwapExercise?: () => void;
   onOpenExerciseOptions?: () => void;
   onUpdateSubReps?: (setId: string, subReps: number[], isCompleteAll: boolean) => void;
+  activeTechniqueSetId?: string | null;
   activeDockSetId?: string | null;
   onOpenTechniqueDock?: (setId: string) => void;
 }
@@ -140,6 +157,7 @@ export interface SetTableProps {
 export function SetTable(p: SetTableProps) {
   const mode = p.mode ?? 'active';
   const [activeMenuSetId, setActiveMenuSetId] = useState<string | null>(null);
+  const activeTechniqueSetId = p.activeTechniqueSetId ?? p.activeDockSetId ?? null;
 
   // ==========================================================================
   // 1. MODO PRÉVIA (3 COLUNAS LIMPAS: Série | Meta | ⋮ — SEM PESO, SEM DUPLICATA)
@@ -165,8 +183,12 @@ export function SetTable(p: SetTableProps) {
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <Text style={[s.headText, s.previewColSerie]}>Série</Text>
-          <Text style={[s.headText, s.previewColMeta]}>Meta</Text>
+          <Text allowFontScaling={true} style={[s.headText, s.previewColSerie]}>
+            Série
+          </Text>
+          <Text allowFontScaling={true} style={[s.headText, s.previewColMeta]}>
+            Meta
+          </Text>
           <View style={s.previewColAction} />
         </View>
 
@@ -222,8 +244,8 @@ export function SetTable(p: SetTableProps) {
                           ]}
                         >
                           <Text
+                            allowFontScaling={true}
                             numberOfLines={1}
-                            adjustsFontSizeToFit={isThreeLetters}
                             style={[
                               s.previewBadgeText,
                               isThreeLetters && s.badgeTextThreeLetters,
@@ -247,11 +269,11 @@ export function SetTable(p: SetTableProps) {
 
                   {/* 2. META (Reps em destaque Outfit tabular + Esforço em subtexto) */}
                   <View style={s.previewColMeta}>
-                    <Text style={s.previewMetaPrimary} numberOfLines={1}>
+                    <Text allowFontScaling={true} style={s.previewMetaPrimary}>
                       {repsTarget}
                     </Text>
                     {Boolean(effort) && (
-                      <Text style={s.previewMetaSub} numberOfLines={1}>
+                      <Text allowFontScaling={true} style={s.previewMetaSub}>
                         {effort}
                       </Text>
                     )}
@@ -272,7 +294,7 @@ export function SetTable(p: SetTableProps) {
                       accessibilityRole="button"
                       accessibilityLabel={`Opções da série ${badgeLabel}`}
                     >
-                      <MoreVertical size={18} color="#8E8E93" />
+                      <MoreVertical size={18} color={colors.onSurfaceVariant} />
                     </Pressable>
                   </View>
                 </Pressable>
@@ -431,6 +453,7 @@ export function SetTable(p: SetTableProps) {
       {/* CABEÇALHO DE 5 COLUNAS FOLGADAS */}
       <View style={s.activeHeader}>
         <Text
+          allowFontScaling={true}
           style={[s.headText, s.activeColSerie]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -438,14 +461,15 @@ export function SetTable(p: SetTableProps) {
           Série
         </Text>
         <Text
+          allowFontScaling={true}
           style={[s.headText, s.activeColMeta, { textAlign: 'left' }]}
-          numberOfLines={1}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
           Meta e anterior
         </Text>
         <Text
+          allowFontScaling={true}
           style={[s.headText, s.activeColWeight]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -453,6 +477,7 @@ export function SetTable(p: SetTableProps) {
           {p.unit}
         </Text>
         <Text
+          allowFontScaling={true}
           style={[s.headText, s.activeColReps]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -468,9 +493,7 @@ export function SetTable(p: SetTableProps) {
             }}
             hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
             accessibilityRole="button"
-            accessibilityLabel={
-              allCompleted ? 'Desmarcar todas as séries' : 'Concluir todas as séries'
-            }
+            accessibilityLabel="Marcar ou desmarcar todas as séries"
             accessibilityState={{ disabled: p.sets.length === 0 }}
             style={({ pressed }) => [
               s.checkAllHeaderBtn,
@@ -479,10 +502,19 @@ export function SetTable(p: SetTableProps) {
             ]}
           >
             <CheckCheck
-              size={16}
+              size={14}
               color={allCompleted && p.sets.length > 0 ? colors.primary : colors.onSurfaceVariant}
               strokeWidth={2.4}
             />
+            <Text
+              allowFontScaling={true}
+              style={[
+                s.checkAllHeaderText,
+                allCompleted && p.sets.length > 0 && s.checkAllHeaderTextDone,
+              ]}
+            >
+              Feito
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -509,7 +541,7 @@ export function SetTable(p: SetTableProps) {
               onOpenMenu={p.onOpenMenu}
               refExerciseName={p.refExerciseName}
               onUpdateSubReps={p.onUpdateSubReps}
-              activeDockSetId={p.activeDockSetId}
+              activeTechniqueSetId={activeTechniqueSetId}
               onOpenTechniqueDock={p.onOpenTechniqueDock}
             />
           );
@@ -533,6 +565,7 @@ interface SetRowProps {
   onOpenMenu?: (id: string) => void;
   refExerciseName?: (refExId: string) => string | undefined;
   onUpdateSubReps?: (setId: string, subReps: number[], isCompleteAll: boolean) => void;
+  activeTechniqueSetId?: string | null;
   activeDockSetId?: string | null;
   onOpenTechniqueDock?: (setId: string) => void;
 }
@@ -548,6 +581,7 @@ const SetRow = memo(function SetRow({
   onEditReps,
   onActiveChange,
   refExerciseName,
+  activeTechniqueSetId,
   activeDockSetId,
   onOpenTechniqueDock,
 }: SetRowProps) {
@@ -555,9 +589,13 @@ const SetRow = memo(function SetRow({
   const [isRepsFocused, setIsRepsFocused] = useState(false);
   const repsInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
 
+  const resolvedActiveTechniqueSetId = activeTechniqueSetId ?? activeDockSetId ?? null;
+  const hasActiveTechnique = resolvedActiveTechniqueSetId !== null;
+  const isTechniqueActive = resolvedActiveTechniqueSetId === set.id;
+
   const done = state === 'done';
-  const current = state === 'current';
-  const isDockActive = activeDockSetId === set.id;
+  // Sempre que activeTechniqueSetId !== null, nenhuma série normal recebe destaque de série ativa
+  const current = !hasActiveTechnique && state === 'current';
   const isThreeLetters = label.length >= 3;
 
   const setType = (set.type ||
@@ -590,56 +628,28 @@ const SetRow = memo(function SetRow({
   const subReps = parseSubReps(set.sub_reps ?? set.subReps);
   const totalSubReps = sumSubReps(subReps);
 
-  // --- Micro-pause Reps display logic (read-only Pressable) ---
   const isMicroPause = isAdvanced; // cluster, muscle_round, myo_reps, rest_pause
   const isCompleted = done || Boolean(set.completed);
 
-  // Compute target total for cluster / muscle_round from technique_config
-  const computeMicroPauseTarget = (): number | null => {
-    const rawCfg = set.technique_config ?? set.techniqueConfig;
-    if (setType === 'cluster') {
-      const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg) || DEFAULT_CLUSTER_CONFIG;
-      return cfg.blocks * cfg.block_reps;
-    }
-    if (setType === 'muscle_round') {
-      const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg) || DEFAULT_MUSCLE_ROUND_CONFIG;
-      return cfg.blocks * cfg.block_reps;
-    }
-    return null;
-  };
-
-  const hasDefinedTarget = setType === 'cluster' || setType === 'muscle_round';
-
-  // Determine what to show in the Reps cell for micro-pause techniques
-  let microRepsText = '';
-  let microRepsColor = '#7D746B';
-  if (isMicroPause) {
-    if (isCompleted) {
-      // State 3: Completed — show total done
-      const finalReps = subReps.length > 0 ? totalSubReps : (set.reps ?? 0);
-      microRepsText = String(finalReps);
-      microRepsColor = '#F5EFE8';
-    } else if (subReps.length > 0) {
-      // State 2: In progress — partial
-      const sum = totalSubReps;
-      if (hasDefinedTarget) {
-        const target = computeMicroPauseTarget() ?? 0;
-        microRepsText = `${sum}/${target}`;
-      } else {
-        microRepsText = `${sum}+`;
-      }
-      microRepsColor = '#FF7A59';
-    } else {
-      // State 1: Not started
-      if (hasDefinedTarget) {
-        const target = computeMicroPauseTarget();
-        microRepsText = target ? String(target) : '—';
-      } else {
-        microRepsText = '—';
-      }
-      microRepsColor = '#7D746B';
-    }
-  }
+  // Estado dos 3 modos de micro-pausa
+  const rawCfg = set.technique_config ?? set.techniqueConfig;
+  const fixedTotalBlocks =
+    setType === 'cluster'
+      ? (parseTechniqueConfig<ClusterConfig>('cluster', rawCfg) || DEFAULT_CLUSTER_CONFIG).blocks
+      : setType === 'muscle_round'
+        ? (parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg) || DEFAULT_MUSCLE_ROUND_CONFIG).blocks
+        : null;
+  const currentBlockNumber =
+    fixedTotalBlocks !== null
+      ? Math.min(subReps.length + 1, fixedTotalBlocks)
+      : subReps.length + 1;
+  const inProgressLabel =
+    subReps.length === 0
+      ? 'Em andamento'
+      : fixedTotalBlocks !== null
+        ? `Bloco ${currentBlockNumber}/${fixedTotalBlocks}`
+        : `Bloco ${currentBlockNumber}`;
+  const completedTotalReps = subReps.length > 0 ? totalSubReps : (set.reps ?? 0);
 
   // Non-micro-pause display reps (unchanged)
   const displayReps =
@@ -653,84 +663,125 @@ const SetRow = memo(function SetRow({
         s.activeRow,
         done && s.activeRowDone,
         current && s.activeRowCurrent,
-        isDockActive && s.activeRowDockActive,
+        isTechniqueActive && s.activeRowDockActive,
       ]}
     >
       {/* 1. SÉRIE BADGE */}
       <View style={s.activeColSerie}>
-        <View
-          style={[
-            s.previewBadgeBase,
-            isThreeLetters && s.badgeThreeLetters,
-            setType === 'warmup' && s.badgeWarmup,
-            setType === 'failure' && s.badgeFailure,
-            setType === 'drop' && s.badgeDrop,
-            setType === 'cluster' && s.badgeCluster,
-            setType === 'muscle_round' && s.badgeMuscleRound,
-            setType === 'myo_reps' && s.badgeMyoReps,
-            setType === 'rest_pause' && s.badgeRestPause,
-            (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeNormal,
-          ]}
-        >
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit={isThreeLetters}
-            style={[
-              s.previewBadgeText,
-              isThreeLetters && s.badgeTextThreeLetters,
-              setType === 'warmup' && s.badgeTextWarmup,
-              setType === 'failure' && s.badgeTextFailure,
-              setType === 'drop' && s.badgeTextDrop,
-              setType === 'cluster' && s.badgeTextCluster,
-              setType === 'muscle_round' && s.badgeTextMuscleRound,
-              setType === 'myo_reps' && s.badgeTextMyoReps,
-              setType === 'rest_pause' && s.badgeTextRestPause,
-              (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeTextNormal,
+        {isMicroPause ? (
+          <Pressable
+            onPress={() => {
+              const info = MICRO_PAUSE_INFO[setType];
+              if (!info) return;
+              triggerHaptic('light');
+              Alert.alert(info.title, info.body);
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={`Explicação da técnica ${MICRO_PAUSE_INFO[setType]?.title ?? label}`}
+            style={({ pressed }) => [
+              s.previewBadgeBase,
+              isThreeLetters && s.badgeThreeLetters,
+              setType === 'cluster' && s.badgeCluster,
+              setType === 'muscle_round' && s.badgeMuscleRound,
+              setType === 'myo_reps' && s.badgeMyoReps,
+              setType === 'rest_pause' && s.badgeRestPause,
+              pressed && { opacity: 0.8 },
             ]}
           >
-            {label}
-          </Text>
-        </View>
+            <Text
+              allowFontScaling={true}
+              numberOfLines={1}
+              style={[
+                s.previewBadgeText,
+                isThreeLetters && s.badgeTextThreeLetters,
+                setType === 'cluster' && s.badgeTextCluster,
+                setType === 'muscle_round' && s.badgeTextMuscleRound,
+                setType === 'myo_reps' && s.badgeTextMyoReps,
+                setType === 'rest_pause' && s.badgeTextRestPause,
+              ]}
+            >
+              {label}
+            </Text>
+          </Pressable>
+        ) : (
+          <View
+            style={[
+              s.previewBadgeBase,
+              isThreeLetters && s.badgeThreeLetters,
+              setType === 'warmup' && s.badgeWarmup,
+              setType === 'failure' && s.badgeFailure,
+              setType === 'drop' && s.badgeDrop,
+              (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeNormal,
+            ]}
+          >
+            <Text
+              allowFontScaling={true}
+              numberOfLines={1}
+              style={[
+                s.previewBadgeText,
+                isThreeLetters && s.badgeTextThreeLetters,
+                setType === 'warmup' && s.badgeTextWarmup,
+                setType === 'failure' && s.badgeTextFailure,
+                setType === 'drop' && s.badgeTextDrop,
+                (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeTextNormal,
+              ]}
+            >
+              {label}
+            </Text>
+          </View>
+        )}
         {Boolean(set.is_session_only) && (
-          <Text style={s.sessionOnlyTag}>sessão</Text>
+          <Text allowFontScaling={true} style={s.sessionOnlyTag}>
+            sessão
+          </Text>
         )}
         {Boolean(set.isPr) && (
           <View style={s.prDot} accessibilityLabel="Novo recorde">
-            <Trophy size={9} color="#000000" strokeWidth={2.6} />
+            <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
           </View>
         )}
       </View>
 
-      {/* 2. META E ANTERIOR */}
+      {/* 2. META E ANTERIOR (Zero truncamento para técnicas de micro-pausa) */}
       <View style={s.activeColMeta}>
-        <Text style={s.activeStatPrimary} numberOfLines={1} ellipsizeMode="tail">
-          {repsTarget}
-          {Boolean(effort) && (
-            <Text style={s.metaEffortInline}>{` • ${effort}`}</Text>
-          )}
-        </Text>
-        {isCompleted && isMicroPause && subReps.length > 0 ? (
-          <Text style={s.activeStatBlocks} numberOfLines={1} ellipsizeMode="tail">
-            {`Feito: ${subReps.join('+')}`}
-          </Text>
-        ) : done && isAdvanced && subReps.length > 0 ? (
-          <Text style={s.activeStatBlocks} numberOfLines={1} ellipsizeMode="tail">
-            {`Feito: ${subReps.join('+')}`}
-          </Text>
+        {isMicroPause ? (
+          <>
+            <Text allowFontScaling={true} style={s.activeStatPrimary}>
+              {effort || repsTarget}
+            </Text>
+            <Text allowFontScaling={true} style={s.activeStatMetaLine}>
+              {repsTarget}
+            </Text>
+            {isCompleted && subReps.length > 0 ? (
+              <Text allowFontScaling={true} style={s.activeStatBlocks}>
+                {`Feito: ${subReps.join('+')}`}
+              </Text>
+            ) : (
+              <Text allowFontScaling={true} style={s.activeStatPrev}>
+                {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+              </Text>
+            )}
+          </>
         ) : (
-          <Text
-            style={[s.activeStatPrev, prevText === '—' && s.statEmptyText]}
-            numberOfLines={1}
-            ellipsizeMode="tail"
-          >
-            {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
-          </Text>
+          <>
+            <Text allowFontScaling={true} style={s.activeStatPrimary}>
+              {repsTarget}
+              {Boolean(effort) && (
+                <Text allowFontScaling={true} style={s.metaEffortInline}>{` • ${effort}`}</Text>
+              )}
+            </Text>
+            <Text allowFontScaling={true} style={s.activeStatPrev}>
+              {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+            </Text>
+          </>
         )}
       </View>
 
       {/* 3. CARGA (kg ou lb) */}
       <View style={s.activeColWeight}>
         <TextInput
+          allowFontScaling={true}
           value={displayWeight === '—' ? '' : displayWeight}
           onChangeText={(val) => onActiveChange?.(set.id, 'weight', val)}
           onFocus={() => {
@@ -739,7 +790,7 @@ const SetRow = memo(function SetRow({
           }}
           onBlur={() => setIsWeightFocused(false)}
           placeholder="0"
-          placeholderTextColor="#7D746B"
+          placeholderTextColor={colors.onSurfaceVariant}
           keyboardType="decimal-pad"
           returnKeyType="next"
           onSubmitEditing={() => repsInputRef.current?.focus()}
@@ -754,105 +805,145 @@ const SetRow = memo(function SetRow({
         />
       </View>
 
-      {/* 4. REPS — micro-pause: read-only Pressable; demais: TextInput */}
-      <View style={s.activeColReps}>
-        {isMicroPause ? (
-          <Pressable
-            onPress={() => onOpenTechniqueDock?.(set.id)}
-            style={({ pressed }) => [
-              s.microPauseRepsBox,
-              pressed && { opacity: 0.75 },
-              isCompleted && s.activeBoxInputDone,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={`${microRepsText} repetições, abrir dock da técnica`}
-          >
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={[
-                s.microPauseRepsText,
-                { color: microRepsColor },
+      {/* 4 & 5. REPS + AÇÃO */}
+      {isMicroPause ? (
+        <View style={s.activeColTechnique}>
+          {isCompleted ? (
+            <View style={s.techniqueCompletedRow}>
+              <View style={s.activeColReps}>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    onOpenTechniqueDock?.(set.id);
+                  }}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  style={({ pressed }) => [
+                    s.microPauseTotalBtn,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${completedTotalReps} repetições concluídas, tocar para editar blocos da série ${label}`}
+                >
+                  <Text allowFontScaling={true} style={s.microPauseTotalText}>
+                    {completedTotalReps}
+                  </Text>
+                </Pressable>
+              </View>
+              <View style={s.activeColCheck}>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    onOpenTechniqueDock?.(set.id);
+                  }}
+                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+                  style={({ pressed }) => [
+                    s.checkPressable,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Série ${label} concluída com ${completedTotalReps} repetições, tocar para editar`}
+                >
+                  <View style={[s.checkCircle, s.checkCircleDone]}>
+                    <Check size={17} color={colors.onSuccess} strokeWidth={3} />
+                  </View>
+                </Pressable>
+              </View>
+            </View>
+          ) : isTechniqueActive ? (
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                onOpenTechniqueDock?.(set.id);
+              }}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              style={({ pressed }) => [
+                s.techniqueProgressBtn,
+                pressed && { opacity: 0.85 },
               ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${inProgressLabel}, abrir controles da técnica para série ${label}`}
             >
-              {microRepsText}
-            </Text>
-          </Pressable>
-        ) : (
-          <TextInput
-            ref={repsInputRef}
-            value={displayReps}
-            onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
-            onFocus={() => {
-              setIsRepsFocused(true);
-              onEditReps?.(set.id);
-            }}
-            onBlur={() => setIsRepsFocused(false)}
-            placeholder="0"
-            placeholderTextColor="#7D746B"
-            keyboardType="numeric"
-            returnKeyType="done"
-            selectTextOnFocus
-            style={[
-              s.activeBoxInput,
-              isRepsFocused && s.activeBoxInputFocused,
-              done && s.activeBoxInputDone,
-            ]}
-            accessibilityLabel={`${displayReps} repetições`}
-          />
-        )}
-      </View>
+              <Timer size={13} color={colors.onPrimaryContainer} strokeWidth={2.2} />
+              <Text allowFontScaling={true} style={s.techniqueProgressBtnText}>
+                {inProgressLabel}
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => {
+                triggerHaptic('medium');
+                onOpenTechniqueDock?.(set.id);
+              }}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              style={({ pressed }) => [
+                s.techniqueStartBtn,
+                pressed && { opacity: 0.8 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Iniciar ${effort || 'técnica'} na série ${label}`}
+            >
+              <Play size={12} color={colors.onSurface} fill={colors.onSurface} />
+              <Text allowFontScaling={true} style={s.techniqueStartBtnText}>
+                Iniciar
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      ) : (
+        <>
+          {/* 4. REPS normal */}
+          <View style={s.activeColReps}>
+            <TextInput
+              ref={repsInputRef}
+              allowFontScaling={true}
+              value={displayReps}
+              onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
+              onFocus={() => {
+                setIsRepsFocused(true);
+                onEditReps?.(set.id);
+              }}
+              onBlur={() => setIsRepsFocused(false)}
+              placeholder="0"
+              placeholderTextColor={colors.onSurfaceVariant}
+              keyboardType="numeric"
+              returnKeyType="done"
+              selectTextOnFocus
+              style={[
+                s.activeBoxInput,
+                isRepsFocused && s.activeBoxInputFocused,
+                done && s.activeBoxInputDone,
+              ]}
+              accessibilityLabel={`${displayReps} repetições`}
+            />
+          </View>
 
-      {/* 5. AÇÃO (Checkmark ✓ ou Play ▶ para micro-pausa pendente) */}
-      <View style={s.activeColCheck}>
-        {isAdvanced && !done ? (
-          <Pressable
-            style={({ pressed }) => [
-              s.checkPressable,
-              pressed && { opacity: 0.75 },
-            ]}
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-            onPress={() => {
-              triggerHaptic('medium');
-              onOpenTechniqueDock?.(set.id);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`Abrir dock da técnica para série ${label}`}
-          >
-            <View style={s.checkCirclePlay}>
-              <Play
-                size={14}
-                color="#1A1715"
-                fill="#1A1715"
-                style={{ marginLeft: 2 }}
-              />
-            </View>
-          </Pressable>
-        ) : (
-          <Pressable
-            style={({ pressed }) => [
-              s.checkPressable,
-              pressed && { opacity: 0.75 },
-            ]}
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-            onPress={() => {
-              triggerHaptic('medium');
-              onToggle?.(set.id);
-            }}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: done }}
-            accessibilityLabel={done ? `Desmarcar série ${label}` : `Concluir série ${label}`}
-          >
-            <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
-              <Check
-                size={17}
-                color={done ? '#1A1715' : '#7D746B'}
-                strokeWidth={done ? 3 : 2.2}
-              />
-            </View>
-          </Pressable>
-        )}
-      </View>
+          {/* 5. AÇÃO (Checkmark ✓) */}
+          <View style={s.activeColCheck}>
+            <Pressable
+              style={({ pressed }) => [
+                s.checkPressable,
+                pressed && { opacity: 0.75 },
+              ]}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+              onPress={() => {
+                triggerHaptic('medium');
+                onToggle?.(set.id);
+              }}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: done }}
+              accessibilityLabel={done ? `Desmarcar série ${label}` : `Concluir série ${label}`}
+            >
+              <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
+                <Check
+                  size={17}
+                  color={done ? colors.onSuccess : colors.onSurfaceVariant}
+                  strokeWidth={done ? 3 : 2.2}
+                />
+              </View>
+            </Pressable>
+          </View>
+        </>
+      )}
     </View>
   );
 });
@@ -873,14 +964,13 @@ const s = StyleSheet.create({
     marginBottom: 4,
   },
   previewColSerie: {
-    width: 34,
+    width: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   previewColMeta: {
     flex: 1,
     minWidth: 0,
-    overflow: 'hidden',
     paddingHorizontal: 8,
     justifyContent: 'center',
   },
@@ -907,36 +997,37 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
   },
   previewBadgeBase: {
-    width: 26,
+    minWidth: 28,
     height: 26,
     borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   badgeThreeLetters: {
-    minWidth: 32,
-    paddingHorizontal: 2,
+    minWidth: 38,
+    paddingHorizontal: 4,
   },
   previewBadgeText: {
     fontSize: 12,
     fontFamily: F.numberBold,
     fontWeight: '700',
-    color: '#F5EFE8',
+    color: colors.onSurface,
   },
   badgeTextThreeLetters: {
-    fontSize: 10,
+    fontSize: 12,
   },
   badgeWarmup: {
     backgroundColor: 'rgba(255, 122, 89, 0.15)',
   },
   badgeTextWarmup: {
-    color: '#FF7A59',
+    color: colors.primary,
   },
   badgeFailure: {
     backgroundColor: 'rgba(255, 107, 107, 0.15)',
   },
   badgeTextFailure: {
-    color: '#FF6B6B',
+    color: colors.error,
   },
   badgeDrop: {
     backgroundColor: 'rgba(192, 132, 252, 0.15)',
@@ -945,48 +1036,48 @@ const s = StyleSheet.create({
     color: '#C084FC',
   },
   badgeCluster: {
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: '#3D241E',
   },
   badgeTextCluster: {
-    color: '#FF7A59',
+    color: colors.primary,
   },
   badgeMuscleRound: {
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: '#352D20',
   },
   badgeTextMuscleRound: {
-    color: '#FF7A59',
+    color: '#D8B480',
   },
   badgeMyoReps: {
-    backgroundColor: 'rgba(123, 201, 143, 0.15)',
+    backgroundColor: '#1C3024',
   },
   badgeTextMyoReps: {
-    color: '#7BC98F',
+    color: colors.success,
   },
   badgeRestPause: {
-    backgroundColor: 'rgba(255, 107, 107, 0.15)',
+    backgroundColor: colors.errorContainer,
   },
   badgeTextRestPause: {
-    color: '#FF6B6B',
+    color: colors.onErrorContainer,
   },
   badgeNormal: {
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
   },
   badgeTextNormal: {
-    color: '#F5EFE8',
+    color: colors.onSurface,
   },
   previewMetaPrimary: {
     fontFamily: F.numberBold,
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#F5EFE8',
+    color: colors.onSurface,
     lineHeight: 18,
   },
   previewMetaSub: {
     fontFamily: F.body,
-    fontSize: 11.5,
-    color: '#B7ADA3',
-    lineHeight: 15,
-    marginTop: 1,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    lineHeight: 16,
+    marginTop: 2,
   },
   previewMenuBtn: {
     width: 36,
@@ -1000,17 +1091,17 @@ const s = StyleSheet.create({
   // --------------------------------------------------------------------------
   menuModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: colors.overlay,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
   menuModalContent: {
     width: 220,
-    backgroundColor: '#23201D',
+    backgroundColor: colors.surfaceContainer,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#38332F',
+    borderColor: colors.outline,
     paddingVertical: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
@@ -1035,14 +1126,14 @@ const s = StyleSheet.create({
   menuItemText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#F5EFE8',
+    color: colors.onSurface,
   },
   menuItemTextDisabled: {
-    color: '#7D746B',
+    color: colors.onSurfaceVariant,
   },
   menuDivider: {
     height: 1,
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     marginVertical: 4,
   },
   menuItemDangerPressed: {
@@ -1051,7 +1142,7 @@ const s = StyleSheet.create({
   menuItemDangerText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#FF6B6B',
+    color: colors.error,
   },
 
   // --------------------------------------------------------------------------
@@ -1060,153 +1151,223 @@ const s = StyleSheet.create({
   activeHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 24,
+    minHeight: 28,
     paddingHorizontal: 4,
     marginBottom: 4,
   },
   activeRowsContainer: {
-    gap: 4,
+    gap: 6,
   },
   activeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 3,
+    paddingVertical: 6,
     paddingHorizontal: 4,
     borderRadius: 10,
-    minHeight: 52,
+    minHeight: 54,
   },
   activeRowDone: {
     backgroundColor: 'rgba(255, 122, 89, 0.05)',
   },
   activeRowCurrent: {
-    backgroundColor: '#3A251F',
+    backgroundColor: colors.primaryContainer,
     borderLeftWidth: 3,
-    borderLeftColor: '#FF7A59',
+    borderLeftColor: colors.primary,
     borderRadius: 10,
   },
   activeRowDockActive: {
     borderWidth: 1,
-    borderColor: '#FF7A59',
+    borderLeftWidth: 3,
+    borderColor: 'rgba(255, 122, 89, 0.45)',
+    borderLeftColor: colors.primary,
     backgroundColor: 'rgba(255, 122, 89, 0.08)',
   },
   activeColSerie: {
-    width: 34,
+    width: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activeColMeta: {
     flex: 1,
     minWidth: 0,
-    overflow: 'hidden',
     paddingHorizontal: 6,
     justifyContent: 'center',
   },
   activeColWeight: {
-    width: 56,
+    width: 52,
     paddingHorizontal: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activeColReps: {
-    width: 48,
+    width: 50,
     paddingHorizontal: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activeColCheck: {
-    width: 44,
+    width: 50,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkAllHeaderBtn: {
-    width: 36,
-    height: 36,
+  activeColTechnique: {
+    width: 100,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  techniqueCompletedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+  },
+  checkAllHeaderBtn: {
+    minWidth: 44,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  checkAllHeaderText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    lineHeight: 14,
+  },
+  checkAllHeaderTextDone: {
+    color: colors.primary,
+    fontWeight: '700',
   },
   activeStatPrimary: {
     fontFamily: F.numberBold,
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#F5EFE8',
+    color: colors.onSurface,
     lineHeight: 16,
+  },
+  activeStatMetaLine: {
+    fontFamily: F.bodyMedium,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    lineHeight: 16,
+    marginTop: 1,
   },
   metaEffortInline: {
     fontFamily: F.body,
-    fontSize: 11,
-    color: '#B7ADA3',
-    lineHeight: 15,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    lineHeight: 16,
   },
   activeStatBlocks: {
     fontFamily: F.numberBold,
-    fontSize: 11,
-    color: '#7BC98F',
+    fontSize: 12,
+    color: colors.success,
     fontVariant: ['tabular-nums'],
-    lineHeight: 14,
+    lineHeight: 16,
     marginTop: 2,
   },
   activeStatPrev: {
     fontFamily: F.body,
-    fontSize: 11,
-    color: '#B7ADA3',
-    lineHeight: 14,
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    lineHeight: 16,
     marginTop: 2,
   },
-  statEmptyText: {
-    color: '#7D746B',
-  },
   sessionOnlyTag: {
-    fontSize: 8,
+    fontSize: 12,
     fontFamily: F.bodyMedium,
-    color: '#38BDF8',
+    color: colors.onPrimaryContainer,
     fontWeight: '700',
-    marginTop: 1,
+    marginTop: 2,
     textAlign: 'center',
   },
   activeBoxInput: {
     width: '100%',
     height: 46,
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: colors.transparent,
     borderRadius: 8,
     textAlign: 'center',
     fontSize: 14,
     fontFamily: F.numberBold,
     fontWeight: '700',
-    color: '#F5EFE8',
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
     paddingVertical: 0,
     paddingHorizontal: 1,
   },
   activeBoxInputFocused: {
-    borderColor: '#FF7A59',
-    backgroundColor: '#38332F',
+    borderColor: colors.primary,
+    backgroundColor: colors.surfaceContainerHighest,
   },
   activeBoxInputDone: {
-    opacity: 0.85,
+    opacity: 0.9,
   },
   activeBoxInputManualDrop: {
     borderColor: '#C084FC',
     borderWidth: 1.5,
     backgroundColor: 'rgba(192, 132, 252, 0.08)',
   },
-  microPauseRepsBox: {
+  techniqueStartBtn: {
     width: '100%',
-    height: 46,
-    minHeight: 48,
-    backgroundColor: '#2D2925',
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: colors.outline,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  techniqueStartBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  techniqueProgressBtn: {
+    width: '100%',
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryContainer,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+  },
+  techniqueProgressBtnText: {
+    flexShrink: 1,
+    textAlign: 'center',
+    fontFamily: F.numberBold,
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.onPrimaryContainer,
+    fontVariant: ['tabular-nums'],
+  },
+  microPauseTotalBtn: {
+    width: '100%',
+    minHeight: 44,
+    height: 46,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outline,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,
   },
-  microPauseRepsText: {
+  microPauseTotalText: {
     fontSize: 13,
     fontFamily: F.numberBold,
     fontWeight: '700',
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'] as any,
     textAlign: 'center',
   },
@@ -1224,23 +1385,15 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   checkCirclePending: {
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
   },
   checkCircleDone: {
-    backgroundColor: '#7BC98F',
-  },
-  checkCirclePlay: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#FF7A59',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: colors.success,
   },
   headText: {
     fontFamily: F.bodyMedium,
-    fontSize: 11,
-    color: '#B7ADA3',
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
     textAlign: 'center',
   },
   prDot: {
@@ -1250,7 +1403,7 @@ const s = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: '#FFC46B',
+    backgroundColor: colors.pr,
     alignItems: 'center',
     justifyContent: 'center',
   },

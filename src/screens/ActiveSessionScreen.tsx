@@ -67,6 +67,7 @@ import {
   recalculateDropCascade,
   canGeneratePR,
   shouldSkipRestForPair,
+  calcularVolume,
   SupersetType,
   SetType,
   RepsMode,
@@ -75,18 +76,26 @@ import {
 import {
   isMicroPauseTechnique,
   parseTechniqueConfig,
+  parseSubReps,
   shouldStopMyoReps,
   sumSubReps,
   getDefaultSubReps,
-  ClusterConfig,
-  MuscleRoundConfig,
   MyoRepsConfig,
-  RestPauseConfig,
   DEFAULT_CLUSTER_CONFIG,
   DEFAULT_MUSCLE_ROUND_CONFIG,
   DEFAULT_MYO_REPS_CONFIG,
   DEFAULT_REST_PAUSE_CONFIG,
 } from '../domain/techniqueMath';
+
+const MINI_DOCK_HEIGHT = 96;
+const SHEET_DOCK_HEIGHT = 400;
+const REST_TIMER_HEIGHT = 136;
+
+// Persistência em memória por sessão para restaurar técnica ativa ao navegar/retornar sem alterar SQLite
+const persistedActiveTechniqueBySession = new Map<
+  string,
+  { setId: string; mode: 'sheet' | 'mini' }
+>();
 
 type RouteParams = RouteProp<RootStackParamList, 'ActiveSession'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -171,9 +180,52 @@ export const ActiveSessionScreen: React.FC = () => {
   const [restEndTimestamp, setRestEndTimestamp] = useState<number>(0);
   const [restTotalSeconds, setRestTotalSeconds] = useState<number>(90);
   const [restRemaining, setRestRemaining] = useState<number>(0);
+  const [restTriggeredBySetId, setRestTriggeredBySetId] = useState<string | null>(null);
 
-  // Dock Híbrido da Técnica (Micro-pausa no rodapé)
-  const [activeDockSet, setActiveDockSet] = useState<{ exerciseId: string; setId: string } | null>(null);
+  // Estado único da técnica de micro-pausa ativa (sheet | mini)
+  const [activeTechniqueSetId, setActiveTechniqueSetIdState] = useState<string | null>(null);
+  const [techniqueDockMode, setTechniqueDockModeState] = useState<'sheet' | 'mini'>('sheet');
+  const [miniDockHeight, setMiniDockHeight] = useState<number>(MINI_DOCK_HEIGHT);
+  const [resetTechniqueConfirmSetId, setResetTechniqueConfirmSetId] = useState<string | null>(null);
+
+  const setActiveTechniqueSetId = useCallback(
+    (
+      updater: string | null | ((prev: string | null) => string | null)
+    ) => {
+      setActiveTechniqueSetIdState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (sessionId) {
+          if (next) {
+            const current = persistedActiveTechniqueBySession.get(sessionId);
+            persistedActiveTechniqueBySession.set(sessionId, {
+              setId: next,
+              mode: current?.setId === next ? current.mode : 'sheet',
+            });
+          } else {
+            persistedActiveTechniqueBySession.delete(sessionId);
+          }
+        }
+        return next;
+      });
+    },
+    [sessionId]
+  );
+
+  const setTechniqueDockMode = useCallback(
+    (nextMode: 'sheet' | 'mini') => {
+      setTechniqueDockModeState(nextMode);
+      if (sessionId) {
+        const current = persistedActiveTechniqueBySession.get(sessionId);
+        if (current) {
+          persistedActiveTechniqueBySession.set(sessionId, {
+            ...current,
+            mode: nextMode,
+          });
+        }
+      }
+    },
+    [sessionId]
+  );
 
   // Sheets e Modais
   const [plateSheetVisible, setPlateSheetVisible] = useState(false);
@@ -398,18 +450,22 @@ export const ActiveSessionScreen: React.FC = () => {
 
         const sets: SetItem[] = setRows.map((r) => {
           const prevManual = exercises.find((e) => e.id === ex.id)?.sets.find((s) => s.id === r.id)?.manual_weight;
+          const setType = (r.type as SetType) || (r.is_warmup ? 'warmup' : 'normal');
+          const derivedReps = isMicroPauseTechnique(setType)
+            ? sumSubReps(parseSubReps(r.sub_reps))
+            : r.reps;
           return {
             id: r.id,
             sessionExerciseId: r.session_exercise_id,
             index: r.index,
             weight: r.weight,
-            reps: r.reps,
+            reps: derivedReps,
             rpe: r.rpe,
             isWarmup: Boolean(r.is_warmup || r.type === 'warmup'),
             completedAt: r.completed_at,
             isPrWeight: Boolean(r.is_pr_weight),
             isPrVolume: Boolean(r.is_pr_volume),
-            type: (r.type as SetType) || (r.is_warmup ? 'warmup' : 'normal'),
+            type: setType,
             repsMode: (r.reps_mode as RepsMode) || 'reps_range',
             minReps: r.min_reps,
             maxReps: r.max_reps,
@@ -449,6 +505,45 @@ export const ActiveSessionScreen: React.FC = () => {
       }
 
       setExercises(items);
+
+      // Restaura técnica ativa salva em memória ou série de micro-pausa com andamento não concluído
+      if (sessionId) {
+        const saved = persistedActiveTechniqueBySession.get(sessionId);
+        const savedExists =
+          saved &&
+          items.some((ex) =>
+            ex.sets.some((st) => st.id === saved.setId && st.completedAt === null)
+          );
+        if (savedExists && saved) {
+          setActiveTechniqueSetIdState(saved.setId);
+          setTechniqueDockModeState(saved.mode);
+        } else {
+          let fallbackSetId: string | null = null;
+          for (const ex of items) {
+            const inProgressTech = ex.sets.find(
+              (st) =>
+                isMicroPauseTechnique(st.type) &&
+                st.completedAt === null &&
+                parseSubReps(st.sub_reps ?? st.subReps).length > 0
+            );
+            if (inProgressTech) {
+              fallbackSetId = inProgressTech.id;
+              break;
+            }
+          }
+          if (fallbackSetId) {
+            persistedActiveTechniqueBySession.set(sessionId, {
+              setId: fallbackSetId,
+              mode: 'mini',
+            });
+            setActiveTechniqueSetIdState(fallbackSetId);
+            setTechniqueDockModeState('mini');
+          } else {
+            persistedActiveTechniqueBySession.delete(sessionId);
+            setActiveTechniqueSetIdState(null);
+          }
+        }
+      }
 
       // Opção B: Inicializa mapa de expansão para cada exercício (iniciam abertos)
       setExpandedMap((prev) => {
@@ -543,6 +638,7 @@ export const ActiveSessionScreen: React.FC = () => {
       if (remaining <= 0) {
         setRestActive(false);
         setRestRemaining(0);
+        setRestTriggeredBySetId(null);
         triggerHaptic('light');
       } else {
         setRestRemaining(remaining);
@@ -566,12 +662,18 @@ export const ActiveSessionScreen: React.FC = () => {
     return Math.min(1, Math.max(0, passed / restTotalSeconds));
   }, [restTotalSeconds, restRemaining]);
 
-  const startRestTimer = (seconds: number, label = 'Descanso', minFloor = 15) => {
+  const startRestTimer = (
+    seconds: number,
+    label = 'Descanso',
+    minFloor = 15,
+    triggeredBySetId: string | null = null
+  ) => {
     const total = Math.max(minFloor, seconds || defaultRestS || 90);
     setRestLabel(label);
     setRestTotalSeconds(total);
     setRestRemaining(total);
     setRestEndTimestamp(Date.now() + total * 1000);
+    setRestTriggeredBySetId(triggeredBySetId);
     setRestActive(true);
   };
 
@@ -597,6 +699,14 @@ export const ActiveSessionScreen: React.FC = () => {
         `UPDATE sets SET completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
         [setItem.id]
       );
+
+      if (restActive && restTriggeredBySetId === setItem.id) {
+        setRestActive(false);
+        setRestRemaining(0);
+        setRestTotalSeconds(0);
+        setRestEndTimestamp(0);
+        setRestTriggeredBySetId(null);
+      }
 
       setExercises((prev) =>
         prev.map((ex) =>
@@ -736,7 +846,7 @@ export const ActiveSessionScreen: React.FC = () => {
         } else {
           const restTime = setItem.restS ?? exercise.restS ?? defaultRestFor(setItem.type);
           if (autoRestTimer && restTime > 0) {
-            startRestTimer(restTime);
+            startRestTimer(restTime, 'Descanso', 15, setItem.id);
           }
         }
       }
@@ -795,6 +905,21 @@ export const ActiveSessionScreen: React.FC = () => {
         )
       );
 
+      if (activeTechniqueSetId && exercise.sets.some((s) => s.id === activeTechniqueSetId)) {
+        setActiveTechniqueSetId(null);
+      }
+      if (
+        restActive &&
+        restTriggeredBySetId &&
+        exercise.sets.some((s) => s.id === restTriggeredBySetId)
+      ) {
+        setRestActive(false);
+        setRestRemaining(0);
+        setRestTotalSeconds(0);
+        setRestEndTimestamp(0);
+        setRestTriggeredBySetId(null);
+      }
+
       setToastMessage('Séries desmarcadas');
       setToastVisible(true);
     } else {
@@ -839,9 +964,13 @@ export const ActiveSessionScreen: React.FC = () => {
         let setSubReps = setItem.sub_reps;
 
         if (isMicroPauseTechnique(setItem.type)) {
-          const defaultSubs = getDefaultSubReps(setItem.type, setItem.technique_config, setItem.reps);
-          setSubReps = JSON.stringify(defaultSubs);
-          setReps = sumSubReps(defaultSubs);
+          const existingSubs = parseSubReps(setItem.sub_reps ?? setItem.subReps);
+          const resolvedSubs =
+            existingSubs.length > 0
+              ? existingSubs
+              : getDefaultSubReps(setItem.type, setItem.technique_config, setItem.reps);
+          setSubReps = JSON.stringify(resolvedSubs);
+          setReps = sumSubReps(resolvedSubs);
         } else if (canGeneratePR(setItem)) {
           const pr = detectarPR(dynamicHistory, {
             weight: setItem.weight,
@@ -878,8 +1007,8 @@ export const ActiveSessionScreen: React.FC = () => {
         });
       }
 
-      if (activeDockSet && activeDockSet.exerciseId === exerciseId) {
-        setActiveDockSet(null);
+      if (activeTechniqueSetId && exercise.sets.some((s) => s.id === activeTechniqueSetId)) {
+        setActiveTechniqueSetId(null);
       }
 
       triggerHaptic('light');
@@ -919,7 +1048,7 @@ export const ActiveSessionScreen: React.FC = () => {
       const restTime =
         lastSet?.restS ?? exercise.restS ?? (lastSet ? defaultRestFor(lastSet.type) : 0);
       if (autoRestTimer && restTime > 0) {
-        startRestTimer(restTime);
+        startRestTimer(restTime, 'Descanso', 15, lastSet?.id ?? null);
       }
 
       // Expande o próximo exercício se houver
@@ -1107,11 +1236,12 @@ export const ActiveSessionScreen: React.FC = () => {
       initialKg = lastNonWarmup?.weight ?? (targetExercise.previousSets?.[0]?.weight || 20.0);
     }
 
-    const initialReps =
-      (repsMode === 'reps_max' ? maxReps : minReps) ??
-      minReps ??
-      maxReps ??
-      (targetExercise.previousSets?.[0]?.reps || 10);
+    const initialReps = isMicroPauseTechnique(setType)
+      ? 0
+      : (repsMode === 'reps_max' ? maxReps : minReps) ??
+        minReps ??
+        maxReps ??
+        (targetExercise.previousSets?.[0]?.reps || 10);
 
     const dropPercent = setType === 'drop' ? 20 : null;
 
@@ -1150,32 +1280,38 @@ export const ActiveSessionScreen: React.FC = () => {
   };
 
   const handleUpdateSubReps = (
-    exerciseId: string,
     setId: string,
-    newSubReps: number[],
-    isCompleteAll: boolean
+    nextSubReps: number[],
+    isCompleteAll = false
   ) => {
     const rawDb = getExpoDb();
-    const exercise = exercises.find((e) => e.id === exerciseId);
-    if (!exercise) return;
-    const targetSet = exercise.sets.find((s) => s.id === setId);
-    if (!targetSet) return;
+    let exercise: ActiveExerciseItem | undefined;
+    let targetSet: SetItem | undefined;
+    for (const ex of exercises) {
+      const found = ex.sets.find((s) => s.id === setId);
+      if (found) {
+        exercise = ex;
+        targetSet = found;
+        break;
+      }
+    }
+    if (!exercise || !targetSet) return;
 
     const rawCfg = targetSet.technique_config ?? (targetSet as any).techniqueConfig;
-    const subRepsJson = JSON.stringify(newSubReps);
+    const subRepsJson = JSON.stringify(nextSubReps);
 
-    // When all blocks are undone (subReps empty), reset to not-started state
-    if (newSubReps.length === 0) {
+    // Quando todos os blocos forem desfeitos (subReps vazio), zera reps e volta ao estado não iniciado
+    if (nextSubReps.length === 0) {
       rawDb.runSync(
         `UPDATE sets
-         SET sub_reps = NULL, completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0
+         SET sub_reps = NULL, reps = 0, completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0
          WHERE id = ?`,
         [setId]
       );
 
       setExercises((prev) =>
         prev.map((ex) =>
-          ex.id === exerciseId
+          ex.id === exercise!.id
             ? {
                 ...ex,
                 sets: ex.sets.map((s) =>
@@ -1184,6 +1320,7 @@ export const ActiveSessionScreen: React.FC = () => {
                         ...s,
                         sub_reps: null,
                         subReps: null,
+                        reps: 0,
                         completedAt: null,
                         isPrWeight: false,
                         isPrVolume: false,
@@ -1195,22 +1332,33 @@ export const ActiveSessionScreen: React.FC = () => {
         )
       );
 
+      if (restActive && restTriggeredBySetId === setId) {
+        setRestActive(false);
+        setRestRemaining(0);
+        setRestTotalSeconds(0);
+        setRestEndTimestamp(0);
+        setRestTriggeredBySetId(null);
+      }
+
       triggerHaptic('light');
       return;
     }
 
-    const newTotalReps = sumSubReps(newSubReps);
+    const newTotalReps = sumSubReps(nextSubReps);
+    const prevSubReps = parseSubReps(targetSet.sub_reps ?? targetSet.subReps);
+    const wasAlreadyCompleted = targetSet.completedAt !== null;
+    const isTruncatedReset = !isCompleteAll && nextSubReps.length < prevSubReps.length;
 
     let myoStopped = false;
-    if (targetSet.type === 'myo_reps') {
+    if (targetSet.type === 'myo_reps' && !isTruncatedReset) {
       const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg) || DEFAULT_MYO_REPS_CONFIG;
-      if (shouldStopMyoReps(cfg, newSubReps)) {
+      if (shouldStopMyoReps(cfg, nextSubReps)) {
         myoStopped = true;
         isCompleteAll = true;
       }
     }
 
-    const completedTime = isCompleteAll ? Date.now() : null;
+    const completedTime = isCompleteAll ? (targetSet.completedAt ?? Date.now()) : null;
 
     if (isCompleteAll) {
       rawDb.runSync(
@@ -1218,6 +1366,13 @@ export const ActiveSessionScreen: React.FC = () => {
          SET sub_reps = ?, reps = ?, completed_at = ?, is_pr_weight = 0, is_pr_volume = 0
          WHERE id = ?`,
         [subRepsJson, newTotalReps, completedTime, setId]
+      );
+    } else if (isTruncatedReset && wasAlreadyCompleted) {
+      rawDb.runSync(
+        `UPDATE sets
+         SET sub_reps = ?, reps = ?, completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0
+         WHERE id = ?`,
+        [subRepsJson, newTotalReps, setId]
       );
     } else {
       rawDb.runSync(
@@ -1230,7 +1385,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
     setExercises((prev) =>
       prev.map((ex) =>
-        ex.id === exerciseId
+        ex.id === exercise!.id
           ? {
               ...ex,
               sets: ex.sets.map((s) =>
@@ -1240,7 +1395,11 @@ export const ActiveSessionScreen: React.FC = () => {
                       sub_reps: subRepsJson,
                       subReps: subRepsJson,
                       reps: newTotalReps,
-                      completedAt: isCompleteAll ? completedTime : s.completedAt,
+                      completedAt: isCompleteAll
+                        ? completedTime
+                        : isTruncatedReset && wasAlreadyCompleted
+                          ? null
+                          : s.completedAt,
                       isPrWeight: false,
                       isPrVolume: false,
                     }
@@ -1251,7 +1410,16 @@ export const ActiveSessionScreen: React.FC = () => {
       )
     );
 
-    if (isCompleteAll) {
+    if (isTruncatedReset && wasAlreadyCompleted && restActive && restTriggeredBySetId === setId) {
+      setRestActive(false);
+      setRestRemaining(0);
+      setRestTotalSeconds(0);
+      setRestEndTimestamp(0);
+      setRestTriggeredBySetId(null);
+    }
+
+    if (isCompleteAll && !wasAlreadyCompleted) {
+      setActiveTechniqueSetId((prevId) => (prevId === setId ? null : prevId));
       if (myoStopped) {
         setToastMessage('Abaixo do mínimo — série encerrada');
         setToastVisible(true);
@@ -1261,25 +1429,10 @@ export const ActiveSessionScreen: React.FC = () => {
       }
       const restTime = targetSet.restS ?? exercise.restS ?? defaultRestFor(targetSet.type);
       if (autoRestTimer && restTime > 0) {
-        startRestTimer(restTime, 'Descanso');
+        startRestTimer(restTime, 'Descanso', 15, setId);
       }
     } else {
       triggerHaptic('light');
-      let intraRestS = 15;
-      if (targetSet.type === 'muscle_round') {
-        const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg);
-        intraRestS = cfg?.intra_rest_s ?? 10;
-      } else if (targetSet.type === 'cluster') {
-        const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawCfg);
-        intraRestS = cfg?.intra_rest_s ?? 15;
-      } else if (targetSet.type === 'myo_reps') {
-        const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawCfg);
-        intraRestS = cfg?.intra_rest_s ?? 15;
-      } else if (targetSet.type === 'rest_pause') {
-        const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawCfg);
-        intraRestS = cfg?.intra_rest_s ?? 15;
-      }
-      startRestTimer(intraRestS, 'Pausa intra-série', 5);
     }
   };
 
@@ -1328,7 +1481,8 @@ export const ActiveSessionScreen: React.FC = () => {
       )
     );
 
-    setActiveDockSet(null);
+    setActiveTechniqueSetId(null);
+    setTechniqueDockMode('sheet');
 
     if (stoppedByMin) {
       setToastMessage(`Myo-Reps encerrado (${totalReps} reps)`);
@@ -1350,6 +1504,7 @@ export const ActiveSessionScreen: React.FC = () => {
       setRestActive(false);
       setRestRemaining(0);
       setRestTotalSeconds(0);
+      setRestTriggeredBySetId(null);
       setToastMessage('Sem descanso! Reduza a carga para o Drop');
       setToastVisible(true);
     } else {
@@ -1370,6 +1525,7 @@ export const ActiveSessionScreen: React.FC = () => {
         setRestActive(false);
         setRestRemaining(0);
         setRestTotalSeconds(0);
+        setRestTriggeredBySetId(null);
         setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
         setToastVisible(true);
 
@@ -1385,7 +1541,7 @@ export const ActiveSessionScreen: React.FC = () => {
         const restTime =
           targetSet.restS ?? exercise.restS ?? defaultRestFor(targetSet.type);
         if (autoRestTimer && restTime > 0) {
-          startRestTimer(restTime);
+          startRestTimer(restTime, 'Descanso', 15, setId);
         }
       }
     }
@@ -1405,6 +1561,139 @@ export const ActiveSessionScreen: React.FC = () => {
         }));
       }
     }
+  };
+
+  // Executa o reset completo da série de micro-pausa
+  const executeResetTechniqueSet = (targetSetId: string) => {
+    const rawDb = getExpoDb();
+    let targetExercise: ActiveExerciseItem | undefined;
+    for (const ex of exercises) {
+      if (ex.sets.some((s) => s.id === targetSetId)) {
+        targetExercise = ex;
+        break;
+      }
+    }
+
+    // 1. Limpa subReps = [], zera reps, define completed = false e limpa flags de PR no SQLite
+    rawDb.runSync(
+      `UPDATE sets
+       SET sub_reps = NULL, reps = 0, completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0
+       WHERE id = ?`,
+      [targetSetId]
+    );
+
+    // 2. Cancela o timer de descanso geral caso tenha sido disparado por essa série
+    if (restActive && restTriggeredBySetId === targetSetId) {
+      setRestActive(false);
+      setRestRemaining(0);
+      setRestTotalSeconds(0);
+      setRestEndTimestamp(0);
+      setRestTriggeredBySetId(null);
+    }
+
+    // 3. Atualiza fonte de verdade local e revalida flags de PR das séries restantes do exercício
+    if (targetExercise) {
+      const priorHistoryRows = rawDb.getAllSync<{
+        id: string;
+        weight: number;
+        reps: number;
+        is_warmup: number;
+        type?: string;
+      }>(
+        `SELECT st.id, st.weight, st.reps, st.is_warmup, st.type
+         FROM sets st
+         JOIN session_exercises se ON st.session_exercise_id = se.id
+         WHERE se.exercise_id = ? AND se.session_id != ? AND st.completed_at IS NOT NULL AND st.is_warmup = 0`,
+        [targetExercise.exerciseId, sessionId || '']
+      );
+
+      const rollingHistory = priorHistoryRows.map((h) => ({
+        weight: h.weight,
+        reps: h.reps,
+        isWarmup: Boolean(h.is_warmup),
+        type: h.type,
+      }));
+
+      const prUpdates = new Map<string, { isPrWeight: boolean; isPrVolume: boolean }>();
+      for (const s of targetExercise.sets) {
+        if (s.id === targetSetId) {
+          prUpdates.set(s.id, { isPrWeight: false, isPrVolume: false });
+          continue;
+        }
+        if (s.completedAt !== null && canGeneratePR(s)) {
+          const pr = detectarPR(rollingHistory, {
+            weight: s.weight,
+            reps: s.reps,
+            type: s.type,
+            isWarmup: s.isWarmup,
+          });
+          prUpdates.set(s.id, pr);
+          rawDb.runSync(
+            `UPDATE sets SET is_pr_weight = ?, is_pr_volume = ? WHERE id = ?`,
+            [pr.isPrWeight ? 1 : 0, pr.isPrVolume ? 1 : 0, s.id]
+          );
+          if (s.weight > 0 && s.reps > 0) {
+            rollingHistory.push({
+              weight: s.weight,
+              reps: s.reps,
+              isWarmup: s.isWarmup,
+              type: s.type,
+            });
+          }
+        } else {
+          prUpdates.set(s.id, { isPrWeight: false, isPrVolume: false });
+        }
+      }
+
+      setExercises((prev) =>
+        prev.map((ex) =>
+          ex.id === targetExercise!.id
+            ? {
+                ...ex,
+                sets: ex.sets.map((s) =>
+                  s.id === targetSetId
+                    ? {
+                        ...s,
+                        sub_reps: null,
+                        subReps: null,
+                        reps: 0,
+                        completedAt: null,
+                        isPrWeight: false,
+                        isPrVolume: false,
+                      }
+                    : {
+                        ...s,
+                        ...(prUpdates.get(s.id) ?? {}),
+                      }
+                ),
+              }
+            : ex
+        )
+      );
+    }
+
+    // 4. Limpa activeTechniqueSetId e fecha modal
+    setActiveTechniqueSetId(null);
+    setTechniqueDockMode('sheet');
+    setResetTechniqueConfirmSetId(null);
+    triggerHaptic('medium');
+    setToastMessage('Série resetada');
+    setToastVisible(true);
+  };
+
+  // Handler explícito para resetar série (abre confirmação se ainda não confirmada)
+  const onResetTechniqueSet = (setId: string, alreadyConfirmed = false) => {
+    if (alreadyConfirmed) {
+      executeResetTechniqueSet(setId);
+      return;
+    }
+    triggerHaptic('light');
+    setResetTechniqueConfirmSetId(setId);
+  };
+
+  const handleConfirmResetTechniqueSet = () => {
+    if (!resetTechniqueConfirmSetId) return;
+    executeResetTechniqueSet(resetTechniqueConfirmSetId);
   };
 
   const handleRemoveExerciseById = (sessionExerciseId: string) => {
@@ -1464,6 +1753,16 @@ export const ActiveSessionScreen: React.FC = () => {
       remaining.forEach((s, i) => {
         rawDb.runSync(`UPDATE sets SET "index" = ? WHERE id = ?`, [i + 1, s.id]);
       });
+      if (activeTechniqueSetId === setId) {
+        setActiveTechniqueSetId(null);
+      }
+      if (restActive && restTriggeredBySetId === setId) {
+        setRestActive(false);
+        setRestRemaining(0);
+        setRestTotalSeconds(0);
+        setRestEndTimestamp(0);
+        setRestTriggeredBySetId(null);
+      }
       triggerHaptic('medium');
       setToastMessage('Série removida');
       setToastVisible(true);
@@ -1472,19 +1771,21 @@ export const ActiveSessionScreen: React.FC = () => {
       const src = ex.sets[idx];
       const newId = `set_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const nextIdx = ex.sets.length + 1;
+      const duplicatedReps = isMicroPauseTechnique(src.type) ? 0 : src.reps;
       rawDb.runSync(
         `INSERT INTO sets (
            id, session_exercise_id, "index", weight, reps, rpe, is_warmup,
            completed_at, is_pr_weight, is_pr_volume, type, reps_mode,
            min_reps, max_reps, effort_mode, effort_value, effort_value_max,
-           effort_ref_exercise_id, rest_s, is_session_only
-         ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+           effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+           technique_config, sub_reps
+         ) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
         [
           newId,
           ex.id,
           nextIdx,
           src.weight,
-          src.reps,
+          duplicatedReps,
           src.isWarmup ? 1 : 0,
           src.type,
           src.repsMode,
@@ -1495,6 +1796,8 @@ export const ActiveSessionScreen: React.FC = () => {
           src.effortValueMax ?? null,
           src.effortRefExerciseId ?? null,
           src.restS ?? null,
+          src.drop_percent ?? null,
+          src.technique_config ?? null,
         ]
       );
       triggerHaptic('light');
@@ -1653,6 +1956,16 @@ export const ActiveSessionScreen: React.FC = () => {
             : ex
         )
       );
+      if (activeTechniqueSetId === set.id) {
+        setActiveTechniqueSetId(null);
+      }
+      if (restActive && restTriggeredBySetId === set.id) {
+        setRestActive(false);
+        setRestRemaining(0);
+        setRestTotalSeconds(0);
+        setRestEndTimestamp(0);
+        setRestTriggeredBySetId(null);
+      }
       triggerHaptic('medium');
       setToastMessage('Série removida');
       setToastVisible(true);
@@ -1933,11 +2246,48 @@ export const ActiveSessionScreen: React.FC = () => {
     }
   };
 
+  const activeTechniqueEntry = useMemo(() => {
+    if (!activeTechniqueSetId) return null;
+    for (const ex of exercises) {
+      const found = ex.sets.find((s) => s.id === activeTechniqueSetId);
+      if (found) return { exercise: ex, set: found };
+    }
+    return null;
+  }, [exercises, activeTechniqueSetId]);
+
+  const isTechniqueSheetOpen = activeTechniqueEntry !== null && techniqueDockMode === 'sheet';
+
+  // Volume total vivo da sessão (recalculado automaticamente a partir da fonte de verdade)
+  const sessionVolumeKg = useMemo(() => {
+    return exercises.reduce(
+      (sum, ex) => sum + calcularVolume(ex.sets, ex.equipment),
+      0
+    );
+  }, [exercises]);
+
+  const dynamicBottomPadding = useMemo(() => {
+    const miniHeight =
+      activeTechniqueEntry && techniqueDockMode === 'mini' ? miniDockHeight : 0;
+    const restHeight = !activeTechniqueEntry && restActive ? REST_TIMER_HEIGHT : 0;
+    const sheetExtra = isTechniqueSheetOpen ? SHEET_DOCK_HEIGHT : 0;
+    const floatingClearance =
+      sheetExtra > 0 ? sheetExtra : Math.max(miniHeight, restHeight);
+    return 48 + floatingClearance + insets.bottom;
+  }, [
+    activeTechniqueEntry,
+    techniqueDockMode,
+    miniDockHeight,
+    isTechniqueSheetOpen,
+    restActive,
+    insets.bottom,
+  ]);
+
   // Progressão fina coral
   const progressRatio = exercises.length > 0 ? completedExercisesCount / exercises.length : 0;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <View style={styles.screenRoot}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* 1. BARRA SUPERIOR (ESTILO STITCH) */}
       <View style={styles.topBar}>
         {/* Esquerda: Botão de Descanso manual com touch target >= 48dp */}
@@ -1985,17 +2335,21 @@ export const ActiveSessionScreen: React.FC = () => {
       </View>
 
       <ScrollView
+        importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={isTechniqueSheetOpen}
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom:
-              (activeDockSet ? 220 + 180 : restActive ? 140 : 48) + insets.bottom,
+            paddingBottom: dynamicBottomPadding,
           },
         ]}
         showsVerticalScrollIndicator={false}
       >
         {/* 2. TÍTULO E NOTAS (ESTILO STITCH) */}
-        <View style={styles.workoutMetaSection}>
+        <View
+          style={styles.workoutMetaSection}
+          accessibilityLabel={`${sessionName}, volume atual ${formatWeight(sessionVolumeKg, unit)} ${unit}`}
+        >
           <Text style={styles.workoutMetaTitle} numberOfLines={2}>
             {sessionName}
           </Text>
@@ -2068,7 +2422,11 @@ export const ActiveSessionScreen: React.FC = () => {
             />
           </Card>
         ) : (
-          <View style={styles.exercisesList}>
+          <View
+            style={styles.exercisesList}
+            importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
+            accessibilityElementsHidden={isTechniqueSheetOpen}
+          >
             {exercises.map((exercise, exIndex) => {
               const nextEx = exIndex < exercises.length - 1 ? exercises[exIndex + 1] : null;
               const prevEx = exIndex > 0 ? exercises[exIndex - 1] : null;
@@ -2121,6 +2479,10 @@ export const ActiveSessionScreen: React.FC = () => {
                         manual_weight: s.manual_weight,
                         drop_percent: s.drop_percent,
                         dropPercent: s.drop_percent,
+                        technique_config: s.technique_config,
+                        techniqueConfig: s.techniqueConfig ?? s.technique_config,
+                        sub_reps: s.sub_reps,
+                        subReps: s.subReps ?? s.sub_reps,
                         previous: exercise.previousSets?.[sIdx]
                           ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
                           : null,
@@ -2168,20 +2530,13 @@ export const ActiveSessionScreen: React.FC = () => {
                     onActiveChange={(exId, setId, field, val) => {
                       handleActiveChange(exId, setId, field, val);
                     }}
-                    onUpdateSubReps={(exId, setId, newSub, isComplete) => {
-                      handleUpdateSubReps(exId, setId, newSub, isComplete);
+                    onUpdateSubReps={(_exId, setId, newSub, isComplete) => {
+                      handleUpdateSubReps(setId, newSub, isComplete);
                     }}
-                    activeDockSetId={
-                      activeDockSet?.exerciseId === exercise.id
-                        ? activeDockSet.setId
-                        : null
-                    }
-                    onOpenTechniqueDock={(exId, setId) => {
-                      setActiveDockSet((prev) =>
-                        prev?.exerciseId === exId && prev?.setId === setId
-                          ? null
-                          : { exerciseId: exId, setId }
-                      );
+                    activeDockSetId={activeTechniqueSetId}
+                    onOpenTechniqueDock={(_exId, setId) => {
+                      setActiveTechniqueSetId(setId);
+                      setTechniqueDockMode('sheet');
                     }}
                     onHeaderPress={() => {
                       setSelectedExerciseForAction(exercise);
@@ -2222,38 +2577,43 @@ export const ActiveSessionScreen: React.FC = () => {
           </View>
         )}
       </ScrollView>
+      </SafeAreaView>
 
       {/* 4. DOCK HÍBRIDO DA TÉCNICA OU RODAPÉ FIXO DE DESCANSO */}
-      {activeDockSet ? (
-        (() => {
-          const activeDockExercise = exercises.find((e) => e.id === activeDockSet.exerciseId);
-          const activeDockSetItem = activeDockExercise?.sets.find((s) => s.id === activeDockSet.setId);
-          if (!activeDockExercise || !activeDockSetItem) return null;
-
-          return (
-            <TechniqueDock
-              set={{
-                id: activeDockSetItem.id,
-                type: activeDockSetItem.type,
-                weight: activeDockSetItem.weight,
-                reps: activeDockSetItem.reps,
-                technique_config: activeDockSetItem.technique_config,
-                techniqueConfig: activeDockSetItem.technique_config,
-                sub_reps: activeDockSetItem.sub_reps,
-                subReps: activeDockSetItem.sub_reps,
-              }}
-              exerciseName={activeDockExercise.name}
-              unit={unit}
-              onClose={() => setActiveDockSet(null)}
-              onUpdateSubReps={(newSubReps) => {
-                handleUpdateSubReps(activeDockExercise.id, activeDockSetItem.id, newSubReps, false);
-              }}
-              onFinishSet={(finalSubReps, stoppedByMin) => {
-                handleFinishDockSet(activeDockExercise.id, activeDockSetItem.id, finalSubReps, stoppedByMin);
-              }}
-            />
-          );
-        })()
+      {activeTechniqueEntry ? (
+        <TechniqueDock
+          set={{
+            id: activeTechniqueEntry.set.id,
+            type: activeTechniqueEntry.set.type,
+            weight: activeTechniqueEntry.set.weight,
+            reps: activeTechniqueEntry.set.reps,
+            technique_config: activeTechniqueEntry.set.technique_config,
+            techniqueConfig: activeTechniqueEntry.set.technique_config,
+            sub_reps: activeTechniqueEntry.set.sub_reps,
+            subReps: activeTechniqueEntry.set.sub_reps,
+          }}
+          exerciseName={activeTechniqueEntry.exercise.name}
+          unit={unit}
+          mode={techniqueDockMode}
+          onChangeMode={setTechniqueDockMode}
+          onMiniHeightChange={setMiniDockHeight}
+          onResetSet={() => onResetTechniqueSet(activeTechniqueEntry.set.id, true)}
+          onClose={() => {
+            setActiveTechniqueSetId(null);
+            setTechniqueDockMode('sheet');
+          }}
+          onUpdateSubReps={(newSubReps) => {
+            handleUpdateSubReps(activeTechniqueEntry.set.id, newSubReps, false);
+          }}
+          onFinishSet={(finalSubReps, stoppedByMin) => {
+            handleFinishDockSet(
+              activeTechniqueEntry.exercise.id,
+              activeTechniqueEntry.set.id,
+              finalSubReps,
+              stoppedByMin
+            );
+          }}
+        />
       ) : restActive ? (
         <RestFooter
           remainingS={restRemaining}
@@ -2263,6 +2623,7 @@ export const ActiveSessionScreen: React.FC = () => {
             triggerHaptic('light');
             setRestActive(false);
             setRestRemaining(0);
+            setRestTriggeredBySetId(null);
           }}
           bottomOffset={Math.max(insets.bottom, 12) + 8}
           label={restLabel}
@@ -2351,6 +2712,18 @@ export const ActiveSessionScreen: React.FC = () => {
         onConfirm={handleConfirmFinish}
         onCancel={() => setFinishModalVisible(false)}
         onDiscard={handleConfirmDiscard}
+      />
+
+      {/* MODAL DE CONFIRMAÇÃO DE RESET DA SÉRIE DE TÉCNICA */}
+      <ConfirmModal
+        visible={resetTechniqueConfirmSetId !== null}
+        title="Resetar série?"
+        description="Os blocos registrados serão apagados e a série voltará para o estado inicial."
+        confirmLabel="Resetar"
+        cancelLabel="Cancelar"
+        isDanger={true}
+        onConfirm={handleConfirmResetTechniqueSet}
+        onCancel={() => setResetTechniqueConfirmSetId(null)}
       />
 
       {/* MODAL DE CONFIRMAÇÃO DE DESCARTE */}
@@ -2527,11 +2900,15 @@ export const ActiveSessionScreen: React.FC = () => {
         message={toastMessage}
         onDismiss={() => setToastVisible(false)}
       />
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  screenRoot: {
+    flex: 1,
+    backgroundColor: '#1A1715',
+  },
   safeArea: {
     flex: 1,
     backgroundColor: '#1A1715',
