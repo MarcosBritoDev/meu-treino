@@ -6,7 +6,9 @@ import {
   Pressable,
   RefreshControl,
   ActivityIndicator,
+  ViewStyle,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -41,6 +43,7 @@ import {
   getProgressScreenData,
   ProgressScreenData,
   SessionHistoryItem,
+  PRItem,
   WeightUnit,
   PeriodFilter,
   QuickPeriod,
@@ -49,37 +52,88 @@ import {
 } from '../db/progress';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import { formatMuscleSeriesCount } from '../domain/progressMath';
+import {
+  BreakUIToggle,
+  getInitialDevFixtureMode,
+  persistDevFixtureMode,
+} from '../dev/BreakUIToggle';
+import type { DevFixtureMode } from '../dev/activeSessionFixtures';
+import { getProgressFixture } from '../dev/progressFixtures';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type TabView = 'resumo' | 'historico' | 'recordes';
+type HistoryListItem =
+  | { type: 'header'; id: string; title: string }
+  | { type: 'session'; id: string; session: SessionHistoryItem };
 
-/** Formata minutos para padrão fitness (ex.: "45 min", "1h", "1h 15min") */
+const ptBrIntFormatter = new Intl.NumberFormat('pt-BR', {
+  maximumFractionDigits: 0,
+});
+
+const ptBrDecimal1Formatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+});
+
+function formatPtBrInt(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.round(value);
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return ptBrIntFormatter.format(normalized);
+}
+
+function sanitizeDisplayText(value: string | null | undefined, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function isValidTimestamp(timestamp: number): boolean {
+  return typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp > 0;
+}
+
+/** Formata minutos para padrão fitness em horas totais pt-BR (ex.: "45 min", "1h", "1.284h") */
 function formatDurationMinutes(min: number): string {
-  if (min <= 0) return '0 min';
-  if (min < 60) return `${min} min`;
-  const hours = Math.floor(min / 60);
-  const remainingMin = min % 60;
-  if (remainingMin === 0) {
-    return `${hours}h`;
+  if (!Number.isFinite(min) || min <= 0) return '0 min';
+  const rounded = Math.round(min);
+  if (rounded < 60) {
+    return `${ptBrIntFormatter.format(rounded)} min`;
   }
-  return `${hours}h ${remainingMin}min`;
+  const hours = Math.floor(rounded / 60);
+  const remainingMin = rounded % 60;
+  const hoursStr = ptBrIntFormatter.format(hours);
+  if (remainingMin === 0 || hours >= 100) {
+    return `${hoursStr}h`;
+  }
+  return `${hoursStr}h ${remainingMin}min`;
 }
 
 /** Formata volume com separador de milhar brasileiro */
 function formatVolumeDisplay(volumeKg: number, unit: WeightUnit): string {
-  const converted = unit === 'lb' ? volumeKg * KG_TO_LB : volumeKg;
-  const rounded = Math.round(converted);
-  const str = String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${str} ${unit}`;
+  const safeKg = Number.isFinite(volumeKg) ? volumeKg : 0;
+  const converted = unit === 'lb' ? safeKg * KG_TO_LB : safeKg;
+  return `${formatPtBrInt(converted)} ${unit}`;
 }
 
-/** Formata data para o histórico: "Hoje", "Ontem" ou "24 de out." */
+/** Formata data para o histórico: "Hoje", "Ontem", "24 de out." ou data completa se futura */
 function formatSessionDate(timestamp: number): string {
+  if (!isValidTimestamp(timestamp)) return 'Data desconhecida';
+
   const d = new Date(timestamp);
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const endOfToday = startOfToday + 24 * 60 * 60 * 1000 - 1;
   const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
 
+  const day = d.getDate();
+  const months = [
+    'jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.',
+    'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.',
+  ];
+
+  if (timestamp > endOfToday) {
+    return `${day} de ${months[d.getMonth()]} ${d.getFullYear()}`;
+  }
   if (timestamp >= startOfToday) {
     return 'Hoje';
   }
@@ -87,16 +141,13 @@ function formatSessionDate(timestamp: number): string {
     return 'Ontem';
   }
 
-  const day = d.getDate();
-  const months = [
-    'jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.',
-    'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.',
-  ];
   return `${day} de ${months[d.getMonth()]}`;
 }
 
 /** Formata data de cabeçalho de mês: "Novembro de 2026" */
 function formatMonthYearHeader(timestamp: number): string {
+  if (!isValidTimestamp(timestamp)) return 'Sem data';
+
   const d = new Date(timestamp);
   const months = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -107,6 +158,8 @@ function formatMonthYearHeader(timestamp: number): string {
 
 /** Formata data de recorde no formato DD/MM/AAAA */
 function formatPrDate(timestamp: number): string {
+  if (!isValidTimestamp(timestamp)) return 'Data desconhecida';
+
   const d = new Date(timestamp);
   const day = String(d.getDate()).padStart(2, '0');
   const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -128,20 +181,41 @@ export const ProgressScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
+    getInitialDevFixtureMode('live')
+  );
 
-  const loadProgressData = useCallback((activePeriod: PeriodFilter = period) => {
-    setHasError(false);
-    try {
-      const result = getProgressScreenData(activePeriod);
-      setData(result);
-    } catch (error) {
-      console.error('Erro ao carregar dados de progresso:', error);
-      setHasError(true);
-    } finally {
-      setIsLoading(false);
-      setRefreshing(false);
-    }
-  }, [period]);
+  const loadProgressData = useCallback(
+    (activePeriod: PeriodFilter = period, activeFixtureMode: DevFixtureMode = devFixtureMode) => {
+      setHasError(false);
+      try {
+        const result =
+          __DEV__ && activeFixtureMode !== 'live'
+            ? getProgressFixture(activeFixtureMode, activePeriod)
+            : getProgressScreenData(activePeriod);
+        setData(result);
+      } catch (error) {
+        console.error('Erro ao carregar dados de progresso:', error);
+        setHasError(true);
+      } finally {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [period, devFixtureMode]
+  );
+
+  const handleChangeDevFixture = useCallback(
+    (next: DevFixtureMode) => {
+      setDevFixtureMode(next);
+      persistDevFixtureMode(next);
+      setSelectedRoutineFilter('Todos');
+      setShowAllMuscles(false);
+      setShowAllExercises(false);
+      loadProgressData(period, next);
+    },
+    [loadProgressData, period]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -234,10 +308,16 @@ export const ProgressScreen: React.FC = () => {
     return data.strengthProgression.slice(0, 3);
   }, [data, showAllExercises]);
 
-  // Lista de rotinas únicas para filtro no histórico
+  // Lista de rotinas únicas para filtro no histórico (ignora nomes vazios/só com espaços)
   const routineOptions = useMemo(() => {
     if (!data || data.sessions.length === 0) return ['Todos'];
-    const names = Array.from(new Set(data.sessions.map((s) => s.name).filter(Boolean)));
+    const names = Array.from(
+      new Set(
+        data.sessions
+          .map((s) => sanitizeDisplayText(s.name, ''))
+          .filter((name) => name.length > 0)
+      )
+    );
     return ['Todos', ...names];
   }, [data]);
 
@@ -253,18 +333,26 @@ export const ProgressScreen: React.FC = () => {
     }
 
     if (selectedRoutineFilter === 'Todos') return list;
-    return list.filter((s) => s.name === selectedRoutineFilter);
+    return list.filter((s) => sanitizeDisplayText(s.name, '') === selectedRoutineFilter);
   }, [data, selectedRoutineFilter, period]);
 
   // Sessões agrupadas por mês e ano para hierarquia escaneável
   const groupedSessions = useMemo(() => {
-    const groups: { [key: string]: { title: string; sessions: SessionHistoryItem[] } } = {};
+    const groups: { [key: string]: { key: string; title: string; sessions: SessionHistoryItem[] } } = {};
     for (const sess of filteredSessions) {
-      const ts = sess.endedAt || sess.startedAt;
-      const d = new Date(ts);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const ts = isValidTimestamp(sess.endedAt)
+        ? sess.endedAt
+        : isValidTimestamp(sess.startedAt)
+        ? sess.startedAt
+        : 0;
+      let key = '0000-00';
+      if (isValidTimestamp(ts)) {
+        const d = new Date(ts);
+        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      }
       if (!groups[key]) {
         groups[key] = {
+          key,
           title: formatMonthYearHeader(ts),
           sessions: [],
         };
@@ -275,6 +363,275 @@ export const ProgressScreen: React.FC = () => {
       .sort((a, b) => b.localeCompare(a))
       .map((k) => groups[k]);
   }, [filteredSessions]);
+
+  // Lista achatada para FlashList da aba Histórico
+  const historyListItems = useMemo<HistoryListItem[]>(() => {
+    const items: HistoryListItem[] = [];
+    for (const group of groupedSessions) {
+      items.push({
+        type: 'header',
+        id: `hdr_${group.key}`,
+        title: group.title,
+      });
+      for (const sess of group.sessions) {
+        items.push({
+          type: 'session',
+          id: `sess_${sess.id}`,
+          session: sess,
+        });
+      }
+    }
+    return items;
+  }, [groupedSessions]);
+
+  const bottomContentPadding =
+    spacing.tabBarHeight + insets.bottom + spacing.xl + (__DEV__ ? spacing.xl : 0);
+
+  const renderPRCard = useCallback(
+    (pr: PRItem, options?: { showDate?: boolean; style?: ViewStyle }) => {
+      const showDate = options?.showDate ?? false;
+      const exerciseName = sanitizeDisplayText(pr.exerciseName, 'Exercício sem nome');
+      const muscleGroup = sanitizeDisplayText(pr.muscleGroup, 'Outro');
+      const equipment = sanitizeDisplayText(pr.equipment, '');
+      const subtitleText = equipment ? `${muscleGroup} · ${equipment}` : muscleGroup;
+      const formattedReps = formatPtBrInt(pr.reps);
+
+      return (
+        <Card
+          key={pr.exerciseId}
+          variant="surface"
+          onPress={() => {
+            triggerHaptic('light');
+            navigation.navigate('ExerciseDetail', { exerciseId: pr.exerciseId });
+          }}
+          accessibilityLabel={`Recorde em ${exerciseName}: ${formatarPeso(
+            pr.weight,
+            unit
+          )} por ${formattedReps} ${pr.reps === 1 ? 'repetição' : 'repetições'}`}
+          style={options?.style}
+        >
+          <View style={styles.prCardHeader}>
+            <View style={styles.prLeftGroup}>
+              <View style={styles.muscleIconContainer}>
+                <MuscleIcon muscle={muscleGroup} size={22} />
+              </View>
+              <View style={styles.prTitleCol}>
+                <Text variant="headline" numberOfLines={2} style={styles.prName}>
+                  {exerciseName}
+                </Text>
+                <Text variant="bodySmall" color="secondary" numberOfLines={1}>
+                  {subtitleText}
+                </Text>
+              </View>
+            </View>
+            {/* Âmbar sagrado e exclusivo de PR */}
+            <PRBadge label="Recorde" style={styles.prBadgeFixed} />
+          </View>
+
+          <View style={styles.prCardFooter}>
+            <View style={styles.prStatsCol}>
+              <Text variant="headline" tabular style={styles.prLoadText}>
+                {formatarPeso(pr.weight, unit)}{' '}
+                <Text variant="bodyMedium" color="secondary">
+                  ×
+                </Text>{' '}
+                {formattedReps} {pr.reps === 1 ? 'rep' : 'reps'}
+              </Text>
+              <Text
+                variant="labelSmall"
+                color="secondary"
+                tabular
+                style={styles.prE1rmText}
+              >
+                1RM est. {formatarPeso(pr.e1rmKg, unit)}
+              </Text>
+              {showDate && (
+                <Text variant="labelSmall" color="muted">
+                  Conquistado em {formatPrDate(pr.date)}
+                </Text>
+              )}
+            </View>
+            <ChevronRight
+              size={18}
+              color={colors.onSurfaceVariant}
+              strokeWidth={1.75}
+              style={styles.chevronFixed}
+            />
+          </View>
+        </Card>
+      );
+    },
+    [navigation, unit]
+  );
+
+  const renderHistoryItem = useCallback(
+    ({ item }: { item: HistoryListItem }) => {
+      if (item.type === 'header') {
+        return (
+          <Text variant="labelSmall" color="secondary" style={styles.monthHeaderTitle}>
+            {item.title}
+          </Text>
+        );
+      }
+
+      const sess = item.session;
+      const sessionName = sanitizeDisplayText(sess.name, 'Treino sem nome');
+      const sessionTimestamp = isValidTimestamp(sess.endedAt)
+        ? sess.endedAt
+        : isValidTimestamp(sess.startedAt)
+        ? sess.startedAt
+        : 0;
+      const sessionDateLabel = formatSessionDate(sessionTimestamp);
+
+      return (
+        <View style={styles.listItemSpacer}>
+          <Card
+            variant="surface"
+            onPress={() => {
+              triggerHaptic('light');
+              navigation.navigate('SessionDetail', { sessionId: sess.id });
+            }}
+            accessibilityLabel={`Treino ${sessionName}, realizado em ${sessionDateLabel}`}
+            style={styles.sessionCard}
+          >
+            <View style={styles.sessionHeaderRow}>
+              <Text variant="headline" numberOfLines={2} style={styles.sessionName}>
+                {sessionName}
+              </Text>
+              <Text variant="bodySmall" color="secondary" style={styles.sessionDateText}>
+                {sessionDateLabel}
+              </Text>
+            </View>
+
+            <View style={styles.sessionFooterRow}>
+              <View style={styles.sessionStatsRow}>
+                <View style={styles.metaItem}>
+                  <Clock size={15} color={colors.onSurfaceVariant} strokeWidth={1.75} />
+                  <Text variant="bodySmall" color="secondary" tabular>
+                    {formatDurationMinutes(sess.durationMin)}
+                  </Text>
+                </View>
+
+                <View style={styles.metaDot} />
+
+                <View style={styles.metaItem}>
+                  <Dumbbell size={15} color={colors.onSurfaceVariant} strokeWidth={1.75} />
+                  <Text variant="bodySmall" color="secondary" tabular>
+                    {formatVolumeDisplay(sess.volumeKg, unit)}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.sessionRightActions}>
+                {sess.hasPr && <PRBadge label="Recorde" style={styles.sessionPrBadge} />}
+                <ChevronRight
+                  size={18}
+                  color={colors.onSurfaceVariant}
+                  strokeWidth={1.75}
+                  style={styles.chevronFixed}
+                />
+              </View>
+            </View>
+          </Card>
+        </View>
+      );
+    },
+    [navigation, unit]
+  );
+
+  const renderPRListItem = useCallback(
+    ({ item }: { item: PRItem }) => (
+      <View style={styles.listItemSpacer}>
+        {renderPRCard(item, { showDate: true, style: styles.prCard })}
+      </View>
+    ),
+    [renderPRCard]
+  );
+
+  const historyListHeader = useMemo(() => {
+    if (!data) return null;
+    const hasDateBadge = isCustomDateRange(period);
+    const hasRoutineChips = routineOptions.length > 2;
+    if (!hasDateBadge && !hasRoutineChips) return null;
+
+    return (
+      <View style={styles.historyHeaderContainer}>
+        {/* 2.1 Chip de período personalizado ativo no histórico (com botão de remoção) */}
+        {hasDateBadge && isCustomDateRange(period) && (
+          <View style={styles.activeDateFilterBadge}>
+            <Calendar size={14} color={colors.primary} strokeWidth={1.75} />
+            <Text
+              variant="labelSmall"
+              color="coral"
+              tabular
+              numberOfLines={1}
+              style={styles.activeDateFilterText}
+            >
+              {`Período: ${period.label}`}
+            </Text>
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setPeriod('tudo');
+                loadProgressData('tudo');
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Remover filtro de data"
+              style={styles.clearDateFilterButton}
+            >
+              <X size={14} color={colors.primary} strokeWidth={2} />
+            </Pressable>
+          </View>
+        )}
+
+        {/* 2.2 Faixa horizontal de filtros por rotina */}
+        {hasRoutineChips && (
+          <View style={styles.routineFilterWrapper}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.routineFilterScroll}
+            >
+              {routineOptions.map((routine) => {
+                const isSelected = selectedRoutineFilter === routine;
+                return (
+                  <Pressable
+                    key={routine}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setSelectedRoutineFilter(routine);
+                    }}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={`Filtrar por treino ${routine}`}
+                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                    style={[
+                      styles.routineChip,
+                      isSelected ? styles.routineChipActive : styles.routineChipInactive,
+                    ]}
+                  >
+                    <Text
+                      variant="bodySmall"
+                      numberOfLines={1}
+                      style={[
+                        styles.routineChipText,
+                        isSelected ? styles.routineChipTextActive : styles.routineChipTextInactive,
+                      ]}
+                    >
+                      {routine}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+      </View>
+    );
+  }, [data, period, routineOptions, selectedRoutineFilter, loadProgressData]);
 
   // Estado de erro amigável com botão de retry
   if (hasError) {
@@ -324,7 +681,17 @@ export const ProgressScreen: React.FC = () => {
     );
   }
 
-  const hasAnySession = data && data.sessions.length > 0;
+  const hasAnySession = Boolean(data && data.sessions.length > 0);
+
+  const refreshControlElement = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
+      tintColor={colors.primary}
+      colors={[colors.primary]}
+      progressBackgroundColor={colors.surfaceContainerHigh}
+    />
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -333,24 +700,16 @@ export const ProgressScreen: React.FC = () => {
         onOpenSettings={() => navigation.navigate('Ajustes')}
       />
 
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: spacing.tabBarHeight + insets.bottom + spacing.xl },
-        ]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-            progressBackgroundColor={colors.surfaceContainerHigh}
-          />
-        }
-      >
-        {!hasAnySession ? (
-          /* EmptyState acionável quando não há treinos concluídos no aplicativo */
+      {!hasAnySession ? (
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: bottomContentPadding },
+          ]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={refreshControlElement}
+        >
+          {/* EmptyState acionável quando não há treinos concluídos no aplicativo */}
           <EmptyState
             title="Sem treinos registrados"
             description="Conclua seu primeiro treino para acompanhar volume, histórico e recordes de carga."
@@ -364,20 +723,32 @@ export const ProgressScreen: React.FC = () => {
             }}
             style={styles.emptyContainer}
           />
-        ) : (
-          <>
-            {/* 1. Controle segmentado principal: Resumo | Histórico | Recordes */}
+        </ScrollView>
+      ) : (
+        <View style={styles.flexContainer}>
+          {/* 1. Controle segmentado principal: Resumo | Histórico | Recordes */}
+          <View style={styles.segmentedControlWrapper}>
             <SegmentedControl
               options={tabOptions}
               value={selectedTab}
               onChange={(val) => setSelectedTab(val)}
               style={styles.segmentedControl}
             />
+          </View>
 
-            {/* ========================================================
-                ABA 1: RESUMO
-               ======================================================== */}
-            {selectedTab === 'resumo' && data && (
+          {/* ========================================================
+              ABA 1: RESUMO
+             ======================================================== */}
+          {selectedTab === 'resumo' && data && (
+            <ScrollView
+              style={styles.flexContainer}
+              contentContainerStyle={[
+                styles.scrollContent,
+                { paddingBottom: bottomContentPadding },
+              ]}
+              showsVerticalScrollIndicator={false}
+              refreshControl={refreshControlElement}
+            >
               <View style={styles.tabContent}>
                 {/* 1.1 CARD SUPERIOR FIXO: Atividade na semana (Seg a Dom · Informativo/Visual) */}
                 <Card variant="surface" style={styles.chartCard}>
@@ -402,11 +773,11 @@ export const ProgressScreen: React.FC = () => {
                           variant="labelSmall"
                           tabular
                           style={styles.streakBadgeText}
-                          accessibilityLabel={`${data.weeklyStreak} ${
+                          accessibilityLabel={`${formatPtBrInt(data.weeklyStreak)} ${
                             data.weeklyStreak === 1 ? 'semana' : 'semanas'
                           } na meta`}
                         >
-                          {`${data.weeklyStreak} ${data.weeklyStreak === 1 ? 'sem' : 'sems'}`}
+                          {`${formatPtBrInt(data.weeklyStreak)} ${data.weeklyStreak === 1 ? 'sem' : 'sems'}`}
                         </Text>
                       </View>
                     )}
@@ -415,13 +786,14 @@ export const ProgressScreen: React.FC = () => {
                   {/* 7 colunas puramente visuais/informativas com alto contraste */}
                   <View style={styles.barsContainer}>
                     {data.weeklyBars.map((bar) => {
-                      const heightPercent =
-                        bar.volumeKg > 0 && maxWeeklyVol > 0
+                      const heightPercent = bar.hasWorkout
+                        ? bar.volumeKg > 0 && maxWeeklyVol > 0
                           ? Math.max(
                               16,
                               Math.min(100, Math.round((bar.volumeKg / maxWeeklyVol) * 100))
                             )
-                          : 0;
+                          : 16
+                        : 0;
 
                       return (
                         <View key={bar.index} style={styles.barCol}>
@@ -564,7 +936,9 @@ export const ProgressScreen: React.FC = () => {
                     </Text>
 
                     {/* Badge de tendência Δ% com suporte a positivo (+ verde), negativo (- suave) e neutro */}
-                    {data.volumeDeltaPercent !== null && data.periodComparisonLabel && (
+                    {data.volumeDeltaPercent !== null &&
+                      Number.isFinite(data.volumeDeltaPercent) &&
+                      data.periodComparisonLabel && (
                       <View
                         style={[
                           styles.deltaBadge,
@@ -578,6 +952,7 @@ export const ProgressScreen: React.FC = () => {
                         <Text
                           variant="labelSmall"
                           tabular
+                          numberOfLines={1}
                           style={[
                             styles.deltaText,
                             data.volumeDeltaPercent > 0
@@ -588,8 +963,8 @@ export const ProgressScreen: React.FC = () => {
                           ]}
                         >
                           {data.volumeDeltaPercent > 0
-                            ? `+${data.volumeDeltaPercent}%`
-                            : `${data.volumeDeltaPercent}%`}{' '}
+                            ? `+${formatPtBrInt(data.volumeDeltaPercent)}%`
+                            : `${formatPtBrInt(data.volumeDeltaPercent)}%`}{' '}
                           vs {data.periodComparisonLabel}
                         </Text>
                       </View>
@@ -597,7 +972,14 @@ export const ProgressScreen: React.FC = () => {
                   </View>
 
                   {/* Número principal em Outfit Bold tabular + unidade */}
-                  <Text variant="displayLarge" tabular style={styles.volumeDisplay}>
+                  <Text
+                    variant="displayLarge"
+                    tabular
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                    style={styles.volumeDisplay}
+                  >
                     {formatVolumeDisplay(data.periodVolumeKg, unit)}
                   </Text>
 
@@ -606,32 +988,53 @@ export const ProgressScreen: React.FC = () => {
                   {/* Linha inferior com 3 métricas tabulares */}
                   <View style={styles.metricsSubRow}>
                     <View style={styles.subMetricCol}>
-                      <Text variant="labelSmall" color="secondary">
+                      <Text variant="labelSmall" color="secondary" numberOfLines={1}>
                         Treinos
                       </Text>
-                      <Text variant="headline" tabular style={styles.subMetricVal}>
-                        {data.periodWorkoutCount}
+                      <Text
+                        variant="headline"
+                        tabular
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        style={styles.subMetricVal}
+                      >
+                        {formatPtBrInt(data.periodWorkoutCount)}
                       </Text>
                     </View>
 
                     <View style={styles.subMetricVerticalLine} />
 
                     <View style={styles.subMetricCol}>
-                      <Text variant="labelSmall" color="secondary">
+                      <Text variant="labelSmall" color="secondary" numberOfLines={1}>
                         Séries válidas
                       </Text>
-                      <Text variant="headline" tabular style={styles.subMetricVal}>
-                        {data.periodValidSetsCount}
+                      <Text
+                        variant="headline"
+                        tabular
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        style={styles.subMetricVal}
+                      >
+                        {formatPtBrInt(data.periodValidSetsCount)}
                       </Text>
                     </View>
 
                     <View style={styles.subMetricVerticalLine} />
 
                     <View style={styles.subMetricCol}>
-                      <Text variant="labelSmall" color="secondary">
+                      <Text variant="labelSmall" color="secondary" numberOfLines={1}>
                         Tempo total
                       </Text>
-                      <Text variant="headline" tabular style={styles.subMetricVal}>
+                      <Text
+                        variant="headline"
+                        tabular
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        style={styles.subMetricVal}
+                      >
                         {formatDurationMinutes(data.periodDurationMin)}
                       </Text>
                     </View>
@@ -648,8 +1051,8 @@ export const ProgressScreen: React.FC = () => {
                       </Text>
                     </View>
                     <View style={styles.muscleCountPill}>
-                      <Text variant="labelSmall" tabular style={styles.muscleCountText}>
-                        {data.muscleDistribution.length}{' '}
+                      <Text variant="labelSmall" tabular numberOfLines={1} style={styles.muscleCountText}>
+                        {formatPtBrInt(data.muscleDistribution.length)}{' '}
                         {data.muscleDistribution.length === 1 ? 'grupo' : 'grupos'}
                       </Text>
                     </View>
@@ -687,6 +1090,7 @@ export const ProgressScreen: React.FC = () => {
                                 <Text
                                   variant="bodyMedium"
                                   tabular
+                                  numberOfLines={1}
                                   style={styles.muscleSetsText}
                                 >
                                   {formatMuscleSeriesCount(item.sets)}
@@ -719,14 +1123,14 @@ export const ProgressScreen: React.FC = () => {
                           accessibilityLabel={
                             showAllMuscles
                               ? 'Mostrar menos grupos musculares'
-                              : `Ver todos os ${data.muscleDistribution.length} grupos musculares`
+                              : `Ver todos os ${formatPtBrInt(data.muscleDistribution.length)} grupos musculares`
                           }
                           style={styles.showMoreMusclesButton}
                         >
                           <Text variant="bodySmall" color="coral" style={styles.showMoreMusclesText}>
                             {showAllMuscles
                               ? 'Mostrar menos'
-                              : `Ver todos os músculos (${data.muscleDistribution.length})`}
+                              : `Ver todos os músculos (${formatPtBrInt(data.muscleDistribution.length)})`}
                           </Text>
                         </Pressable>
                       )}
@@ -747,28 +1151,28 @@ export const ProgressScreen: React.FC = () => {
                     <Card variant="surface" style={styles.strengthCard}>
                       {visibleStrengthProgression.map((item, idx) => {
                         const isLast = idx === visibleStrengthProgression.length - 1;
+                        const exerciseName = sanitizeDisplayText(item.name, 'Exercício sem nome');
                         const e1rmFormatted = formatarPeso(item.currentE1rmKg, unit);
 
-                        const deltaVal =
-                          unit === 'lb'
-                            ? Math.round(item.deltaKg * KG_TO_LB * 10) / 10
-                            : item.deltaKg;
-
-                        const deltaNum = Math.abs(deltaVal);
-                        const deltaFormatted = String(deltaNum.toFixed(1))
-                          .replace('.0', '')
-                          .replace('.', ',');
+                        const rawDelta =
+                          unit === 'lb' ? item.deltaKg * KG_TO_LB : item.deltaKg;
+                        const safeDelta = Number.isFinite(rawDelta) ? rawDelta : 0;
+                        const roundedDelta = Math.round(safeDelta * 10) / 10;
+                        const normalizedDelta = Object.is(roundedDelta, -0) ? 0 : roundedDelta;
+                        const deltaFormatted = ptBrDecimal1Formatter.format(
+                          Math.abs(normalizedDelta)
+                        );
 
                         const deltaText =
-                          deltaVal > 0
+                          normalizedDelta > 0
                             ? `+${deltaFormatted} ${unit}`
-                            : deltaVal < 0
+                            : normalizedDelta < 0
                             ? `-${deltaFormatted} ${unit}`
                             : `0 ${unit}`;
 
-                        const bestSetText = `${formatarPeso(item.bestWeightKg, unit)} × ${
+                        const bestSetText = `${formatarPeso(item.bestWeightKg, unit)} × ${formatPtBrInt(
                           item.bestReps
-                        }`;
+                        )}`;
 
                         return (
                           <React.Fragment key={item.exerciseId}>
@@ -781,7 +1185,7 @@ export const ProgressScreen: React.FC = () => {
                               }}
                               accessible={true}
                               accessibilityRole="button"
-                              accessibilityLabel={`Evolução em ${item.name}: ${e1rmFormatted}, variação ${deltaText}`}
+                              accessibilityLabel={`Evolução em ${exerciseName}: ${e1rmFormatted}, variação ${deltaText}`}
                               style={({ pressed }) => [
                                 styles.strengthRow,
                                 pressed && styles.strengthRowPressed,
@@ -794,10 +1198,10 @@ export const ProgressScreen: React.FC = () => {
                               <View style={styles.strengthInfoCol}>
                                 <Text
                                   variant="bodyLarge"
-                                  numberOfLines={1}
+                                  numberOfLines={2}
                                   style={styles.strengthName}
                                 >
-                                  {item.name}
+                                  {exerciseName}
                                 </Text>
                                 <Text
                                   variant="bodySmall"
@@ -824,9 +1228,9 @@ export const ProgressScreen: React.FC = () => {
                                     tabular
                                     style={[
                                       styles.strengthDeltaText,
-                                      deltaVal > 0
+                                      normalizedDelta > 0
                                         ? styles.deltaPositive
-                                        : deltaVal < 0
+                                        : normalizedDelta < 0
                                         ? styles.deltaNegative
                                         : styles.deltaZero,
                                     ]}
@@ -837,6 +1241,7 @@ export const ProgressScreen: React.FC = () => {
                                     size={16}
                                     color={colors.onSurfaceVariant}
                                     strokeWidth={1.75}
+                                    style={styles.chevronFixed}
                                   />
                                 </View>
                               </View>
@@ -859,14 +1264,14 @@ export const ProgressScreen: React.FC = () => {
                           accessibilityLabel={
                             showAllExercises
                               ? 'Mostrar menos exercícios'
-                              : `Ver todos os ${data.strengthProgression.length} exercícios na evolução de força`
+                              : `Ver todos os ${formatPtBrInt(data.strengthProgression.length)} exercícios na evolução de força`
                           }
                           style={styles.showMoreMusclesButton}
                         >
                           <Text variant="bodySmall" color="coral" style={styles.showMoreMusclesText}>
                             {showAllExercises
                               ? 'Mostrar menos'
-                              : `Ver todos os exercícios (${data.strengthProgression.length})`}
+                              : `Ver todos os exercícios (${formatPtBrInt(data.strengthProgression.length)})`}
                           </Text>
                         </Pressable>
                       )}
@@ -896,149 +1301,29 @@ export const ProgressScreen: React.FC = () => {
                       </Pressable>
                     </View>
 
-                    {data.prs.slice(0, 2).map((pr) => (
-                      <Card
-                        key={pr.exerciseId}
-                        variant="surface"
-                        onPress={() => {
-                          triggerHaptic('light');
-                          navigation.navigate('ExerciseDetail', {
-                            exerciseId: pr.exerciseId,
-                          });
-                        }}
-                        accessibilityLabel={`Recorde em ${pr.exerciseName}: ${formatarPeso(
-                          pr.weight,
-                          unit
-                        )} por ${pr.reps} repetições`}
-                        style={styles.previewPrCard}
-                      >
-                        <View style={styles.prCardHeader}>
-                          <View style={styles.prLeftGroup}>
-                            <View style={styles.muscleIconContainer}>
-                              <MuscleIcon muscle={pr.muscleGroup} size={22} />
-                            </View>
-                            <View style={styles.prTitleCol}>
-                              <Text
-                                variant="headline"
-                                numberOfLines={1}
-                                style={styles.prName}
-                              >
-                                {pr.exerciseName}
-                              </Text>
-                              <Text variant="bodySmall" color="secondary">
-                                {pr.muscleGroup} {pr.equipment ? `· ${pr.equipment}` : ''}
-                              </Text>
-                            </View>
-                          </View>
-                          {/* Âmbar sagrado e exclusivo de PR */}
-                          <PRBadge label="Recorde" />
-                        </View>
-
-                        <View style={styles.prCardFooter}>
-                          <View style={styles.prStatsCol}>
-                            <Text variant="headline" tabular style={styles.prLoadText}>
-                              {formatarPeso(pr.weight, unit)}{' '}
-                              <Text variant="bodyMedium" color="secondary">
-                                ×
-                              </Text>{' '}
-                              {pr.reps} {pr.reps === 1 ? 'rep' : 'reps'}
-                            </Text>
-                            <Text
-                              variant="labelSmall"
-                              color="secondary"
-                              tabular
-                              style={styles.prE1rmText}
-                            >
-                              1RM est. {formatarPeso(pr.e1rmKg, unit)}
-                            </Text>
-                          </View>
-                          <ChevronRight
-                            size={18}
-                            color={colors.onSurfaceVariant}
-                            strokeWidth={1.75}
-                          />
-                        </View>
-                      </Card>
-                    ))}
+                    {data.prs
+                      .slice(0, 2)
+                      .map((pr) =>
+                        renderPRCard(pr, { showDate: false, style: styles.previewPrCard })
+                      )}
                   </View>
                 )}
               </View>
-            )}
+            </ScrollView>
+          )}
 
-            {/* ========================================================
-                ABA 2: HISTÓRICO DE SESSÕES
-               ======================================================== */}
-            {selectedTab === 'historico' && data && (
-              <View style={styles.tabContent}>
-                {/* 2.1 Chip de período personalizado ativo no histórico (com botão de remoção) */}
-                {isCustomDateRange(period) && (
-                  <View style={styles.activeDateFilterBadge}>
-                    <Calendar size={14} color={colors.primary} strokeWidth={1.75} />
-                    <Text variant="labelSmall" color="coral" tabular style={styles.activeDateFilterText}>
-                      {`Período: ${period.label}`}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        triggerHaptic('light');
-                        setPeriod('tudo');
-                        loadProgressData('tudo');
-                      }}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityLabel="Remover filtro de data"
-                      style={styles.clearDateFilterButton}
-                    >
-                      <X size={14} color={colors.primary} strokeWidth={2} />
-                    </Pressable>
-                  </View>
-                )}
-
-                {/* 2.2 Faixa horizontal de filtros por rotina */}
-                {routineOptions.length > 2 && (
-                  <View style={styles.routineFilterWrapper}>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.routineFilterScroll}
-                    >
-                      {routineOptions.map((routine) => {
-                        const isSelected = selectedRoutineFilter === routine;
-                        return (
-                          <Pressable
-                            key={routine}
-                            onPress={() => {
-                              triggerHaptic('selection');
-                              setSelectedRoutineFilter(routine);
-                            }}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: isSelected }}
-                            accessibilityLabel={`Filtrar por treino ${routine}`}
-                            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                            style={[
-                              styles.routineChip,
-                              isSelected ? styles.routineChipActive : styles.routineChipInactive,
-                            ]}
-                          >
-                            <Text
-                              variant="bodySmall"
-                              style={[
-                                styles.routineChipText,
-                                isSelected ? styles.routineChipTextActive : styles.routineChipTextInactive,
-                              ]}
-                            >
-                              {routine}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
-                  </View>
-                )}
-
-                {/* 2.3 Lista agrupada por mês e ano */}
-                {groupedSessions.length === 0 ? (
+          {/* ========================================================
+              ABA 2: HISTÓRICO DE SESSÕES (FlashList virtualizada)
+             ======================================================== */}
+          {selectedTab === 'historico' && data && (
+            <View style={styles.flexContainer}>
+              <FlashList
+                data={historyListItems}
+                renderItem={renderHistoryItem}
+                getItemType={(item) => item.type}
+                keyExtractor={(item) => item.id}
+                ListHeaderComponent={historyListHeader}
+                ListEmptyComponent={
                   <View style={styles.emptyFilteredContainer}>
                     <Text variant="bodySmall" color="secondary" style={styles.emptyFilteredText}>
                       {isCustomDateRange(period)
@@ -1046,154 +1331,45 @@ export const ProgressScreen: React.FC = () => {
                         : `Nenhum treino encontrado para "${selectedRoutineFilter}"`}
                     </Text>
                   </View>
-                ) : (
-                  groupedSessions.map((group) => (
-                    <View key={group.title} style={styles.monthGroup}>
-                      <Text variant="labelSmall" color="secondary" style={styles.monthHeaderTitle}>
-                        {group.title}
-                      </Text>
+                }
+                refreshControl={refreshControlElement}
+                contentContainerStyle={[
+                  styles.flashListContent,
+                  { paddingBottom: bottomContentPadding },
+                ]}
+                showsVerticalScrollIndicator={false}
+              />
+            </View>
+          )}
 
-                      <View style={styles.monthSessionsList}>
-                        {group.sessions.map((sess) => (
-                          <Card
-                            key={sess.id}
-                            variant="surface"
-                            onPress={() => {
-                              triggerHaptic('light');
-                              navigation.navigate('SessionDetail', { sessionId: sess.id });
-                            }}
-                            accessibilityLabel={`Treino ${sess.name}, realizado em ${formatSessionDate(
-                              sess.endedAt || sess.startedAt
-                            )}`}
-                            style={styles.sessionCard}
-                          >
-                            <View style={styles.sessionHeaderRow}>
-                              <Text variant="headline" numberOfLines={1} style={styles.sessionName}>
-                                {sess.name}
-                              </Text>
-                              <Text variant="bodySmall" color="secondary">
-                                {formatSessionDate(sess.endedAt || sess.startedAt)}
-                              </Text>
-                            </View>
-
-                            <View style={styles.sessionFooterRow}>
-                              <View style={styles.sessionStatsRow}>
-                                <View style={styles.metaItem}>
-                                  <Clock size={15} color={colors.onSurfaceVariant} strokeWidth={1.75} />
-                                  <Text variant="bodySmall" color="secondary" tabular>
-                                    {formatDurationMinutes(sess.durationMin)}
-                                  </Text>
-                                </View>
-
-                                <View style={styles.metaDot} />
-
-                                <View style={styles.metaItem}>
-                                  <Dumbbell size={15} color={colors.onSurfaceVariant} strokeWidth={1.75} />
-                                  <Text variant="bodySmall" color="secondary" tabular>
-                                    {formatVolumeDisplay(sess.volumeKg, unit)}
-                                  </Text>
-                                </View>
-                              </View>
-
-                              <View style={styles.sessionRightActions}>
-                                {sess.hasPr && <PRBadge label="Recorde" style={styles.sessionPrBadge} />}
-                                <ChevronRight
-                                  size={18}
-                                  color={colors.onSurfaceVariant}
-                                  strokeWidth={1.75}
-                                />
-                              </View>
-                            </View>
-                          </Card>
-                        ))}
-                      </View>
-                    </View>
-                  ))
-                )}
-              </View>
-            )}
-
-            {/* ========================================================
-                ABA 3: RECORDES PESSOAIS
-               ======================================================== */}
-            {selectedTab === 'recordes' && data && (
-              <View style={styles.tabContent}>
-                {data.prs.length === 0 ? (
+          {/* ========================================================
+              ABA 3: RECORDES PESSOAIS (FlashList virtualizada)
+             ======================================================== */}
+          {selectedTab === 'recordes' && data && (
+            <View style={styles.flexContainer}>
+              <FlashList
+                data={data.prs}
+                renderItem={renderPRListItem}
+                keyExtractor={(item) => item.exerciseId}
+                ListEmptyComponent={
                   <EmptyState
                     title="Sem recordes registrados"
                     description="Conclua exercícios para estabelecer suas primeiras marcas de carga máxima."
                     icon={<TrendingUp size={32} color={colors.primary} strokeWidth={1.75} />}
                     style={styles.emptyPrsContainer}
                   />
-                ) : (
-                  data.prs.map((pr) => (
-                    <Card
-                      key={pr.exerciseId}
-                      variant="surface"
-                      onPress={() => {
-                        triggerHaptic('light');
-                        navigation.navigate('ExerciseDetail', { exerciseId: pr.exerciseId });
-                      }}
-                      accessibilityLabel={`Recorde em ${pr.exerciseName}: ${formatarPeso(
-                        pr.weight,
-                        unit
-                      )} por ${pr.reps} repetições`}
-                      style={styles.prCard}
-                    >
-                      <View style={styles.prCardHeader}>
-                        <View style={styles.prLeftGroup}>
-                          <View style={styles.muscleIconContainer}>
-                            <MuscleIcon muscle={pr.muscleGroup} size={22} />
-                          </View>
-                          <View style={styles.prTitleCol}>
-                            <Text variant="headline" numberOfLines={1} style={styles.prName}>
-                              {pr.exerciseName}
-                            </Text>
-                            <Text variant="bodySmall" color="secondary">
-                              {pr.muscleGroup} {pr.equipment ? `· ${pr.equipment}` : ''}
-                            </Text>
-                          </View>
-                        </View>
-                        {/* Âmbar sagrado e exclusivo de PR */}
-                        <PRBadge label="Recorde" />
-                      </View>
-
-                      <View style={styles.prCardFooter}>
-                        <View style={styles.prStatsCol}>
-                          <Text variant="headline" tabular style={styles.prLoadText}>
-                            {formatarPeso(pr.weight, unit)}{' '}
-                            <Text variant="bodyMedium" color="secondary">
-                                ×
-                            </Text>{' '}
-                            {pr.reps} {pr.reps === 1 ? 'rep' : 'reps'}
-                          </Text>
-                          {/* 1RM est. discreto abaixo da carga de PR */}
-                          <Text
-                            variant="labelSmall"
-                            color="secondary"
-                            tabular
-                            style={styles.prE1rmText}
-                          >
-                            1RM est. {formatarPeso(pr.e1rmKg, unit)}
-                          </Text>
-                          <Text variant="labelSmall" color="muted">
-                            Conquistado em {formatPrDate(pr.date)}
-                          </Text>
-                        </View>
-                        <ChevronRight
-                          size={18}
-                          color={colors.onSurfaceVariant}
-                          strokeWidth={1.75}
-                        />
-                      </View>
-                    </Card>
-                  ))
-                )}
-              </View>
-            )}
-          </>
-        )}
-      </ScrollView>
+                }
+                refreshControl={refreshControlElement}
+                contentContainerStyle={[
+                  styles.flashListContent,
+                  { paddingBottom: bottomContentPadding },
+                ]}
+                showsVerticalScrollIndicator={false}
+              />
+            </View>
+          )}
+        </View>
+      )}
 
       {/* Modal / Bottom Sheet de seleção de período personalizado */}
       <DateRangePickerSheet
@@ -1203,6 +1379,15 @@ export const ProgressScreen: React.FC = () => {
         initialStartTs={isCustomDateRange(period) ? period.startTs : null}
         initialEndTs={isCustomDateRange(period) ? period.endTs : null}
       />
+
+      {__DEV__ && (
+        <BreakUIToggle
+          value={devFixtureMode}
+          onChange={handleChangeDevFixture}
+          includeLive={true}
+          bottomOffset={Math.max(insets.bottom, 6) + 4}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -1212,9 +1397,27 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  flexContainer: {
+    flex: 1,
+  },
+  segmentedControlWrapper: {
+    paddingHorizontal: spacing.margin,
+    paddingBottom: spacing.sm,
+  },
   scrollContent: {
     paddingHorizontal: spacing.margin,
     gap: spacing.gutter,
+  },
+  flashListContent: {
+    paddingHorizontal: spacing.margin,
+    paddingTop: spacing.xs,
+  },
+  historyHeaderContainer: {
+    gap: spacing.gutter,
+    marginBottom: spacing.xs,
+  },
+  listItemSpacer: {
+    marginBottom: spacing.gutter,
   },
   segmentedControl: {
     marginBottom: spacing.xs,
@@ -1397,12 +1600,14 @@ const styles = StyleSheet.create({
   },
   metricsSubtitle: {
     flex: 1,
+    minWidth: 0,
   },
   deltaBadge: {
     borderRadius: radii.pill,
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
-    flexShrink: 0,
+    flexShrink: 1,
+    maxWidth: '58%',
   },
   deltaBadgePositive: {
     backgroundColor: 'rgba(123, 201, 143, 0.14)',
@@ -1449,6 +1654,7 @@ const styles = StyleSheet.create({
   },
   subMetricCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   subMetricVal: {
@@ -1472,10 +1678,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: spacing.sm,
   },
   muscleTitleCol: {
     gap: 2,
     flex: 1,
+    minWidth: 0,
   },
   muscleCountPill: {
     backgroundColor: colors.surfaceContainerHigh,
@@ -1484,6 +1692,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
+    flexShrink: 0,
   },
   muscleCountText: {
     color: colors.onSurfaceVariant,
@@ -1513,25 +1722,32 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceContainerHigh,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   muscleInfoCol: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   muscleLabelRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: spacing.sm,
   },
   muscleName: {
     fontFamily: fontFamilies.dmSansMedium,
     color: colors.onSurface,
     fontSize: 15,
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   muscleSetsText: {
     fontFamily: fontFamilies.outfitSemiBold,
     color: colors.onSurface,
     fontSize: 14,
+    flexShrink: 0,
   },
   muscleProgressBarTrack: {
     height: 6,
@@ -1582,6 +1798,7 @@ const styles = StyleSheet.create({
   },
   strengthInfoCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   strengthName: {
@@ -1593,6 +1810,7 @@ const styles = StyleSheet.create({
   },
   strengthRightCol: {
     alignItems: 'flex-end',
+    flexShrink: 0,
     gap: 2,
   },
   strength1RmText: {
@@ -1654,13 +1872,21 @@ const styles = StyleSheet.create({
   },
   prLeftGroup: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: spacing.sm,
     flex: 1,
+    minWidth: 0,
   },
   prTitleCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
+  },
+  prBadgeFixed: {
+    flexShrink: 0,
+  },
+  chevronFixed: {
+    flexShrink: 0,
   },
   prName: {
     fontSize: 17,
@@ -1669,9 +1895,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
+    gap: spacing.sm,
     marginTop: spacing.xs,
   },
   prStatsCol: {
+    flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   prLoadText: {
@@ -1695,14 +1924,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.primary,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     marginBottom: spacing.xs,
   },
   activeDateFilterText: {
     fontFamily: fontFamilies.dmSansMedium,
+    flexShrink: 1,
   },
   clearDateFilterButton: {
     marginLeft: 4,
     padding: 2,
+    flexShrink: 0,
   },
 
   // Filtros de rotina na aba Histórico
@@ -1733,6 +1965,7 @@ const styles = StyleSheet.create({
   routineChipText: {
     fontFamily: fontFamilies.dmSansMedium,
     fontSize: 13,
+    maxWidth: 220,
   },
   routineChipTextActive: {
     color: colors.primary,
@@ -1742,17 +1975,12 @@ const styles = StyleSheet.create({
   },
 
   // Agrupamento por mês no Histórico
-  monthGroup: {
-    gap: spacing.sm,
-  },
   monthHeaderTitle: {
     fontFamily: fontFamilies.dmSansMedium,
     fontSize: 13,
     paddingHorizontal: 2,
     marginTop: spacing.xs,
-  },
-  monthSessionsList: {
-    gap: spacing.gutter,
+    marginBottom: spacing.sm,
   },
   emptyFilteredContainer: {
     paddingVertical: spacing.xl,
@@ -1772,21 +2000,30 @@ const styles = StyleSheet.create({
   sessionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
   },
   sessionName: {
     flex: 1,
-    marginRight: spacing.sm,
+    minWidth: 0,
     fontSize: 17,
+  },
+  sessionDateText: {
+    flexShrink: 0,
   },
   sessionFooterRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
   },
   sessionStatsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    minWidth: 0,
     gap: spacing.sm,
   },
   metaItem: {
@@ -1803,10 +2040,12 @@ const styles = StyleSheet.create({
   sessionRightActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: spacing.sm,
   },
   sessionPrBadge: {
     alignSelf: 'center',
+    flexShrink: 0,
   },
 
   // Cards de Recordes Pessoais

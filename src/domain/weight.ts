@@ -3,33 +3,34 @@ import { WeightUnit } from './types';
 export const KG_TO_LB = 2.20462262185;
 export const LB_TO_KG = 1 / KG_TO_LB;
 
+const ptBrWeightFormatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
 /**
  * Formata um valor de peso em kg para a unidade desejada ('kg' ou 'lb').
  * Pesos são sempre armazenados internamente em kg com 2 casas decimais.
- * 
+ *
  * @param kg Peso em quilogramas
  * @param unidade Unidade de exibição ('kg' ou 'lb')
- * @returns String formatada, ex: "80 kg", "82,5 kg", "176 lb"
+ * @returns String formatada, ex: "80 kg", "82,5 kg", "1.284,5 kg", "176 lb"
  */
 export function formatarPeso(kg: number, unidade: WeightUnit = 'kg'): string {
-  const numKg = Number(kg) || 0;
+  const parsed = Number(kg);
+  const numKg = Number.isFinite(parsed) ? parsed : 0;
 
   if (unidade === 'lb') {
     const inLb = numKg * KG_TO_LB;
     const rounded = Math.round(inLb * 10) / 10;
-    const formatted = rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1).replace('.', ',');
-    return `${formatted} lb`;
+    const normalized = Object.is(rounded, -0) ? 0 : rounded;
+    return `${ptBrWeightFormatter.format(normalized)} lb`;
   }
 
   // Formato kg
   const rounded = Math.round(numKg * 100) / 100;
-  if (rounded % 1 === 0) {
-    return `${rounded.toFixed(0)} kg`;
-  }
-
-  // Remove zeros à direita irrelevantes após a vírgula
-  const str = rounded.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
-  return `${str} kg`;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return `${ptBrWeightFormatter.format(normalized)} kg`;
 }
 
 /**

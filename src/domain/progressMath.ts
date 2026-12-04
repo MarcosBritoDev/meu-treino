@@ -356,11 +356,18 @@ export function calcWeeklyStreak(
   return streak;
 }
 
+const ptBrMuscleSeriesFormatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+});
+
 /**
- * Formata quantidade de séries para exibição (ex.: "14 séries", "9,5 séries", "1 série")
+ * Formata quantidade de séries para exibição (ex.: "14 séries", "9,5 séries", "1.284,5 séries", "1 série")
  */
 export function formatMuscleSeriesCount(sets: number): string {
-  if (sets <= 0) return '0 séries';
-  const numStr = sets % 1 === 0 ? String(sets) : sets.toFixed(1).replace('.', ',');
-  return `${numStr} ${sets === 1 ? 'série' : 'séries'}`;
+  if (!Number.isFinite(sets) || sets <= 0) return '0 séries';
+  const rounded = Math.round(sets * 10) / 10;
+  if (rounded <= 0) return '0 séries';
+  const numStr = ptBrMuscleSeriesFormatter.format(rounded);
+  return `${numStr} ${rounded === 1 ? 'série' : 'séries'}`;
 }

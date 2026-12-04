@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -6,7 +6,7 @@ import {
   Pressable,
   Modal,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
@@ -58,11 +58,36 @@ import {
   WorkoutItemDetail,
   InProgressSessionInfo,
 } from '../db/workouts';
+import {
+  BreakUIToggle,
+  getInitialDevFixtureMode,
+  persistDevFixtureMode,
+} from '../dev/BreakUIToggle';
+import type { DevFixtureMode } from '../dev/activeSessionFixtures';
+import { getWorkoutsFixture } from '../dev/workoutsFixtures';
+import { formatDurationMinutes } from '../domain/duration';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
+const ptBrNumberFormatter = new Intl.NumberFormat('pt-BR');
+const formatCount = (value: number): string =>
+  Number.isFinite(value) ? ptBrNumberFormatter.format(value) : '0';
+
 export const WorkoutsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
+  const insets = useSafeAreaInsets();
+
+  const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
+    getInitialDevFixtureMode('live')
+  );
+  const isDevFixtureActive = __DEV__ && devFixtureMode !== 'live';
+  const [fixtureConflictSession, setFixtureConflictSession] =
+    useState<InProgressSessionInfo | null>(null);
+
+  const handleChangeDevFixture = useCallback((next: DevFixtureMode) => {
+    setDevFixtureMode(next);
+    persistDevFixtureMode(next);
+  }, []);
 
   // Estados principais
   const [data, setData] = useState<WorkoutSummaryResult>({
@@ -100,9 +125,20 @@ export const WorkoutsScreen: React.FC = () => {
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Carrega os dados reais do SQLite
+  // Carrega os dados reais do SQLite (ou fixture dev-only do Break UI)
   const loadData = useCallback(() => {
+    if (__DEV__ && devFixtureMode !== 'live') {
+      const fixture = getWorkoutsFixture(devFixtureMode);
+      setData(fixture.summary);
+      setFixtureConflictSession(fixture.conflictSession);
+      const activeGroup = fixture.summary.groups.find((g) => g.isActive);
+      setExpandedGroupIds(activeGroup ? new Set([activeGroup.id]) : new Set());
+      setLoading(false);
+      return;
+    }
+
     try {
+      setFixtureConflictSession(null);
       const result = getWorkoutGroupsSummary();
       setData(result);
 
@@ -120,7 +156,11 @@ export const WorkoutsScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [devFixtureMode]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   useFocusEffect(
     useCallback(() => {
@@ -144,6 +184,25 @@ export const WorkoutsScreen: React.FC = () => {
 
   // Define um grupo como ativo
   const handleSetActiveGroup = (groupId: string, groupName: string) => {
+    if (isDevFixtureActive) {
+      triggerHaptic('success');
+      setMenuVisible(false);
+      setData((prev) => {
+        const updated = prev.groups
+          .map((g) => ({
+            ...g,
+            isActive: g.id === groupId,
+            badge: g.id === groupId ? 'Ativo' : g.badge === 'Ativo' ? 'Secundário' : g.badge,
+          }))
+          .sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.position - b.position);
+        return { ...prev, groups: updated };
+      });
+      setExpandedGroupIds(new Set([groupId]));
+      setToastMessage(`"${groupName}" definido como grupo ativo`);
+      setToastVisible(true);
+      return;
+    }
+
     try {
       setActiveGroup(groupId);
       triggerHaptic('success');
@@ -158,6 +217,31 @@ export const WorkoutsScreen: React.FC = () => {
 
   // Duplica um grupo
   const handleDuplicateGroup = (group: WorkoutGroupDetail) => {
+    if (isDevFixtureActive) {
+      triggerHaptic('medium');
+      setMenuVisible(false);
+      const copyId = `${group.id}_copy_${Date.now()}`;
+      setData((prev) => {
+        const copy: WorkoutGroupDetail = {
+          ...group,
+          id: copyId,
+          name: `${group.name} (Cópia)`,
+          isActive: false,
+          badge: group.isActive ? 'Secundário' : group.badge,
+          position: prev.groups.length,
+        };
+        return {
+          ...prev,
+          totalGroups: prev.totalGroups + 1,
+          totalWorkouts: prev.totalWorkouts + copy.workoutCount,
+          groups: [...prev.groups, copy],
+        };
+      });
+      setToastMessage(`Grupo "${group.name}" duplicado com sucesso`);
+      setToastVisible(true);
+      return;
+    }
+
     try {
       duplicateGroup(group.id);
       triggerHaptic('medium');
@@ -173,6 +257,26 @@ export const WorkoutsScreen: React.FC = () => {
   // Exclui um grupo
   const handleConfirmDelete = () => {
     if (!selectedGroup) return;
+    if (isDevFixtureActive) {
+      triggerHaptic('medium');
+      setDeleteModalVisible(false);
+      const deleted = selectedGroup;
+      setData((prev) => {
+        const remaining = prev.groups.filter((g) => g.id !== deleted.id);
+        if (deleted.isActive && remaining.length > 0 && !remaining.some((g) => g.isActive)) {
+          remaining[0] = { ...remaining[0], isActive: true, badge: 'Ativo' };
+        }
+        return {
+          totalGroups: remaining.length,
+          totalWorkouts: Math.max(0, prev.totalWorkouts - deleted.workoutCount),
+          groups: remaining,
+        };
+      });
+      setToastMessage(`Grupo "${deleted.name}" excluído`);
+      setToastVisible(true);
+      return;
+    }
+
     try {
       deleteGroup(selectedGroup.id);
       triggerHaptic('medium');
@@ -192,6 +296,29 @@ export const WorkoutsScreen: React.FC = () => {
     frequencyDays: number;
   }) => {
     if (!selectedGroup) return;
+    if (isDevFixtureActive) {
+      triggerHaptic('success');
+      setEditGroupSheetVisible(false);
+      const targetId = selectedGroup.id;
+      setData((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === targetId
+            ? {
+                ...g,
+                name: formData.name,
+                description: formData.description ?? null,
+                frequencyDays: formData.frequencyDays,
+                frequencyText: `${formData.frequencyDays} dias por semana`,
+              }
+            : g
+        ),
+      }));
+      setToastMessage('Grupo atualizado com sucesso');
+      setToastVisible(true);
+      return;
+    }
+
     try {
       updateWorkoutGroup(
         selectedGroup.id,
@@ -211,6 +338,13 @@ export const WorkoutsScreen: React.FC = () => {
 
   // Aplica o preset PPL padrão (idempotente)
   const handleSeedDefaultPPL = () => {
+    if (isDevFixtureActive) {
+      handleChangeDevFixture('demo');
+      setToastMessage('Modelo PPL padrão carregado no modo preview');
+      setToastVisible(true);
+      return;
+    }
+
     if (isCreatingPPL) return;
     setIsCreatingPPL(true);
     try {
@@ -247,6 +381,42 @@ export const WorkoutsScreen: React.FC = () => {
   // Adição de treino ao grupo
   const handleAddWorkout = () => {
     if (!targetGroupIdForWorkout || !newWorkoutName.trim()) return;
+    if (isDevFixtureActive) {
+      const trimmed = newWorkoutName.trim();
+      const targetId = targetGroupIdForWorkout;
+      triggerHaptic('success');
+      setNewWorkoutModalVisible(false);
+      setNewWorkoutName('');
+      setTargetGroupIdForWorkout(null);
+      setData((prev) => ({
+        ...prev,
+        totalWorkouts: prev.totalWorkouts + 1,
+        groups: prev.groups.map((g) => {
+          if (g.id !== targetId) return g;
+          const newW: WorkoutItemDetail = {
+            id: `dev_w_${Date.now()}`,
+            groupId: targetId,
+            code: `A-${g.workouts.length + 1}`,
+            name: trimmed,
+            position: g.workouts.length,
+            exerciseCount: 0,
+            totalSets: 0,
+            estimatedDurationMin: 1,
+            targetMuscles: 'Geral',
+            previewExercises: '',
+          };
+          return {
+            ...g,
+            workoutCount: g.workoutCount + 1,
+            workouts: [...g.workouts, newW],
+          };
+        }),
+      }));
+      setToastMessage('Treino adicionado ao grupo');
+      setToastVisible(true);
+      return;
+    }
+
     try {
       const newWorkoutId = addWorkoutToGroup(targetGroupIdForWorkout, newWorkoutName.trim());
       triggerHaptic('success');
@@ -265,6 +435,18 @@ export const WorkoutsScreen: React.FC = () => {
   // Iniciar treino (com checagem de treino em andamento)
   const handleStartWorkout = (workout: WorkoutItemDetail) => {
     triggerHaptic('medium');
+    if (isDevFixtureActive) {
+      if (fixtureConflictSession) {
+        setConflictSession(fixtureConflictSession);
+        setPendingWorkoutToStart(workout);
+        setConflictModalVisible(true);
+        return;
+      }
+      setToastMessage(`Treino "${workout.name}" iniciado`);
+      setToastVisible(true);
+      return;
+    }
+
     const existing = getInProgressSession();
     if (existing) {
       setConflictSession(existing);
@@ -283,6 +465,18 @@ export const WorkoutsScreen: React.FC = () => {
   // Iniciar treino livre
   const handleStartQuickSession = () => {
     triggerHaptic('medium');
+    if (isDevFixtureActive) {
+      if (fixtureConflictSession) {
+        setConflictSession(fixtureConflictSession);
+        setPendingWorkoutToStart(null);
+        setConflictModalVisible(true);
+        return;
+      }
+      setToastMessage('Treino avulso iniciado');
+      setToastVisible(true);
+      return;
+    }
+
     const existing = getInProgressSession();
     if (existing) {
       setConflictSession(existing);
@@ -302,6 +496,7 @@ export const WorkoutsScreen: React.FC = () => {
     if (!conflictSession) return;
     triggerHaptic('light');
     setConflictModalVisible(false);
+    if (isDevFixtureActive) return;
     navigation.navigate('ActiveSession', {
       sessionId: conflictSession.id,
       workoutId: conflictSession.workoutId || undefined,
@@ -311,6 +506,18 @@ export const WorkoutsScreen: React.FC = () => {
   // Resolução de conflito: descartar e iniciar novo
   const handleDiscardAndStartNew = () => {
     triggerHaptic('medium');
+    if (isDevFixtureActive) {
+      setFixtureConflictSession(null);
+      setConflictModalVisible(false);
+      setToastMessage(
+        pendingWorkoutToStart
+          ? `Treino "${pendingWorkoutToStart.name}" iniciado`
+          : 'Treino avulso iniciado'
+      );
+      setToastVisible(true);
+      return;
+    }
+
     discardInProgressSession();
     setConflictModalVisible(false);
 
@@ -331,6 +538,88 @@ export const WorkoutsScreen: React.FC = () => {
       setToastVisible(true);
       navigation.navigate('ActiveSession', { sessionId });
     }
+  };
+
+  const renderWorkoutCard = (w: WorkoutItemDetail, showNextBadge: boolean) => {
+    const trimmedName = w.name.trim();
+    const trimmedMuscles = w.targetMuscles.trim();
+    const formattedExercises = `${formatCount(w.exerciseCount)} ${w.exerciseCount === 1 ? 'exercício' : 'exercícios'}`;
+    const formattedSets = `${formatCount(w.totalSets)} ${w.totalSets === 1 ? 'série' : 'séries'}`;
+    const formattedDuration = `~${formatDurationMinutes(w.estimatedDurationMin)}`;
+    const a11yNamePart = trimmedName ? `Ficha ${trimmedName}` : 'Ficha sem nome';
+    const a11yMusclesPart = trimmedMuscles ? `, ${trimmedMuscles}` : '';
+
+    return (
+      <View key={w.id} style={styles.workoutItemCard}>
+        {/* Área principal do item: tocar abre Prévia / Edição */}
+        <Pressable
+          onPress={() => {
+            triggerHaptic('light');
+            if (isDevFixtureActive) {
+              setToastMessage(`Ficha: ${trimmedName || 'Sem nome'}`);
+              setToastVisible(true);
+              return;
+            }
+            navigation.navigate('EditWorkout', { workoutId: w.id });
+          }}
+          style={({ pressed }) => [
+            styles.workoutItemContent,
+            pressed && styles.workoutItemContentPressed,
+          ]}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={`${a11yNamePart}${a11yMusclesPart}, ${formattedExercises}, ${formattedSets}`}
+        >
+          {/* Linha 1: Nome do treino + músculos-alvo */}
+          {(trimmedName || trimmedMuscles) && (
+            <View style={styles.workoutNameRow}>
+              {Boolean(trimmedName) && (
+                <Text variant="bodyLarge" style={styles.workoutName} numberOfLines={1}>
+                  {trimmedName}
+                </Text>
+              )}
+              {Boolean(trimmedMuscles) && (
+                <Text variant="bodySmall" color="secondary" style={styles.workoutMuscles} numberOfLines={1}>
+                  {trimmedName ? `• ${trimmedMuscles}` : trimmedMuscles}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* Linha 2: Resumo métrico tabular + indicador de Próximo se aplicável */}
+          <View style={styles.workoutMetaRow}>
+            {showNextBadge && w.isNext && (
+              <View style={styles.nextBadge}>
+                <Text variant="labelSmall" style={styles.nextBadgeText} numberOfLines={1}>
+                  Próximo
+                </Text>
+              </View>
+            )}
+            <Text variant="bodySmall" color="secondary" tabular style={styles.workoutStatsText} numberOfLines={1}>
+              {`${formattedExercises} · ${formattedSets} · ${formattedDuration}`}
+            </Text>
+          </View>
+        </Pressable>
+
+        {/* Botão pílula coral Iniciar: única ação explícita à direita com folga */}
+        <Pressable
+          onPress={() => handleStartWorkout(w)}
+          style={({ pressed }) => [
+            styles.startWorkoutButton,
+            pressed && styles.startWorkoutButtonPressed,
+          ]}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={`Iniciar treino ${trimmedName || 'sem nome'}`}
+          hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+        >
+          <Play size={15} color={colors.onPrimary} fill={colors.onPrimary} strokeWidth={1.75} />
+          <Text variant="labelSmall" style={styles.startWorkoutText}>
+            Iniciar
+          </Text>
+        </Pressable>
+      </View>
+    );
   };
 
   return (
@@ -382,7 +671,10 @@ export const WorkoutsScreen: React.FC = () => {
       />
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          __DEV__ && { paddingBottom: spacing.tabBarHeight + spacing.xxl + insets.bottom },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Estado 3.2: Nenhum grupo criado */}
@@ -498,6 +790,11 @@ export const WorkoutsScreen: React.FC = () => {
                       <Pressable
                         onPress={() => {
                           triggerHaptic('light');
+                          if (isDevFixtureActive) {
+                            setToastMessage(`Grupo: ${group.name}`);
+                            setToastVisible(true);
+                            return;
+                          }
                           navigation.navigate('GroupDetail', { groupId: group.id });
                         }}
                         accessible={true}
@@ -524,66 +821,7 @@ export const WorkoutsScreen: React.FC = () => {
                     {/* Lista de treinos internos (quando expandido) */}
                     {isExpanded && (
                       <View style={styles.workoutsContainer}>
-                        {group.workouts.map((w) => (
-                          <View key={w.id} style={styles.workoutItemCard}>
-                            {/* Área principal do item: tocar abre Prévia / Edição */}
-                            <Pressable
-                              onPress={() => {
-                                triggerHaptic('light');
-                                navigation.navigate('EditWorkout', { workoutId: w.id });
-                              }}
-                              style={({ pressed }) => [
-                                styles.workoutItemContent,
-                                pressed && styles.workoutItemContentPressed,
-                              ]}
-                              accessible={true}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Ficha ${w.name}, ${w.targetMuscles}, ${w.exerciseCount} exercícios, ${w.totalSets} séries`}
-                            >
-                              {/* Linha 1: Nome do treino + músculos-alvo */}
-                              <View style={styles.workoutNameRow}>
-                                <Text variant="bodyLarge" style={styles.workoutName} numberOfLines={1}>
-                                  {w.name}
-                                </Text>
-                                <Text variant="bodySmall" color="secondary" style={styles.workoutMuscles} numberOfLines={1}>
-                                  {`• ${w.targetMuscles}`}
-                                </Text>
-                              </View>
-
-                              {/* Linha 2: Resumo métrico tabular + indicador de Próximo se aplicável */}
-                              <View style={styles.workoutMetaRow}>
-                                {w.isNext && (
-                                  <View style={styles.nextBadge}>
-                                    <Text variant="labelSmall" style={styles.nextBadgeText}>
-                                      Próximo
-                                    </Text>
-                                  </View>
-                                )}
-                                <Text variant="bodySmall" color="secondary" tabular style={styles.workoutStatsText} numberOfLines={1}>
-                                  {`${w.exerciseCount} ${w.exerciseCount === 1 ? 'exercício' : 'exercícios'} · ${w.totalSets} ${w.totalSets === 1 ? 'série' : 'séries'} · ~${w.estimatedDurationMin} min`}
-                                </Text>
-                              </View>
-                            </Pressable>
-
-                            {/* Botão pílula coral Iniciar: única ação explícita à direita com folga */}
-                            <Pressable
-                              onPress={() => handleStartWorkout(w)}
-                              style={({ pressed }) => [
-                                styles.startWorkoutButton,
-                                pressed && styles.startWorkoutButtonPressed,
-                              ]}
-                              accessible={true}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Iniciar treino ${w.name}`}
-                              hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-                            >
-                              <Play size={15} color={colors.onPrimary} fill={colors.onPrimary} strokeWidth={1.75} />
-                              <Text variant="labelSmall" style={styles.startWorkoutText}>
-                                Iniciar
-                              </Text>
-                            </Pressable>
-                          </View>
-                        ))}
+                        {group.workouts.map((w) => renderWorkoutCard(w, true))}
 
                         {/* Botão nativo e elegante para adicionar treino ao grupo */}
                         <Pressable
@@ -634,7 +872,12 @@ export const WorkoutsScreen: React.FC = () => {
                     >
                       <View style={styles.inactiveBadgeRow}>
                         <View style={styles.inactiveBadge}>
-                          <Text variant="labelSmall" style={styles.inactiveBadgeText}>
+                          <Text
+                            variant="labelSmall"
+                            style={styles.inactiveBadgeText}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                          >
                             {group.badge}
                           </Text>
                         </View>
@@ -645,7 +888,7 @@ export const WorkoutsScreen: React.FC = () => {
                       </Text>
 
                       <Text variant="bodySmall" color="secondary" style={styles.inactiveGroupSummary} numberOfLines={1}>
-                        {`${group.description || group.name} · ${group.workoutCount} treinos · ~${group.totalEstimatedMin} min`}
+                        {`${group.description || group.name} · ${formatCount(group.workoutCount)} treinos · ~${formatDurationMinutes(group.totalEstimatedMin)}`}
                       </Text>
                     </Pressable>
 
@@ -699,59 +942,7 @@ export const WorkoutsScreen: React.FC = () => {
                         style={styles.activateGroupButton}
                       />
 
-                      {group.workouts.map((w) => (
-                        <View key={w.id} style={styles.workoutItemCard}>
-                          {/* Área principal do item: tocar abre Prévia / Edição */}
-                          <Pressable
-                            onPress={() => {
-                              triggerHaptic('light');
-                              navigation.navigate('EditWorkout', { workoutId: w.id });
-                            }}
-                            style={({ pressed }) => [
-                              styles.workoutItemContent,
-                              pressed && styles.workoutItemContentPressed,
-                            ]}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Ficha ${w.name}, ${w.targetMuscles}, ${w.exerciseCount} exercícios, ${w.totalSets} séries`}
-                          >
-                            {/* Linha 1: Nome do treino + músculos-alvo */}
-                            <View style={styles.workoutNameRow}>
-                              <Text variant="bodyLarge" style={styles.workoutName} numberOfLines={1}>
-                                {w.name}
-                              </Text>
-                              <Text variant="bodySmall" color="secondary" style={styles.workoutMuscles} numberOfLines={1}>
-                                {`• ${w.targetMuscles}`}
-                              </Text>
-                            </View>
-
-                            {/* Linha 2: Resumo métrico tabular */}
-                            <View style={styles.workoutMetaRow}>
-                              <Text variant="bodySmall" color="secondary" tabular style={styles.workoutStatsText} numberOfLines={1}>
-                                {`${w.exerciseCount} ${w.exerciseCount === 1 ? 'exercício' : 'exercícios'} · ${w.totalSets} ${w.totalSets === 1 ? 'série' : 'séries'} · ~${w.estimatedDurationMin} min`}
-                              </Text>
-                            </View>
-                          </Pressable>
-
-                          {/* Botão pílula coral Iniciar: única ação explícita à direita com folga */}
-                          <Pressable
-                            onPress={() => handleStartWorkout(w)}
-                            style={({ pressed }) => [
-                              styles.startWorkoutButton,
-                              pressed && styles.startWorkoutButtonPressed,
-                            ]}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Iniciar treino ${w.name}`}
-                            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-                          >
-                            <Play size={15} color={colors.onPrimary} fill={colors.onPrimary} strokeWidth={1.75} />
-                            <Text variant="labelSmall" style={styles.startWorkoutText}>
-                              Iniciar
-                            </Text>
-                          </Pressable>
-                        </View>
-                      ))}
+                      {group.workouts.map((w) => renderWorkoutCard(w, false))}
 
                       <Pressable
                         onPress={() => {
@@ -917,9 +1108,41 @@ export const WorkoutsScreen: React.FC = () => {
       <EditGroupSheet
         visible={newGroupModalVisible}
         mode="create"
-        existingGroupNames={getExistingGroupNames()}
+        existingGroupNames={
+          isDevFixtureActive ? data.groups.map((g) => g.name) : getExistingGroupNames()
+        }
         onClose={() => setNewGroupModalVisible(false)}
         onSave={(formData) => {
+          if (isDevFixtureActive) {
+            const newId = `dev_grp_${Date.now()}`;
+            triggerHaptic('success');
+            setNewGroupModalVisible(false);
+            setData((prev) => {
+              const isFirst = prev.groups.length === 0;
+              const newGrp: WorkoutGroupDetail = {
+                id: newId,
+                name: formData.name,
+                description: formData.description ?? null,
+                frequencyDays: formData.frequencyDays,
+                frequencyText: `${formData.frequencyDays} dias por semana`,
+                position: prev.groups.length,
+                isActive: isFirst,
+                badge: isFirst ? 'Ativo' : 'Secundário',
+                workoutCount: 0,
+                totalEstimatedMin: 1,
+                workouts: [],
+              };
+              return {
+                ...prev,
+                totalGroups: prev.totalGroups + 1,
+                groups: [...prev.groups, newGrp],
+              };
+            });
+            setToastMessage('Grupo de treino criado com sucesso');
+            setToastVisible(true);
+            return;
+          }
+
           try {
             createWorkoutGroup(
               formData.name,
@@ -948,7 +1171,11 @@ export const WorkoutsScreen: React.FC = () => {
             description: selectedGroup.description,
             frequencyDays: selectedGroup.frequencyDays,
           }}
-          existingGroupNames={getExistingGroupNames(selectedGroup.id)}
+          existingGroupNames={
+            isDevFixtureActive
+              ? data.groups.filter((g) => g.id !== selectedGroup.id).map((g) => g.name)
+              : getExistingGroupNames(selectedGroup.id)
+          }
           onClose={() => setEditGroupSheetVisible(false)}
           onSave={handleSaveEditGroup}
           onDelete={() => {
@@ -1004,6 +1231,15 @@ export const WorkoutsScreen: React.FC = () => {
         type="success"
         onDismiss={() => setToastVisible(false)}
       />
+
+      {__DEV__ && (
+        <BreakUIToggle
+          value={devFixtureMode}
+          onChange={handleChangeDevFixture}
+          includeLive={true}
+          bottomOffset={Math.max(insets.bottom, 6) + 4}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -1025,6 +1261,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+    flexShrink: 0,
   },
   newGroupPill: {
     flexDirection: 'row',
@@ -1084,6 +1321,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     backgroundColor: 'rgba(255, 122, 89, 0.14)',
     borderRadius: radii.pill,
+    flexShrink: 0,
   },
   activeDot: {
     width: 6,
@@ -1100,6 +1338,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
+    flexShrink: 0,
   },
   iconCircle: {
     width: 40,
@@ -1118,11 +1357,14 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   activeGroupName: {
+    flex: 1,
+    minWidth: 0,
     color: colors.onSurface,
     lineHeight: 30,
   },
   groupFrequency: {
     fontSize: 13,
+    flexShrink: 0,
   },
   groupDescription: {
     marginTop: 4,
@@ -1144,11 +1386,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
     minHeight: 76,
   },
   workoutItemContent: {
     flex: 1,
-    paddingRight: spacing.sm,
+    minWidth: 0,
     justifyContent: 'center',
   },
   workoutItemContentPressed: {
@@ -1158,8 +1401,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 6,
+    minWidth: 0,
   },
   workoutName: {
+    flexShrink: 1,
+    minWidth: 0,
     color: colors.onSurface,
     fontWeight: '700',
     fontSize: 16,
@@ -1167,6 +1413,7 @@ const styles = StyleSheet.create({
   },
   workoutMuscles: {
     flexShrink: 1,
+    minWidth: 0,
     fontSize: 13,
     lineHeight: 18,
   },
@@ -1175,12 +1422,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginTop: 4,
+    minWidth: 0,
   },
   nextBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
     backgroundColor: 'rgba(255, 122, 89, 0.16)',
     borderRadius: radii.pill,
+    flexShrink: 0,
   },
   nextBadgeText: {
     color: colors.primary,
@@ -1188,6 +1437,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   workoutStatsText: {
+    flexShrink: 1,
+    minWidth: 0,
     color: colors.onSurfaceVariant,
     fontSize: 13,
     lineHeight: 18,
@@ -1261,10 +1512,12 @@ const styles = StyleSheet.create({
   },
   inactiveGroupMain: {
     flex: 1,
+    minWidth: 0,
     paddingRight: spacing.sm,
   },
   inactiveBadgeRow: {
     marginBottom: 4,
+    minWidth: 0,
   },
   inactiveBadge: {
     backgroundColor: colors.surfaceContainerHigh,
@@ -1272,6 +1525,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radii.pill,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
   },
   inactiveBadgeText: {
     color: colors.onSurfaceVariant,

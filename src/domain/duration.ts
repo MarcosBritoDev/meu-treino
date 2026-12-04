@@ -133,28 +133,40 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
   return workTime + adjustedRest;
 }
 
-/**
- * Formata duração em segundos para texto legível em português.
- * Sentence case: "45 min", "1 h 15 min", "< 1 min".
- */
-export function formatarDuracao(segundos: number): string {
-  if (segundos <= 0) return '0 min';
-  const minutos = Math.round(segundos / 60);
+const ptBrIntegerFormatter = new Intl.NumberFormat('pt-BR');
 
-  if (minutos < 1) {
+/**
+ * Formata duração em minutos para texto legível em português.
+ * Exemplos: "45 min", "1 h", "1 h 15 min", "1.284 h 20 min".
+ */
+export function formatDurationMinutes(minutos: number): string {
+  if (!Number.isFinite(minutos) || minutos <= 0) return '0 min';
+  const rounded = Math.round(minutos);
+
+  if (rounded < 1) {
     return '1 min';
   }
 
-  if (minutos < 60) {
-    return `${minutos} min`;
+  if (rounded < 60) {
+    return `${ptBrIntegerFormatter.format(rounded)} min`;
   }
 
-  const horas = Math.floor(minutos / 60);
-  const minRestantes = minutos % 60;
+  const horas = Math.floor(rounded / 60);
+  const minRestantes = rounded % 60;
 
   if (minRestantes === 0) {
-    return `${horas} h`;
+    return `${ptBrIntegerFormatter.format(horas)} h`;
   }
 
-  return `${horas} h ${minRestantes} min`;
+  return `${ptBrIntegerFormatter.format(horas)} h ${minRestantes} min`;
+}
+
+/**
+ * Formata duração em segundos para texto legível em português.
+ * Sentence case: "45 min", "1 h 15 min", "0 min".
+ */
+export function formatarDuracao(segundos: number): string {
+  if (!Number.isFinite(segundos) || segundos <= 0) return '0 min';
+  const minutos = Math.max(1, Math.round(segundos / 60));
+  return formatDurationMinutes(minutos);
 }

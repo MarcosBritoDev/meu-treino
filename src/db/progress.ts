@@ -1,6 +1,31 @@
 import { getExpoDb } from './client';
-import { isDumbbellEquipment } from '../domain/exerciseCatalog';
+import {
+  isDumbbellEquipment,
+  normalizeEquipmentName,
+  normalizeMuscleName,
+} from '../domain/exerciseCatalog';
 import { getCurrentWeekDays } from '../domain/home';
+
+function sanitizeLabel(value: string | null | undefined, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function sanitizeOptionalEquipment(value: string | null | undefined): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? normalizeEquipmentName(cleaned) : '';
+}
+
+function resolveValidTimestamp(...candidates: (number | null | undefined)[]): number {
+  for (const ts of candidates) {
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+      return ts;
+    }
+  }
+  return 0;
+}
 import {
   calcEpley1RM,
   calcVolumeDeltaPercent,
@@ -119,7 +144,7 @@ export function getProgressScreenData(
       'SELECT frequency_days FROM groups WHERE is_active = 1 LIMIT 1'
     );
     if (gRows.length > 0 && gRows[0].frequency_days && gRows[0].frequency_days > 0) {
-      frequencyGoal = gRows[0].frequency_days;
+      frequencyGoal = Math.min(7, Math.max(1, Math.floor(gRows[0].frequency_days)));
     }
   } catch {
     // fallback 3
@@ -200,13 +225,17 @@ export function getProgressScreenData(
   }
 
   const sessionList: SessionHistoryItem[] = sessionRows.map((s) => {
-    const started = s.started_at;
-    const ended = s.ended_at || s.started_at;
-    const durMin = Math.max(1, Math.round(Math.max(60000, ended - started) / 60000));
+    const started = resolveValidTimestamp(s.started_at);
+    const rawEnded = resolveValidTimestamp(s.ended_at, started);
+    const ended = started > 0 && rawEnded < started ? started : rawEnded;
+    const durMin =
+      started > 0 && ended >= started
+        ? Math.max(1, Math.round(Math.max(60000, ended - started) / 60000))
+        : 1;
     const vol = sessionVolumeMap.get(s.id) || 0;
     return {
       id: s.id,
-      name: s.name_snapshot,
+      name: sanitizeLabel(s.name_snapshot, 'Treino sem nome'),
       startedAt: started,
       endedAt: ended,
       durationMin: durMin,
@@ -403,9 +432,9 @@ export function getProgressScreenData(
     let entry = exerciseMap.get(r.exercise_id);
     if (!entry) {
       entry = {
-        name: r.exercise_name,
-        muscleGroup: r.muscle_group,
-        equipment: r.equipment,
+        name: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
+        muscleGroup: normalizeMuscleName(r.muscle_group),
+        equipment: sanitizeOptionalEquipment(r.equipment),
         sessions: new Map(),
       };
       exerciseMap.set(r.exercise_id, entry);
@@ -513,15 +542,18 @@ export function getProgressScreenData(
   const prMap = new Map<string, PRItem>();
   for (const r of prRows) {
     if (!prMap.has(r.exercise_id)) {
-      const e1rm = calcEpley1RM(r.weight, r.reps);
+      const weight = Number.isFinite(r.weight) && r.weight > 0 ? r.weight : 0;
+      const reps = Number.isFinite(r.reps) && r.reps >= 1 ? Math.round(r.reps) : 0;
+      if (weight <= 0 || reps <= 0) continue;
+      const e1rm = calcEpley1RM(weight, reps);
       prMap.set(r.exercise_id, {
         exerciseId: r.exercise_id,
-        exerciseName: r.exercise_name,
-        muscleGroup: r.muscle_group,
-        equipment: r.equipment,
-        weight: r.weight,
-        reps: r.reps,
-        date: r.completed_at || r.ended_at || r.started_at,
+        exerciseName: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
+        muscleGroup: normalizeMuscleName(r.muscle_group),
+        equipment: sanitizeOptionalEquipment(r.equipment),
+        weight,
+        reps,
+        date: resolveValidTimestamp(r.completed_at, r.ended_at, r.started_at),
         e1rmKg: e1rm,
       });
     }

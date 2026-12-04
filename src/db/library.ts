@@ -7,14 +7,9 @@ import {
   DefaultTargetType,
 } from '../domain/exerciseCatalog';
 
-/**
- * Consulta todos os exercícios ativos no banco SQLite, associando
- * a melhor marca histórica (PR) de peso/repetições de séries concluídas.
- */
-export function getExercisesWithPR(): ExerciseItemData[] {
-  try {
-    const rawDb = getExpoDb();
-    const rows = rawDb.getAllSync<ExerciseItemData>(`
+function queryExercisesWithPR(): ExerciseItemData[] {
+  const rawDb = getExpoDb();
+  const rows = rawDb.getAllSync<ExerciseItemData>(`
       SELECT 
         e.id,
         e.name,
@@ -53,18 +48,43 @@ export function getExercisesWithPR(): ExerciseItemData[] {
       ORDER BY e.name ASC
     `);
 
-    return rows.map((r) => ({
-      ...r,
-      isCustom: Boolean(r.isCustom),
-      archived: Boolean(r.archived),
-      bestWeight: r.bestWeight != null ? Number(r.bestWeight) : null,
-      bestReps: r.bestReps != null ? Number(r.bestReps) : null,
-      secondaryMuscles: parseSecondaryMuscles(r.secondaryMuscles),
-      defaultTargetType: ((r.defaultTargetType as DefaultTargetType) || 'reps'),
-    }));
+  return rows.map((r) => ({
+    ...r,
+    isCustom: Boolean(r.isCustom),
+    archived: Boolean(r.archived),
+    bestWeight: r.bestWeight != null ? Number(r.bestWeight) : null,
+    bestReps: r.bestReps != null ? Number(r.bestReps) : null,
+    secondaryMuscles: parseSecondaryMuscles(r.secondaryMuscles),
+    defaultTargetType: ((r.defaultTargetType as DefaultTargetType) || 'reps'),
+  }));
+}
+
+/**
+ * Consulta todos os exercícios ativos no banco SQLite, associando
+ * a melhor marca histórica (PR) de peso/repetições de séries concluídas.
+ */
+export function getExercisesWithPR(): ExerciseItemData[] {
+  try {
+    return queryExercisesWithPR();
   } catch (error) {
     console.warn('Erro ao carregar exercícios com PR:', error);
     return [];
+  }
+}
+
+/**
+ * Consulta todos os exercícios ativos retornando erro explícito em caso de falha no banco,
+ * evitando mascarar erros como biblioteca vazia.
+ */
+export function tryGetExercisesWithPR(): { exercises: ExerciseItemData[]; error: string | null } {
+  try {
+    return { exercises: queryExercisesWithPR(), error: null };
+  } catch (error) {
+    console.warn('Erro ao carregar exercícios com PR:', error);
+    return {
+      exercises: [],
+      error: 'Não foi possível carregar sua biblioteca de exercícios.',
+    };
   }
 }
 

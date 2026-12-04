@@ -1,4 +1,7 @@
 import { formatarPeso } from './weight';
+import { ALL_MUSCLES } from './exerciseCatalog';
+
+const ptBrCountFormatter = new Intl.NumberFormat('pt-BR');
 
 export interface ExerciseItemData {
   id: string;
@@ -52,15 +55,18 @@ export function normalizeSearchText(text: string): string {
 
 /**
  * Formata o cabeçalho de seção de grupo muscular estritamente em sentence case.
- * Exemplo: "Peito · 2 exercícios", "Pernas · 1 exercício".
+ * Exemplo: "Peito · 2 exercícios", "Pernas · 1 exercício", "Peito · 1.284 exercícios".
  */
 export function formatGroupHeader(group: string, count: number): string {
-  const noun = count === 1 ? 'exercício' : 'exercícios';
-  return `${group} · ${count} ${noun}`;
+  const safeCount = Number.isFinite(count) ? count : 0;
+  const noun = safeCount === 1 ? 'exercício' : 'exercícios';
+  const cleanGroup = (group || '').replace(/\s+/g, ' ').trim() || 'Outro';
+  return `${cleanGroup} · ${ptBrCountFormatter.format(safeCount)} ${noun}`;
 }
 
 /**
  * Formata a melhor marca (PR) em Outfit com algarismos tabulares e unidade ativa.
+ * Séries com peso 0 exibem "Peso corporal × N".
  * Retorna null se o exercício nunca tiver sido treinado com séries válidas.
  */
 export function formatExercisePR(
@@ -68,10 +74,19 @@ export function formatExercisePR(
   bestReps: number | null | undefined,
   unit: 'kg' | 'lb'
 ): string | null {
-  if (bestWeight == null || bestReps == null || bestReps <= 0) {
+  if (bestWeight == null || bestReps == null) {
     return null;
   }
-  return `${formatarPeso(bestWeight, unit)} × ${bestReps}`;
+  const weightNum = Number(bestWeight);
+  const repsNum = Number(bestReps);
+  if (!Number.isFinite(weightNum) || !Number.isFinite(repsNum) || repsNum <= 0 || weightNum < 0) {
+    return null;
+  }
+  const repsText = ptBrCountFormatter.format(Math.round(repsNum));
+  if (weightNum === 0) {
+    return `Peso corporal × ${repsText}`;
+  }
+  return `${formatarPeso(weightNum, unit)} × ${repsText}`;
 }
 
 export interface ExerciseSection {
@@ -79,8 +94,30 @@ export interface ExerciseSection {
   data: ExerciseItemData[];
 }
 
+function normalizeDisplayGroupName(rawGroup: string | null | undefined): string {
+  const cleaned = (rawGroup || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'Outro';
+
+  const norm = normalizeSearchText(cleaned);
+  const legacyMatch = ORDERED_MUSCLE_GROUPS.find((g) => normalizeSearchText(g) === norm);
+  if (legacyMatch) return legacyMatch;
+
+  const catalogMatch = ALL_MUSCLES.find((m) => normalizeSearchText(m) === norm);
+  if (catalogMatch) return catalogMatch;
+
+  return cleaned;
+}
+
+const ORDERED_SECTION_GROUPS: readonly string[] = [
+  ...ORDERED_MUSCLE_GROUPS,
+  ...ALL_MUSCLES.filter(
+    (m) => !ORDERED_MUSCLE_GROUPS.some((legacy) => normalizeSearchText(legacy) === normalizeSearchText(m))
+  ),
+];
+
 /**
- * Filtra e agrupa exercícios respeitando a ordem oficial dos chips e ordenação alfabética dos nomes.
+ * Filtra e agrupa exercícios respeitando os grupos legados e a ordem anatômica do catálogo,
+ * com ordenação alfabética dos nomes.
  * Combina busca (sem acentos / caixa alta) e chip por lógica E.
  * Exercícios arquivados são desconsiderados.
  */
@@ -90,13 +127,16 @@ export function filterAndGroupExercises(
   searchQuery: string
 ): ExerciseSection[] {
   const q = normalizeSearchText(searchQuery);
+  const selectedGroupNorm = normalizeSearchText(selectedGroup);
 
   // Filtra exercícios
   const filtered = exercises.filter((ex) => {
     if (ex.archived) return false;
 
+    const exGroupDisplay = normalizeDisplayGroupName(ex.muscleGroup);
+
     // Filtro por chip
-    if (selectedGroup !== 'Todos' && ex.muscleGroup !== selectedGroup) {
+    if (selectedGroup !== 'Todos' && normalizeSearchText(exGroupDisplay) !== selectedGroupNorm) {
       return false;
     }
 
@@ -112,37 +152,36 @@ export function filterAndGroupExercises(
     return true;
   });
 
-  // Agrupa na ordem exata dos chips
-  const sections: ExerciseSection[] = [];
-
-  for (const group of ORDERED_MUSCLE_GROUPS) {
-    const itemsInGroup = filtered.filter((ex) => ex.muscleGroup === group);
-    if (itemsInGroup.length > 0) {
-      itemsInGroup.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-      sections.push({
-        group,
-        data: itemsInGroup,
-      });
+  // Agrupa por nome canônico de músculo/região (case-insensitive)
+  const groupedMap = new Map<string, ExerciseItemData[]>();
+  for (const ex of filtered) {
+    const key = normalizeDisplayGroupName(ex.muscleGroup);
+    const bucket = groupedMap.get(key);
+    if (bucket) {
+      bucket.push(ex);
+    } else {
+      groupedMap.set(key, [ex]);
     }
   }
 
-  // Grupos adicionais / customizados que não estejam na lista padrão
-  const customGroups = Array.from(
-    new Set(
-      filtered
-        .map((e) => e.muscleGroup)
-        .filter((g) => !ORDERED_MUSCLE_GROUPS.includes(g as any))
-    )
-  ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const sections: ExerciseSection[] = [];
 
-  for (const group of customGroups) {
-    const itemsInGroup = filtered.filter((ex) => ex.muscleGroup === group);
-    if (itemsInGroup.length > 0) {
+  for (const group of ORDERED_SECTION_GROUPS) {
+    const itemsInGroup = groupedMap.get(group);
+    if (itemsInGroup && itemsInGroup.length > 0) {
       itemsInGroup.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-      sections.push({
-        group,
-        data: itemsInGroup,
-      });
+      sections.push({ group, data: itemsInGroup });
+      groupedMap.delete(group);
+    }
+  }
+
+  // Eventuais grupos customizados fora do catálogo padrão, ordenados alfabeticamente
+  const customGroups = Array.from(groupedMap.keys()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  for (const group of customGroups) {
+    const itemsInGroup = groupedMap.get(group);
+    if (itemsInGroup && itemsInGroup.length > 0) {
+      itemsInGroup.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      sections.push({ group, data: itemsInGroup });
     }
   }
 

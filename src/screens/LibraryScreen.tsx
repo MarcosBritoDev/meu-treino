@@ -4,6 +4,8 @@ import {
   View,
   TextInput,
   Pressable,
+  ScrollView,
+  I18nManager,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FlashList } from '@shopify/flash-list';
@@ -16,6 +18,7 @@ import {
   ChevronRight,
   ChevronDown,
   Trophy,
+  AlertCircle,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { colors, radii, spacing, typography } from '../theme';
@@ -28,9 +31,17 @@ import {
   EmptySearchIllustration,
   MusclePickerSheet,
   EquipmentPickerSheet,
+  Toast,
 } from '../ui';
+import {
+  BreakUIToggle,
+  getInitialDevFixtureMode,
+  persistDevFixtureMode,
+} from '../dev/BreakUIToggle';
+import type { DevFixtureMode } from '../dev/activeSessionFixtures';
+import { getLibraryExercisesFixture } from '../dev/libraryFixtures';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { getExercisesWithPR } from '../db/library';
+import { tryGetExercisesWithPR } from '../db/library';
 import {
   ExerciseItemData,
   filterAndGroupExercises,
@@ -47,6 +58,12 @@ import {
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
+const ptBrNumberFormatter = new Intl.NumberFormat('pt-BR');
+const formatCount = (value: number): string =>
+  Number.isFinite(value) ? ptBrNumberFormatter.format(value) : '0';
+const collapseWhitespace = (value?: string | null): string =>
+  (value || '').replace(/\s+/g, ' ').trim();
+
 type ListItem =
   | { type: 'header'; id: string; title: string; count: number }
   | { type: 'item'; id: string; exercise: ExerciseItemData; isSecondary?: boolean };
@@ -56,8 +73,21 @@ export const LibraryScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { unit } = useSettingsStore();
 
+  const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
+    getInitialDevFixtureMode('live')
+  );
+  const isDevFixtureActive = __DEV__ && devFixtureMode !== 'live';
+  const [devToastVisible, setDevToastVisible] = useState(false);
+  const [devToastMessage, setDevToastMessage] = useState('');
+
+  const handleChangeDevFixture = useCallback((next: DevFixtureMode) => {
+    setDevFixtureMode(next);
+    persistDevFixtureMode(next);
+  }, []);
+
   const [exercises, setExercises] = useState<ExerciseItemData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
@@ -75,17 +105,30 @@ export const LibraryScreen: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchText]);
 
-  // Carrega exercícios do banco SQLite local
+  // Carrega exercícios do banco SQLite local (ou fixture dev-only do Break UI)
   const loadExercises = useCallback(() => {
+    if (__DEV__ && devFixtureMode !== 'live') {
+      setLoadError(null);
+      setExercises(getLibraryExercisesFixture(devFixtureMode));
+      setIsLoading(false);
+      return;
+    }
+
     try {
-      const data = getExercisesWithPR();
-      setExercises(data);
+      const result = tryGetExercisesWithPR();
+      setExercises(result.exercises);
+      setLoadError(result.error);
     } catch (err) {
       console.warn('Erro ao carregar exercícios:', err);
+      setLoadError('Não foi possível carregar sua biblioteca de exercícios.');
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [devFixtureMode]);
+
+  useEffect(() => {
+    loadExercises();
+  }, [loadExercises]);
 
   // Recarrega sempre que a tela ganha foco
   useFocusEffect(
@@ -230,16 +273,22 @@ export const LibraryScreen: React.FC = () => {
   const handleExercisePress = useCallback(
     (exerciseId: string) => {
       triggerHaptic('light');
+      if (isDevFixtureActive) {
+        const matched = exercises.find((e) => e.id === exerciseId);
+        setDevToastMessage(`Exercício: ${matched?.name || exerciseId}`);
+        setDevToastVisible(true);
+        return;
+      }
       navigation.navigate('ExerciseDetail', { exerciseId });
     },
-    [navigation]
+    [navigation, isDevFixtureActive, exercises]
   );
 
   const renderItem = ({ item }: { item: ListItem }) => {
     if (item.type === 'header') {
       return (
         <View style={styles.sectionHeaderContainer}>
-          <Text variant="labelSmall" style={styles.sectionHeaderText}>
+          <Text variant="labelSmall" numberOfLines={1} style={styles.sectionHeaderText}>
             {item.title}
           </Text>
         </View>
@@ -248,17 +297,27 @@ export const LibraryScreen: React.FC = () => {
 
     const ex = item.exercise;
     const isSecondary = item.isSecondary;
+    const displayName = collapseWhitespace(ex.name) || 'Exercício sem nome';
+    const cleanEquipment = collapseWhitespace(ex.equipment);
+    const primaryMuscle = collapseWhitespace(ex.muscleGroup);
+    const secondaryList = parseSecondaryMuscles(ex.secondaryMuscles)
+      .map((s) => collapseWhitespace(s))
+      .filter(Boolean);
+    const secondaryJoined = secondaryList.join(', ');
+    const muscleMeta =
+      primaryMuscle && secondaryJoined
+        ? `${primaryMuscle} · ${secondaryJoined}`
+        : primaryMuscle || secondaryJoined;
     const prText = formatExercisePR(ex.bestWeight, ex.bestReps, unit);
-    const secondaryList = parseSecondaryMuscles(ex.secondaryMuscles);
 
     return (
       <Pressable
         onPress={() => handleExercisePress(ex.id)}
         accessible={true}
         accessibilityRole="button"
-        accessibilityLabel={`${ex.name}, ${ex.muscleGroup}, ${ex.equipment}${
-          prText ? `, melhor marca ${prText}` : ''
-        }`}
+        accessibilityLabel={`${displayName}${primaryMuscle ? `, ${primaryMuscle}` : ''}${
+          cleanEquipment ? `, ${cleanEquipment}` : ''
+        }${prText ? `, melhor marca ${prText}` : ''}`}
         style={({ pressed }) => [
           styles.card,
           pressed && styles.cardPressed,
@@ -266,7 +325,7 @@ export const LibraryScreen: React.FC = () => {
       >
         {/* Identificador anatômico vetorial com container tonal discreto */}
         <View style={styles.iconBox}>
-          <MuscleIcon muscle={ex.muscleGroup} size={28} />
+          <MuscleIcon muscle={primaryMuscle || 'Outro'} size={28} />
         </View>
 
         <View style={styles.cardContent}>
@@ -277,7 +336,7 @@ export const LibraryScreen: React.FC = () => {
               numberOfLines={1}
               style={styles.exerciseName}
             >
-              {ex.name}
+              {displayName}
             </Text>
 
             <View style={styles.cardHeaderRight}>
@@ -289,45 +348,118 @@ export const LibraryScreen: React.FC = () => {
                   accessibilityLabel={`Melhor marca: ${prText}`}
                 >
                   <Trophy size={13} color={colors.pr} strokeWidth={2} />
-                  <Text variant="labelSmall" tabular style={styles.prValue}>
+                  <Text variant="labelSmall" tabular numberOfLines={1} style={styles.prValue}>
                     {prText}
                   </Text>
                 </View>
               ) : null}
-              <ChevronRight size={18} color={colors.textMuted} strokeWidth={1.75} />
+              <ChevronRight
+                size={18}
+                color={colors.textMuted}
+                strokeWidth={1.75}
+                style={I18nManager.isRTL ? styles.rtlFlip : undefined}
+              />
             </View>
           </View>
 
-          {/* Linha 2: Equipamento em tag neutra garantida (sem truncamento) + Músculos */}
-          <View style={styles.cardMetaRow}>
-            <View style={styles.equipmentPill}>
-              <Text style={styles.equipmentPillText}>
-                {ex.equipment}
-              </Text>
-            </View>
+          {/* Linha 2: Equipamento em tag neutra + Músculos (somente se houver conteúdo) */}
+          {(cleanEquipment || muscleMeta || isSecondary) && (
+            <View style={styles.cardMetaRow}>
+              {Boolean(cleanEquipment) && (
+                <View style={styles.equipmentPill}>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={styles.equipmentPillText}>
+                    {cleanEquipment}
+                  </Text>
+                </View>
+              )}
 
-            <Text
-              variant="bodySmall"
-              color="secondary"
-              numberOfLines={1}
-              style={styles.muscleMetaText}
-            >
-              {ex.muscleGroup}
-              {secondaryList.length > 0 ? ` · ${secondaryList.join(', ')}` : ''}
-            </Text>
-
-            {isSecondary && (
-              <View style={styles.secondaryBadge}>
-                <Text style={styles.secondaryBadgeText}>
-                  secundário
+              {Boolean(muscleMeta) && (
+                <Text
+                  variant="bodySmall"
+                  color="secondary"
+                  numberOfLines={1}
+                  style={styles.muscleMetaText}
+                >
+                  {muscleMeta}
                 </Text>
-              </View>
-            )}
-          </View>
+              )}
+
+              {isSecondary && (
+                <View style={styles.secondaryBadge}>
+                  <Text numberOfLines={1} style={styles.secondaryBadgeText}>
+                    secundário
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
         </View>
       </Pressable>
     );
   };
+
+  const renderFilterPill = ({
+    label,
+    active,
+    a11yLabel,
+    clearA11yLabel,
+    onOpen,
+    onClear,
+  }: {
+    label: string;
+    active: boolean;
+    a11yLabel: string;
+    clearA11yLabel: string;
+    onOpen: () => void;
+    onClear: () => void;
+  }) => (
+    <View
+      style={[
+        styles.filterBtn,
+        active ? styles.filterBtnActive : styles.filterBtnInactive,
+      ]}
+    >
+      <Pressable
+        onPress={onOpen}
+        style={styles.filterBtnTrigger}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={a11yLabel}
+      >
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[
+            styles.filterBtnText,
+            active ? styles.filterBtnTextActive : styles.filterBtnTextInactive,
+          ]}
+        >
+          {label}
+        </Text>
+
+        {!active && (
+          <ChevronDown
+            size={16}
+            color={colors.onSurfaceVariant}
+            strokeWidth={2}
+          />
+        )}
+      </Pressable>
+
+      {active && (
+        <Pressable
+          onPress={onClear}
+          hitSlop={{ top: 12, bottom: 12, left: 8, right: 10 }}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={clearA11yLabel}
+          style={styles.filterChipClear}
+        >
+          <X size={15} color={colors.primary} strokeWidth={2.4} />
+        </Pressable>
+      )}
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -337,8 +469,8 @@ export const LibraryScreen: React.FC = () => {
         subtitle={
           <Text variant="bodySmall" color="secondary" tabular style={styles.headerSubtitle}>
             {hasActiveFilters
-              ? `${totalFilteredCount} ${totalFilteredCount === 1 ? 'encontrado' : 'encontrados'}`
-              : `${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`}
+              ? `${formatCount(totalFilteredCount)} ${totalFilteredCount === 1 ? 'encontrado' : 'encontrados'}`
+              : `${formatCount(exercises.length)} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`}
           </Text>
         }
         rightAction={
@@ -362,6 +494,7 @@ export const LibraryScreen: React.FC = () => {
       />
 
       {/* 2. CAMPO DE BUSCA COM TOUCH TARGET >= 48dp */}
+      <View style={styles.bodyWrapper}>
       <View style={styles.searchContainer}>
         <View style={styles.searchBar}>
           <View style={styles.searchIconWrapper}>
@@ -374,6 +507,7 @@ export const LibraryScreen: React.FC = () => {
             placeholderTextColor={colors.textMuted}
             value={searchText}
             onChangeText={setSearchText}
+            maxLength={80}
             autoCorrect={false}
             autoCapitalize="none"
             returnKeyType="search"
@@ -399,99 +533,35 @@ export const LibraryScreen: React.FC = () => {
 
       {/* 3. BOTÕES DE FILTRO SIMÉTRICOS COM LIMPEZA INDIVIDUAL RÁPIDA (minHeight: 48) */}
       <View style={styles.filterBar}>
-        <Pressable
-          onPress={() => {
+        {renderFilterPill({
+          label: isMuscleActive && selectedMuscle ? selectedMuscle : 'Músculo: Todos',
+          active: isMuscleActive,
+          a11yLabel: `Filtrar por músculo, atualmente ${selectedMuscle || 'Todos'}`,
+          clearA11yLabel: 'Remover filtro de músculo',
+          onOpen: () => {
             triggerHaptic('light');
             setMusclePickerVisible(true);
-          }}
-          style={[
-            styles.filterBtn,
-            isMuscleActive ? styles.filterBtnActive : styles.filterBtnInactive,
-          ]}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={`Filtrar por músculo, atualmente ${selectedMuscle || 'Todos'}`}
-        >
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.filterBtnText,
-              isMuscleActive ? styles.filterBtnTextActive : styles.filterBtnTextInactive,
-            ]}
-          >
-            {isMuscleActive ? `Músculo: ${selectedMuscle}` : 'Músculo: Todos'}
-          </Text>
+          },
+          onClear: () => {
+            triggerHaptic('light');
+            setSelectedMuscle(null);
+          },
+        })}
 
-          {isMuscleActive ? (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                triggerHaptic('light');
-                setSelectedMuscle(null);
-              }}
-              hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Remover filtro de músculo"
-              style={styles.filterChipClear}
-            >
-              <X size={15} color={colors.primary} strokeWidth={2.4} />
-            </Pressable>
-          ) : (
-            <ChevronDown
-              size={16}
-              color={isMuscleActive ? colors.primary : colors.onSurfaceVariant}
-              strokeWidth={2}
-            />
-          )}
-        </Pressable>
-
-        <Pressable
-          onPress={() => {
+        {renderFilterPill({
+          label: isEquipActive && selectedEquipment ? selectedEquipment : 'Equipamento: Todos',
+          active: isEquipActive,
+          a11yLabel: `Filtrar por equipamento, atualmente ${selectedEquipment || 'Todos'}`,
+          clearA11yLabel: 'Remover filtro de equipamento',
+          onOpen: () => {
             triggerHaptic('light');
             setEquipmentPickerVisible(true);
-          }}
-          style={[
-            styles.filterBtn,
-            isEquipActive ? styles.filterBtnActive : styles.filterBtnInactive,
-          ]}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={`Filtrar por equipamento, atualmente ${selectedEquipment || 'Todos'}`}
-        >
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.filterBtnText,
-              isEquipActive ? styles.filterBtnTextActive : styles.filterBtnTextInactive,
-            ]}
-          >
-            {isEquipActive ? `Equipamento: ${selectedEquipment}` : 'Equipamento: Todos'}
-          </Text>
-
-          {isEquipActive ? (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                triggerHaptic('light');
-                setSelectedEquipment(null);
-              }}
-              hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Remover filtro de equipamento"
-              style={styles.filterChipClear}
-            >
-              <X size={15} color={colors.primary} strokeWidth={2.4} />
-            </Pressable>
-          ) : (
-            <ChevronDown
-              size={16}
-              color={isEquipActive ? colors.primary : colors.onSurfaceVariant}
-              strokeWidth={2}
-            />
-          )}
-        </Pressable>
+          },
+          onClear: () => {
+            triggerHaptic('light');
+            setSelectedEquipment(null);
+          },
+        })}
 
         {(isMuscleActive || isEquipActive) && (
           <Pressable
@@ -507,7 +577,7 @@ export const LibraryScreen: React.FC = () => {
         )}
       </View>
 
-      {/* 4. CONTEÚDO PRINCIPAL (LISTA FLASHLIST, ESQUELETO OU BUSCA VAZIA) */}
+      {/* 4. CONTEÚDO PRINCIPAL (LISTA FLASHLIST, ERRO, ESQUELETO OU BUSCA VAZIA) */}
       <View style={styles.listContainer}>
         {isLoading ? (
           <View style={styles.skeletonContainer}>
@@ -522,6 +592,35 @@ export const LibraryScreen: React.FC = () => {
               </View>
             ))}
           </View>
+        ) : loadError ? (
+          <ScrollView
+            contentContainerStyle={[
+              styles.emptyContainer,
+              { paddingBottom: insets.bottom + spacing.tabBarHeight + spacing.xl },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.errorIconBox}>
+              <AlertCircle size={32} color={colors.error} strokeWidth={1.75} />
+            </View>
+            <Text variant="headline" style={styles.emptyTitle}>
+              Erro ao carregar biblioteca
+            </Text>
+            <Text variant="bodyMedium" color="secondary" style={styles.emptySubtitle}>
+              {loadError}
+            </Text>
+            <View style={styles.emptyActions}>
+              <Button
+                title="Tentar novamente"
+                variant="primary"
+                onPress={() => {
+                  setIsLoading(true);
+                  loadExercises();
+                }}
+                style={styles.emptyPrimaryButton}
+              />
+            </View>
+          </ScrollView>
         ) : flatListItems.length === 0 ? (
           (() => {
             const isLibraryEmpty = exercises.length === 0;
@@ -553,7 +652,14 @@ export const LibraryScreen: React.FC = () => {
             }
 
             return (
-              <View style={styles.emptyContainer}>
+              <ScrollView
+                contentContainerStyle={[
+                  styles.emptyContainer,
+                  { paddingBottom: insets.bottom + spacing.tabBarHeight + spacing.xl + (__DEV__ ? spacing.xl : 0) },
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
                 <EmptySearchIllustration size={144} style={styles.emptyIllustration} />
                 <Text variant="headline" style={styles.emptyTitle}>
                   {emptyTitle}
@@ -561,7 +667,6 @@ export const LibraryScreen: React.FC = () => {
                 <Text
                   variant="bodyMedium"
                   color="secondary"
-                  numberOfLines={2}
                   style={styles.emptySubtitle}
                 >
                   {emptyDescription}
@@ -585,7 +690,7 @@ export const LibraryScreen: React.FC = () => {
                     />
                   )}
                 </View>
-              </View>
+              </ScrollView>
             );
           })()
         ) : (
@@ -597,11 +702,12 @@ export const LibraryScreen: React.FC = () => {
             keyboardDismissMode="on-drag"
             contentContainerStyle={[
               styles.flashListContent,
-              { paddingBottom: insets.bottom + spacing.tabBarHeight + spacing.xl },
+              { paddingBottom: insets.bottom + spacing.tabBarHeight + spacing.xl + (__DEV__ ? spacing.xl : 0) },
             ]}
             showsVerticalScrollIndicator={false}
           />
         )}
+      </View>
       </View>
 
       {/* MODAIS DE FILTRO */}
@@ -624,6 +730,23 @@ export const LibraryScreen: React.FC = () => {
         }}
         onClose={() => setEquipmentPickerVisible(false)}
       />
+
+      {__DEV__ && (
+        <>
+          <Toast
+            visible={devToastVisible}
+            message={devToastMessage}
+            type="info"
+            onDismiss={() => setDevToastVisible(false)}
+          />
+          <BreakUIToggle
+            value={devFixtureMode}
+            onChange={handleChangeDevFixture}
+            includeLive={true}
+            bottomOffset={Math.max(insets.bottom, 6) + 4}
+          />
+        </>
+      )}
     </SafeAreaView>
   );
 };
@@ -632,6 +755,12 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background, // #1A1715
+  },
+  bodyWrapper: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   headerSubtitle: {
     fontSize: 14,
@@ -680,6 +809,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: typography.bodyMedium.fontFamily,
     fontSize: 15,
     color: colors.onSurface,
@@ -704,12 +834,22 @@ const styles = StyleSheet.create({
   },
   filterBtn: {
     flex: 1,
+    minWidth: 0,
     minHeight: spacing.touchTargetMin, // 48px
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 8,
     borderRadius: radii.pill,
+  },
+  filterBtnTrigger: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: spacing.touchTargetMin,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   filterBtnInactive: {
     backgroundColor: colors.surfaceContainer,
@@ -724,6 +864,7 @@ const styles = StyleSheet.create({
   filterBtnText: {
     fontSize: 13,
     flexShrink: 1,
+    minWidth: 0,
     marginRight: 4,
   },
   filterBtnTextInactive: {
@@ -737,10 +878,12 @@ const styles = StyleSheet.create({
     color: colors.primary, // #FF7A59
   },
   filterChipClear: {
-    width: 24,
-    height: 24,
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+    marginLeft: 2,
   },
   clearFilterBtn: {
     minHeight: spacing.touchTargetMin, // 48px
@@ -751,6 +894,7 @@ const styles = StyleSheet.create({
     borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   clearFilterText: {
     fontSize: 13,
@@ -799,6 +943,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceContainerHigh, // #2D2925
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cardContent: {
     flex: 1,
@@ -814,6 +959,7 @@ const styles = StyleSheet.create({
   },
   exerciseName: {
     flex: 1,
+    minWidth: 0,
     fontSize: 15,
     lineHeight: 20,
     fontFamily: typography.headline.fontFamily,
@@ -826,6 +972,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     flexShrink: 0,
+    maxWidth: '52%',
   },
   prBadge: {
     flexDirection: 'row',
@@ -837,6 +984,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 7,
     paddingVertical: 2,
+    flexShrink: 1,
+    minWidth: 0,
   },
   prValue: {
     fontSize: 12,
@@ -844,6 +993,10 @@ const styles = StyleSheet.create({
     fontFamily: typography.headline.fontFamily,
     fontWeight: '700',
     color: colors.pr, // #FFC46B âmbar sagrado
+    flexShrink: 1,
+  },
+  rtlFlip: {
+    transform: [{ scaleX: -1 }],
   },
   cardMetaRow: {
     flexDirection: 'row',
@@ -859,7 +1012,9 @@ const styles = StyleSheet.create({
     marginRight: 6,
     borderWidth: 1,
     borderColor: colors.outlineVariant, // #3A3531
-    flexShrink: 0,
+    flexShrink: 1,
+    maxWidth: '48%',
+    minWidth: 0,
   },
   equipmentPillText: {
     fontSize: 11,
@@ -872,6 +1027,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     flexShrink: 1,
+    minWidth: 0,
     marginRight: 6,
   },
   secondaryBadge: {
@@ -891,11 +1047,20 @@ const styles = StyleSheet.create({
     color: colors.onSurfaceVariant,
   },
   emptyContainer: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.xl,
+  },
+  errorIconBox: {
+    width: 64,
+    height: 64,
+    borderRadius: radii.pill,
+    backgroundColor: colors.errorContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.md,
   },
   emptyIllustration: {
     marginBottom: spacing.lg,

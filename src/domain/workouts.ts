@@ -4,6 +4,9 @@
  */
 
 import { normalizeSearchText } from './search';
+import { formatDurationMinutes } from './duration';
+
+const ptBrNumberFormatter = new Intl.NumberFormat('pt-BR');
 
 /**
  * Formata o tempo relativo da última sessão concluída.
@@ -97,8 +100,9 @@ export function formatExerciseCardItem(name: string, warmupCount: number, otherC
  * Ex: "18 séries · ~45 min"
  */
 export function formatWorkoutSummary(totalSets: number, estimatedDurationMin: number): string {
-  const setsLabel = `${totalSets} ${totalSets === 1 ? 'série' : 'séries'}`;
-  return `${setsLabel} · ~${estimatedDurationMin} min`;
+  const safeSets = Number.isFinite(totalSets) ? totalSets : 0;
+  const setsLabel = `${ptBrNumberFormatter.format(safeSets)} ${safeSets === 1 ? 'série' : 'séries'}`;
+  return `${setsLabel} · ~${formatDurationMinutes(estimatedDurationMin)}`;
 }
 
 export interface GroupSplitSuggestion {
