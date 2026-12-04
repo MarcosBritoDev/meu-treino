@@ -12,9 +12,6 @@ import {
 import Animated, {
   css,
   cubicBezier,
-  Easing,
-  LinearTransition,
-  ReduceMotion,
   useReducedMotion,
 } from 'react-native-reanimated';
 import {
@@ -38,11 +35,7 @@ import { fontFamilies } from '../theme';
 import { triggerHaptic } from './haptics';
 
 const PRESS_DURATION = '120ms';
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
-const FOOTER_LAYOUT = LinearTransition.duration(200)
-  .easing(EASE_OUT)
-  .reduceMotion(ReduceMotion.System);
 
 export interface ExerciseCardProps {
   index: number;
@@ -291,30 +284,52 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
               triggerHaptic('light');
               onCycleRest?.(exercise.id);
             }}
-            style={({ pressed }) => [
-              styles.restBadgeBtn,
-              pressed && { opacity: 0.75 },
-            ]}
             hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            pressRetentionOffset={16}
             accessibilityRole="button"
             accessibilityLabel={`Descanso ${formatRestShort(restSeconds)}. Tocar para alternar.`}
           >
-            <Clock size={13} color="#FF7A59" strokeWidth={2.2} />
-            <Text style={styles.restBadgeText}>{formatRestShort(restSeconds)}</Text>
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.restBadgeBtn,
+                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.pressed
+                    : pressStyles.idle,
+                ]}
+              >
+                <Clock size={13} color="#FF7A59" strokeWidth={2.2} />
+                <Text style={styles.restBadgeText}>{formatRestShort(restSeconds)}</Text>
+              </Animated.View>
+            )}
           </Pressable>
 
           {/* Botão ••• no cabeçalho (para acessar opções mesmo minimizado) */}
           <Pressable
             onPress={handleOpenOptions}
-            style={({ pressed }) => [
-              styles.headerMoreBtn,
-              pressed && { opacity: 0.7 },
-            ]}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            pressRetentionOffset={16}
             accessibilityRole="button"
             accessibilityLabel={`Mais opções para ${exercise.name}`}
           >
-            <MoreHorizontal size={18} color="#8E8E93" />
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.headerMoreBtn,
+                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.pressed
+                    : pressStyles.idle,
+                ]}
+              >
+                <MoreHorizontal size={18} color="#8E8E93" />
+              </Animated.View>
+            )}
           </Pressable>
         </View>
       </View>
@@ -358,10 +373,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           />
 
           {/* RODAPÉ DO CARD: + Adicionar série, Substituir, Anilhas */}
-          <Animated.View
-            layout={reducedMotion || setsList.length > 25 ? undefined : FOOTER_LAYOUT}
-            style={styles.footerRow}
-          >
+          <View style={styles.footerRow}>
             <View style={[styles.footerActionsLeft, isNarrow && styles.footerActionsLeftNarrow]}>
               <Pressable
                 onPress={() => {
@@ -396,16 +408,27 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                   triggerHaptic('light');
                   onSwapExercise?.(exercise.id);
                 }}
-                style={({ pressed }) => [
-                  styles.footerActionBtn,
-                  pressed && { opacity: 0.7 },
-                ]}
                 hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                pressRetentionOffset={16}
                 accessibilityRole="button"
                 accessibilityLabel="Substituir exercício"
               >
-                <RefreshCw size={13} color="#8E8E93" strokeWidth={2} />
-                <Text style={styles.swapText}>Substituir</Text>
+                {({ pressed }) => (
+                  <Animated.View
+                    style={[
+                      styles.footerActionBtn,
+                      reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                      pressed
+                        ? reducedMotion
+                          ? pressStyles.pressedOpacityOnly
+                          : pressStyles.pressed
+                        : pressStyles.idle,
+                    ]}
+                  >
+                    <RefreshCw size={13} color="#8E8E93" strokeWidth={2} />
+                    <Text style={styles.swapText}>Substituir</Text>
+                  </Animated.View>
+                )}
               </Pressable>
 
               {Boolean(onOpenPlateCalculator) && (
@@ -414,20 +437,31 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                     triggerHaptic('light');
                     onOpenPlateCalculator?.(exercise.id);
                   }}
-                  style={({ pressed }) => [
-                    styles.footerActionBtn,
-                    pressed && { opacity: 0.7 },
-                  ]}
                   hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                  pressRetentionOffset={16}
                   accessibilityRole="button"
                   accessibilityLabel="Calculadora de anilhas"
                 >
-                  <Calculator size={13} color="#8E8E93" strokeWidth={2} />
-                  <Text style={styles.swapText}>Anilhas</Text>
+                  {({ pressed }) => (
+                    <Animated.View
+                      style={[
+                        styles.footerActionBtn,
+                        reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                        pressed
+                          ? reducedMotion
+                            ? pressStyles.pressedOpacityOnly
+                            : pressStyles.pressed
+                          : pressStyles.idle,
+                      ]}
+                    >
+                      <Calculator size={13} color="#8E8E93" strokeWidth={2} />
+                      <Text style={styles.swapText}>Anilhas</Text>
+                    </Animated.View>
+                  )}
                 </Pressable>
               )}
             </View>
-          </Animated.View>
+          </View>
         </>
       )}
 
@@ -594,10 +628,10 @@ const pressStyles = css.create({
   },
   pressed: {
     opacity: 0.85,
-    transform: [{ scale: 0.96 }],
+    transform: [{ scale: 0.97 }],
   },
   pressedOpacityOnly: {
-    opacity: 0.75,
+    opacity: 0.82,
     transform: [{ scale: 1 }],
   },
 });

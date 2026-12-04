@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -12,14 +12,17 @@ import {
 } from 'react-native';
 import { FlashList, FlashListRef } from '@shopify/flash-list';
 import Animated, {
+  cancelAnimation,
   css,
   cubicBezier,
   Easing,
   FadeIn,
-  FadeInDown,
-  LinearTransition,
   ReduceMotion,
+  useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import {
   Check,
@@ -66,20 +69,16 @@ import { triggerHaptic } from '../haptics';
 
 const PRESS_DURATION = '120ms';
 const CHECK_STATE_DURATION = '150ms';
-const ROW_STATE_DURATION = '180ms';
+const ROW_STATE_DURATION = '150ms';
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
 
-const ROW_ENTER = FadeInDown.duration(220)
+const ROW_ENTER = FadeIn.duration(150)
   .easing(EASE_OUT)
-  .withInitialValues({ opacity: 0, transform: [{ translateY: 8 }] })
   .reduceMotion(ReduceMotion.System);
-const ROW_ENTER_REDUCED = FadeIn.duration(160)
+const ROW_ENTER_REDUCED = FadeIn.duration(150)
   .easing(EASE_OUT)
   .reduceMotion(ReduceMotion.Never);
-const ROW_LAYOUT = LinearTransition.duration(200)
-  .easing(EASE_OUT)
-  .reduceMotion(ReduceMotion.System);
 
 const MICRO_PAUSE_INFO: Record<string, { title: string; body: string }> = {
   cluster: {
@@ -262,7 +261,6 @@ export function SetTable(p: SetTableProps) {
   const setKeyExtractor = useCallback((item: SetVM) => item.id, []);
 
   const rowEntering = isLargeList ? undefined : reducedMotion ? ROW_ENTER_REDUCED : ROW_ENTER;
-  const rowLayout = isLargeList || reducedMotion ? undefined : ROW_LAYOUT;
   const isNewRow = (setId: string) =>
     !isLargeList && hasMountedRef.current && !knownSetIdsRef.current.has(setId);
 
@@ -320,7 +318,6 @@ export function SetTable(p: SetTableProps) {
         <Animated.View
           key={set.id}
           entering={isNew ? rowEntering : undefined}
-          layout={rowLayout}
           style={s.previewRowWrap}
         >
           <Pressable
@@ -652,7 +649,6 @@ export function SetTable(p: SetTableProps) {
       <Animated.View
         key={set.id}
         entering={isNew ? rowEntering : undefined}
-        layout={rowLayout}
       >
         {rowNode}
       </Animated.View>
@@ -876,6 +872,55 @@ const SetRow = memo(function SetRow({
   const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const repsInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
 
+  const isPrActive = Boolean(set.isPr);
+  const prevPrRef = useRef<{ id: string; isPr: boolean }>({ id: set.id, isPr: isPrActive });
+  const prScaleSV = useSharedValue(1);
+  const prOpacitySV = useSharedValue(isPrActive ? 1 : 0);
+
+  useLayoutEffect(() => {
+    const prev = prevPrRef.current;
+    if (prev.id !== set.id) {
+      // Célula reciclada pela FlashList: sincroniza silenciosamente sem re-animar
+      prevPrRef.current = { id: set.id, isPr: isPrActive };
+      cancelAnimation(prScaleSV);
+      cancelAnimation(prOpacitySV);
+      prScaleSV.set(1);
+      prOpacitySV.set(isPrActive ? 1 : 0);
+      return;
+    }
+
+    if (!prev.isPr && isPrActive) {
+      cancelAnimation(prScaleSV);
+      cancelAnimation(prOpacitySV);
+      prOpacitySV.set(0);
+      prOpacitySV.set(withTiming(1, { duration: 150, easing: EASE_OUT }));
+      if (reducedMotion) {
+        prScaleSV.set(1);
+      } else {
+        prScaleSV.set(0.85);
+        prScaleSV.set(
+          withSpring(1, {
+            duration: 260,
+            dampingRatio: 0.75,
+            reduceMotion: ReduceMotion.System,
+          })
+        );
+      }
+    } else if (prev.isPr && !isPrActive) {
+      cancelAnimation(prScaleSV);
+      cancelAnimation(prOpacitySV);
+      prScaleSV.set(1);
+      prOpacitySV.set(0);
+    }
+
+    prevPrRef.current = { id: set.id, isPr: isPrActive };
+  }, [set.id, isPrActive, reducedMotion, prScaleSV, prOpacitySV]);
+
+  const prBadgeAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: prOpacitySV.get(),
+    transform: [{ scale: prScaleSV.get() }],
+  }));
+
   const resolvedActiveTechniqueSetId = activeTechniqueSetId ?? activeDockSetId ?? null;
   const hasActiveTechnique = resolvedActiveTechniqueSetId !== null;
   const isTechniqueActive = resolvedActiveTechniqueSetId === set.id;
@@ -993,12 +1038,10 @@ const SetRow = memo(function SetRow({
           style={[
             s.layerFill,
             layer.layerStyle,
-            reducedMotion ? pressStyles.transitionStateOpacity : pressStyles.transitionState,
+            pressStyles.transitionStateOpacity,
             layer.active
               ? pressStyles.stateVisible
-              : reducedMotion
-                ? pressStyles.stateHiddenOpacityOnly
-                : pressStyles.rowHighlightHidden,
+              : pressStyles.stateHiddenOpacityOnly,
           ]}
         />
       ))}
@@ -1067,7 +1110,7 @@ const SetRow = memo(function SetRow({
             </Text>
           </View>
         )}
-        {(Boolean(set.is_session_only) || Boolean(set.isPr)) && (
+        {(Boolean(set.is_session_only) || isPrActive) && (
           <View style={s.badgeSubRow}>
             {Boolean(set.is_session_only) && (
               <Text
@@ -1079,10 +1122,13 @@ const SetRow = memo(function SetRow({
                 Extra
               </Text>
             )}
-            {Boolean(set.isPr) && (
-              <View style={s.prDot} accessibilityLabel="Novo recorde">
+            {isPrActive && (
+              <Animated.View
+                style={[s.prDot, prBadgeAnimatedStyle]}
+                accessibilityLabel="Novo recorde"
+              >
                 <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
-              </View>
+              </Animated.View>
             )}
           </View>
         )}
@@ -1378,11 +1424,6 @@ const pressStyles = css.create({
     transitionDuration: CHECK_STATE_DURATION,
     transitionTimingFunction: EASE_OUT_CSS,
   },
-  transitionState: {
-    transitionProperty: ['opacity', 'transform'],
-    transitionDuration: ROW_STATE_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
   transitionStateOpacity: {
     transitionProperty: 'opacity',
     transitionDuration: ROW_STATE_DURATION,
@@ -1394,19 +1435,9 @@ const pressStyles = css.create({
   },
   stateVisible: {
     opacity: 1,
-    transform: [{ scale: 1 }],
   },
   stateHiddenOpacityOnly: {
     opacity: 0,
-    transform: [{ scale: 1 }],
-  },
-  rowHighlightHidden: {
-    opacity: 0,
-    transform: [{ scale: 0.985 }],
-  },
-  techniqueHidden: {
-    opacity: 0,
-    transform: [{ scale: 0.95 }],
   },
   pressed: {
     opacity: 0.85,

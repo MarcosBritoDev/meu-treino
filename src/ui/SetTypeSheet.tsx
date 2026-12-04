@@ -273,7 +273,7 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
     <Modal
       transparent
       visible={visible}
-      animationType="slide"
+      animationType={reducedMotion ? 'fade' : 'slide'}
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView

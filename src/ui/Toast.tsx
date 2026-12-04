@@ -1,12 +1,22 @@
-import React, { useEffect, useState } from 'react';
-import {
-  View,
-  StyleSheet,
-  Animated,
-} from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { CheckCircle2, AlertCircle, Info } from 'lucide-react-native';
 import { colors, radii, spacing } from '../theme';
 import { Text } from './Text';
+
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const ENTER_DURATION = 220;
+const EXIT_DURATION = 180;
+const ENTER_OFFSET_Y = 16;
 
 export type ToastType = 'success' | 'error' | 'info';
 
@@ -22,56 +32,65 @@ export const Toast: React.FC<ToastProps> = ({
   message,
   type = 'success',
   visible,
-  durationMs = 4000, // 4 segundos
+  durationMs = 4000,
   onDismiss,
 }) => {
-  const [fadeAnim] = useState(new Animated.Value(0));
-  const [translateY] = useState(new Animated.Value(20));
+  const reducedMotion = useReducedMotion();
+  const [mounted, setMounted] = useState(visible);
 
-  // Ref estável para onDismiss — evita loop infinito quando o pai
-  // passa uma arrow function inline (nova referência a cada render).
-  const onDismissRef = React.useRef(onDismiss);
+  const opacity = useSharedValue(0);
+  const translateY = useSharedValue(reducedMotion ? 0 : ENTER_OFFSET_Y);
+
+  // Ref estável para onDismiss — evita reiniciar o timer quando o pai passa arrow inline.
+  const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
   useEffect(() => {
     if (visible) {
-      Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      if (!mounted) {
+        setMounted(true);
+        return;
+      }
+      cancelAnimation(opacity);
+      cancelAnimation(translateY);
+
+      opacity.set(withTiming(1, { duration: ENTER_DURATION, easing: EASE_OUT }));
+      if (reducedMotion) {
+        translateY.set(0);
+      } else {
+        translateY.set(withTiming(0, { duration: ENTER_DURATION, easing: EASE_OUT }));
+      }
 
       const timer = setTimeout(() => {
-        Animated.parallel([
-          Animated.timing(fadeAnim, {
-            toValue: 0,
-            duration: 200,
-            useNativeDriver: true,
-          }),
-          Animated.timing(translateY, {
-            toValue: 20,
-            duration: 200,
-            useNativeDriver: true,
-          }),
-        ]).start(() => onDismissRef.current());
+        onDismissRef.current();
       }, durationMs);
 
       return () => clearTimeout(timer);
-    } else {
-      fadeAnim.setValue(0);
-      translateY.setValue(20);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, durationMs, fadeAnim, translateY]);
 
-  if (!visible) return null;
+    if (mounted) {
+      cancelAnimation(opacity);
+      cancelAnimation(translateY);
+
+      opacity.set(
+        withTiming(0, { duration: EXIT_DURATION, easing: EASE_OUT }, (finished) => {
+          if (finished) {
+            scheduleOnRN(setMounted, false);
+          }
+        })
+      );
+      if (!reducedMotion) {
+        translateY.set(withTiming(ENTER_OFFSET_Y, { duration: EXIT_DURATION, easing: EASE_OUT }));
+      }
+    }
+  }, [visible, message, durationMs, reducedMotion, mounted, opacity, translateY]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+    transform: [{ translateY: translateY.get() }],
+  }));
+
+  if (!mounted) return null;
 
   const IconComponent =
     type === 'success'
@@ -89,13 +108,8 @@ export const Toast: React.FC<ToastProps> = ({
 
   return (
     <Animated.View
-      style={[
-        styles.container,
-        {
-          opacity: fadeAnim,
-          transform: [{ translateY }],
-        },
-      ]}
+      pointerEvents="none"
+      style={[styles.container, animatedStyle]}
       accessible={true}
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"

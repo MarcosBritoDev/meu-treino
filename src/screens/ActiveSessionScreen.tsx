@@ -6,10 +6,24 @@ import {
   TextInput,
   Modal,
   Keyboard,
+  KeyboardAvoidingView,
   Platform,
   useWindowDimensions,
 } from 'react-native';
 import { FlashList, FlashListRef } from '@shopify/flash-list';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  cancelAnimation,
+  css,
+  cubicBezier,
+  interpolateColor,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -168,6 +182,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
+  const reducedMotion = useReducedMotion();
 
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteParams>();
@@ -239,6 +254,8 @@ export const ActiveSessionScreen: React.FC = () => {
   const keyboardHeightRef = useRef<number>(0);
   const focusedInputRef = useRef<{ exerciseId: string; setId: string; node: any } | null>(null);
   const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasHydratedProgressRef = useRef(false);
+  const pendingInitialProgressSnapRef = useRef(false);
 
   const setActiveTechniqueSetId = useCallback(
     (
@@ -340,6 +357,10 @@ export const ActiveSessionScreen: React.FC = () => {
       setActiveTechniqueSetIdState(null);
       setTechniqueDockModeState('sheet');
       setRefExerciseNamesMap(fixture.refExerciseNames ?? {});
+      if (!hasHydratedProgressRef.current) {
+        hasHydratedProgressRef.current = true;
+        pendingInitialProgressSnapRef.current = true;
+      }
       setExercises(fixture.exercises);
       const nextExpanded: Record<string, boolean> = {};
       fixture.exercises.forEach((item) => {
@@ -585,6 +606,10 @@ export const ActiveSessionScreen: React.FC = () => {
         });
       }
 
+      if (!hasHydratedProgressRef.current) {
+        hasHydratedProgressRef.current = true;
+        pendingInitialProgressSnapRef.current = true;
+      }
       setExercises(items);
 
       // Mapeia nomes de exercícios referenciados em % de 1RM
@@ -677,6 +702,11 @@ export const ActiveSessionScreen: React.FC = () => {
       console.warn('Erro ao carregar sessão ativa:', err);
     }
   }, [sessionId, unit, devFixtureMode]);
+
+  useEffect(() => {
+    hasHydratedProgressRef.current = false;
+    pendingInitialProgressSnapRef.current = false;
+  }, [sessionId, devFixtureMode]);
 
   useEffect(() => {
     loadSession();
@@ -882,10 +912,8 @@ export const ActiveSessionScreen: React.FC = () => {
       );
 
       // Haptic de confirmação ('success') já disparado sincronamente no toque em SetTable
-      if (isPrW || isPrV) {
-        setToastMessage(`Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`);
-        setToastVisible(true);
-      }
+      const hasPR = isPrW || isPrV;
+      const prSummary = `Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`;
 
       setExercises((prev) =>
         prev.map((ex) =>
@@ -915,11 +943,15 @@ export const ActiveSessionScreen: React.FC = () => {
           : null;
 
       if (nextSet && nextSet.type === 'drop') {
-        // Se a próxima série for drop: NÃO inicia o cronômetro, zera descanso ativo e exibe toast
+        // Se a próxima série for drop: NÃO inicia o cronômetro, zera descanso ativo e exibe toast único
         setRestActive(false);
         setRestRemaining(0);
         setRestTotalSeconds(0);
-        setToastMessage('Sem descanso! Reduza a carga para o Drop');
+        setToastMessage(
+          hasPR
+            ? 'Novo recorde! Sem descanso — reduza a carga para o Drop'
+            : 'Sem descanso! Reduza a carga para o Drop'
+        );
         setToastVisible(true);
       } else {
         // Verifica se faz parte de um par Bi-set ou SuperSet e se deve pular o descanso
@@ -937,11 +969,15 @@ export const ActiveSessionScreen: React.FC = () => {
         );
 
         if (pairSkip.skip) {
-          // Se for Exercício A com série correspondente em B: NÃO dispara descanso, zera timer ativo e exibe toast claro
+          // Se for Exercício A com série correspondente em B: NÃO dispara descanso, zera timer ativo e exibe toast único
           setRestActive(false);
           setRestRemaining(0);
           setRestTotalSeconds(0);
-          setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
+          setToastMessage(
+            hasPR
+              ? `Novo recorde! Sem descanso — vá para ${pairSkip.nextExerciseName}`
+              : `Sem descanso! Vá para ${pairSkip.nextExerciseName}`
+          );
           setToastVisible(true);
 
           // Expande o Exercício B para facilitar a transição imediata do par
@@ -954,6 +990,10 @@ export const ActiveSessionScreen: React.FC = () => {
             }));
           }
         } else {
+          if (hasPR) {
+            setToastMessage(prSummary);
+            setToastVisible(true);
+          }
           const restTime = setItem.restS ?? exercise.restS ?? defaultRestFor(setItem.type);
           if (autoRestTimer && restTime > 0) {
             startRestTimer(restTime, 'Descanso', 15, setItem.id);
@@ -1596,14 +1636,14 @@ export const ActiveSessionScreen: React.FC = () => {
     setActiveTechniqueSetId(null);
     setTechniqueDockMode('sheet');
 
+    const dockSummary = stoppedByMin
+      ? `Myo-Reps encerrado (${totalReps} reps)`
+      : `Série salva (${totalReps} reps)`;
     if (stoppedByMin) {
-      setToastMessage(`Myo-Reps encerrado (${totalReps} reps)`);
       triggerHaptic('warning');
     } else {
-      setToastMessage(`Série salva (${totalReps} reps)`);
       triggerHaptic('success');
     }
-    setToastVisible(true);
 
     // Descanso longo normal respeitando Drop e Bi-set/SuperSet
     const setIdx = exercise.sets.findIndex((s) => s.id === setId);
@@ -1617,7 +1657,7 @@ export const ActiveSessionScreen: React.FC = () => {
       setRestRemaining(0);
       setRestTotalSeconds(0);
       setRestTriggeredBySetId(null);
-      setToastMessage('Sem descanso! Reduza a carga para o Drop');
+      setToastMessage(`${dockSummary} · Sem descanso! Reduza a carga para o Drop`);
       setToastVisible(true);
     } else {
       const currentExIdx = exercises.findIndex((e) => e.id === exercise.id);
@@ -1638,7 +1678,7 @@ export const ActiveSessionScreen: React.FC = () => {
         setRestRemaining(0);
         setRestTotalSeconds(0);
         setRestTriggeredBySetId(null);
-        setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
+        setToastMessage(`${dockSummary} · Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
         setToastVisible(true);
 
         if (currentExIdx >= 0 && currentExIdx < exercises.length - 1) {
@@ -1650,6 +1690,8 @@ export const ActiveSessionScreen: React.FC = () => {
           }));
         }
       } else {
+        setToastMessage(dockSummary);
+        setToastVisible(true);
         const restTime =
           targetSet.restS ?? exercise.restS ?? defaultRestFor(targetSet.type);
         if (autoRestTimer && restTime > 0) {
@@ -2461,14 +2503,14 @@ export const ActiveSessionScreen: React.FC = () => {
       try {
         flashListRef.current?.scrollToIndex({
           index: exIdx,
-          animated: true,
+          animated: !reducedMotion,
           viewPosition: viewRatio,
         });
       } catch {
         const y = exLayout?.y ?? 0;
         flashListRef.current?.scrollToOffset({
           offset: Math.max(0, y + setIdx * 58 - 40),
-          animated: true,
+          animated: !reducedMotion,
         });
       }
       pendingScrollSetIdRef.current = null;
@@ -2483,6 +2525,7 @@ export const ActiveSessionScreen: React.FC = () => {
     windowHeight,
     sheetMaxHeightOverride,
     layoutTick,
+    reducedMotion,
   ]);
 
   // Volume total vivo da sessão (recalculado automaticamente a partir da fonte de verdade)
@@ -2553,13 +2596,13 @@ export const ActiveSessionScreen: React.FC = () => {
             const delta = inputBottom - safeBottomY + 12;
             flashListRef.current?.scrollToOffset({
               offset: Math.max(0, currentScrollYRef.current + delta),
-              animated: true,
+              animated: !reducedMotion,
             });
           } else if (y < safeTopY) {
             const delta = safeTopY - y + 12;
             flashListRef.current?.scrollToOffset({
               offset: Math.max(0, currentScrollYRef.current - delta),
-              animated: true,
+              animated: !reducedMotion,
             });
           }
         });
@@ -2567,7 +2610,7 @@ export const ActiveSessionScreen: React.FC = () => {
         try {
           flashListRef.current?.scrollToIndex({
             index: exIdx,
-            animated: true,
+            animated: !reducedMotion,
             viewPosition: 0.25,
           });
         } catch {}
@@ -2583,6 +2626,7 @@ export const ActiveSessionScreen: React.FC = () => {
       insets.bottom,
       insets.top,
       windowHeight,
+      reducedMotion,
     ]
   );
 
@@ -2682,8 +2726,58 @@ export const ActiveSessionScreen: React.FC = () => {
     [refExerciseNamesMap]
   );
 
-  // Progressão fina coral
+  // Progressão fina coral (animada via scaleX na UI thread)
   const progressRatio = exercises.length > 0 ? completedExercisesCount / exercises.length : 0;
+  const progressSV = useSharedValue(progressRatio);
+
+  useEffect(() => {
+    cancelAnimation(progressSV);
+    if (pendingInitialProgressSnapRef.current) {
+      pendingInitialProgressSnapRef.current = false;
+      progressSV.set(progressRatio);
+      return;
+    }
+    progressSV.set(
+      withTiming(progressRatio, {
+        duration: 220,
+        easing: EASE_OUT,
+        reduceMotion: ReduceMotion.System,
+      })
+    );
+  }, [progressRatio, progressSV]);
+
+  const progressBarAnimatedStyle = useAnimatedStyle(() => {
+    const p = Math.min(1, Math.max(0, progressSV.get()));
+    return {
+      opacity: 1,
+      transform: [{ scaleX: p }],
+    };
+  });
+
+  // Transição sutil do estado pausado no timer pill
+  const pausedProgressSV = useSharedValue(isPaused ? 1 : 0);
+
+  useEffect(() => {
+    cancelAnimation(pausedProgressSV);
+    pausedProgressSV.set(
+      withTiming(isPaused ? 1 : 0, {
+        duration: 160,
+        easing: EASE_OUT,
+      })
+    );
+  }, [isPaused, pausedProgressSV]);
+
+  const pausedPillAnimatedStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(
+      pausedProgressSV.get(),
+      [0, 1],
+      ['rgba(255, 122, 89, 0)', 'rgba(255, 122, 89, 0.35)']
+    ),
+  }));
+
+  const pausedTimerTextAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: 1 - pausedProgressSV.get() * 0.28,
+  }));
 
   const listHeaderElement = useMemo(
     () => (
@@ -2705,12 +2799,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
           {/* Barra de progresso fina coral */}
           <View style={styles.progressBarTrack}>
-            <View
-              style={[
-                styles.progressBarFill,
-                { width: `${Math.round(progressRatio * 100)}%` },
-              ]}
-            />
+            <Animated.View style={[styles.progressBarFill, progressBarAnimatedStyle]} />
           </View>
 
           <Pressable
@@ -2719,23 +2808,39 @@ export const ActiveSessionScreen: React.FC = () => {
               setSessionNoteInput(sessionNote);
               setSessionNoteModalVisible(true);
             }}
-            style={styles.addNotesRow}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            pressRetentionOffset={16}
             accessibilityRole="button"
             accessibilityLabel="Anotações gerais do treino"
           >
-            <View style={styles.addNotesIconWrap}>
-              <Edit3 size={14} color={sessionNote ? '#B7ADA3' : '#7D746B'} strokeWidth={2} />
-            </View>
-            <Text
-              style={[
-                styles.addNotesText,
-                !sessionNote && styles.addNotesPlaceholder,
-              ]}
-              numberOfLines={2}
-            >
-              {sessionNote ? sessionNote : 'Adicionar notas aqui...'}
-            </Text>
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.addNotesRow,
+                  reducedMotion
+                    ? pressStyles.transitionOpacity
+                    : pressStyles.transitionRowPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.rowPressedHighlight
+                    : pressStyles.rowIdle,
+                ]}
+              >
+                <View style={styles.addNotesIconWrap}>
+                  <Edit3 size={14} color={sessionNote ? '#B7ADA3' : '#7D746B'} strokeWidth={2} />
+                </View>
+                <Text
+                  style={[
+                    styles.addNotesText,
+                    !sessionNote && styles.addNotesPlaceholder,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {sessionNote ? sessionNote : 'Adicionar notas aqui...'}
+                </Text>
+              </Animated.View>
+            )}
           </Pressable>
         </View>
 
@@ -2749,8 +2854,9 @@ export const ActiveSessionScreen: React.FC = () => {
       groupName,
       completedExercisesCount,
       exercises.length,
-      progressRatio,
+      progressBarAnimatedStyle,
       sessionNote,
+      reducedMotion,
     ]
   );
 
@@ -2765,40 +2871,95 @@ export const ActiveSessionScreen: React.FC = () => {
             triggerHaptic('light');
             startRestTimer(defaultRestS || 90);
           }}
-          style={[styles.topToolButton, isNarrow && styles.topToolButtonNarrow]}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          pressRetentionOffset={16}
           accessibilityRole="button"
           accessibilityLabel="Iniciar descanso manual"
         >
-          <Timer size={18} color="#B7ADA3" strokeWidth={2} />
-          <Text numberOfLines={1} style={styles.topToolLabel}>Descanso</Text>
+          {({ pressed }) => (
+            <Animated.View
+              style={[
+                styles.topToolButton,
+                isNarrow && styles.topToolButtonNarrow,
+                reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                pressed
+                  ? reducedMotion
+                    ? pressStyles.pressedOpacityOnly
+                    : pressStyles.pressed
+                  : pressStyles.idle,
+              ]}
+            >
+              <Timer size={18} color="#B7ADA3" strokeWidth={2} />
+              <Text numberOfLines={1} style={styles.topToolLabel}>Descanso</Text>
+            </Animated.View>
+          )}
         </Pressable>
 
         {/* Direita: Pílula de Tempo + Botão Finalizar Coral com separação segura */}
         <View style={[styles.topBarRightControls, isNarrow && styles.topBarRightControlsNarrow]}>
           <Pressable
             onPress={handleTogglePause}
-            style={[styles.liveTimerPill, isNarrow && styles.liveTimerPillNarrow]}
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            pressRetentionOffset={16}
             accessibilityRole="button"
             accessibilityLabel={isPaused ? 'Retomar treino' : 'Pausar treino'}
           >
-            {isPaused ? (
-              <Play size={13} color="#FF7A59" fill="#FF7A59" />
-            ) : (
-              <Pause size={13} color="#F5EFE8" strokeWidth={2.4} />
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.pressed
+                    : pressStyles.idle,
+                ]}
+              >
+                <Animated.View
+                  style={[
+                    styles.liveTimerPill,
+                    isNarrow && styles.liveTimerPillNarrow,
+                    pausedPillAnimatedStyle,
+                  ]}
+                >
+                  {isPaused ? (
+                    <Play size={13} color="#FF7A59" fill="#FF7A59" />
+                  ) : (
+                    <Pause size={13} color="#F5EFE8" strokeWidth={2.4} />
+                  )}
+                  <Animated.View style={pausedTimerTextAnimatedStyle}>
+                    <Text numberOfLines={1} style={styles.liveTimerText}>
+                      {formattedTimer}
+                    </Text>
+                  </Animated.View>
+                </Animated.View>
+              </Animated.View>
             )}
-            <Text numberOfLines={1} style={styles.liveTimerText}>{formattedTimer}</Text>
           </Pressable>
 
           <Pressable
             onPress={() => setFinishModalVisible(true)}
-            style={[styles.finishCoralButton, isNarrow && styles.finishCoralButtonNarrow]}
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            pressRetentionOffset={16}
             accessibilityRole="button"
             accessibilityLabel="Finalizar treino"
           >
-            <Text numberOfLines={1} style={styles.finishCoralText}>Finalizar</Text>
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.finishCoralButton,
+                  isNarrow && styles.finishCoralButtonNarrow,
+                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.pressed
+                    : pressStyles.idle,
+                ]}
+              >
+                <Text numberOfLines={1} style={styles.finishCoralText}>Finalizar</Text>
+              </Animated.View>
+            )}
           </Pressable>
         </View>
       </View>
@@ -3001,17 +3162,30 @@ export const ActiveSessionScreen: React.FC = () => {
                   fromScreen: 'ActiveSession',
                 })
               }
-              style={({ pressed }) => [
-                styles.addExerciseFooterButton,
-                pressed && { opacity: 0.8, transform: [{ scale: 0.99 }] },
-              ]}
+              pressRetentionOffset={16}
               accessibilityRole="button"
               accessibilityLabel="Adicionar exercício a este treino"
             >
-              <Plus size={18} color="#FF7A59" strokeWidth={2.4} />
-              <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
-                Adicionar exercício
-              </Text>
+              {({ pressed }) => (
+                <Animated.View
+                  style={[
+                    styles.addExerciseFooterButton,
+                    reducedMotion
+                      ? pressStyles.transitionOpacity
+                      : pressStyles.transitionPress,
+                    pressed
+                      ? reducedMotion
+                        ? pressStyles.pressedOpacityOnly
+                        : pressStyles.widePressed
+                      : pressStyles.idle,
+                  ]}
+                >
+                  <Plus size={18} color="#FF7A59" strokeWidth={2.4} />
+                  <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
+                    Adicionar exercício
+                  </Text>
+                </Animated.View>
+              )}
             </Pressable>
           ) : null
         }
@@ -3019,6 +3193,22 @@ export const ActiveSessionScreen: React.FC = () => {
       </SafeAreaView>
 
       {/* 4. DOCK HÍBRIDO DA TÉCNICA OU RODAPÉ FIXO DE DESCANSO */}
+      <RestFooter
+        visible={restActive && !activeTechniqueEntry}
+        remainingS={restRemaining}
+        totalS={restTotalSeconds}
+        onAdjust={handleAdjustRest}
+        onSkip={() => {
+          triggerHaptic('light');
+          setRestActive(false);
+          setRestRemaining(0);
+          setRestTriggeredBySetId(null);
+        }}
+        bottomOffset={Math.max(insets.bottom, 12) + (__DEV__ ? 44 : 8)}
+        label={restLabel}
+        onHeightChange={setMeasuredRestHeight}
+      />
+
       {activeTechniqueEntry ? (
         <TechniqueDock
           set={{
@@ -3054,21 +3244,6 @@ export const ActiveSessionScreen: React.FC = () => {
               stoppedByMin
             );
           }}
-        />
-      ) : restActive ? (
-        <RestFooter
-          remainingS={restRemaining}
-          totalS={restTotalSeconds}
-          onAdjust={handleAdjustRest}
-          onSkip={() => {
-            triggerHaptic('light');
-            setRestActive(false);
-            setRestRemaining(0);
-            setRestTriggeredBySetId(null);
-          }}
-          bottomOffset={Math.max(insets.bottom, 12) + (__DEV__ ? 44 : 8)}
-          label={restLabel}
-          onHeightChange={setMeasuredRestHeight}
         />
       ) : null}
 
@@ -3196,149 +3371,41 @@ export const ActiveSessionScreen: React.FC = () => {
       />
 
       {/* MODAL PARA ADICIONAR / EDITAR ANOTAÇÕES GERAIS DO TREINO */}
-      <Modal
+      <NoteEditorModal
         visible={sessionNoteModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSessionNoteModalVisible(false)}
-      >
-        <View style={styles.numberModalOverlay}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setSessionNoteModalVisible(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Fechar anotações"
-          />
-          <View style={styles.noteModalContent}>
-            <Text variant="headline" style={styles.noteModalTitle}>
-              Anotações do treino
-            </Text>
-            <TextInput
-              style={styles.noteModalInput}
-              value={sessionNoteInput}
-              onChangeText={setSessionNoteInput}
-              placeholder="Como foi a sessão de hoje? Ex: Foco em sobrecarga, energia alta..."
-              placeholderTextColor="#7D746B"
-              multiline
-              maxLength={500}
-              autoFocus
-            />
-            <View style={styles.noteModalActions}>
-              <Button
-                title="Cancelar"
-                variant="secondary"
-                onPress={() => setSessionNoteModalVisible(false)}
-                style={{ flex: 1, height: 44, borderRadius: radii.pill }}
-              />
-              <Button
-                title="Salvar"
-                variant="primary"
-                onPress={handleSaveSessionNote}
-                style={{ flex: 1, height: 44, borderRadius: radii.pill }}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
+        title="Anotações do treino"
+        value={sessionNoteInput}
+        onChangeText={setSessionNoteInput}
+        placeholder="Como foi a sessão de hoje? Ex: Foco em sobrecarga, energia alta..."
+        closeAccessibilityLabel="Fechar anotações"
+        onClose={() => setSessionNoteModalVisible(false)}
+        onSave={handleSaveSessionNote}
+        reducedMotion={reducedMotion}
+      />
 
       {/* MODAL DE OPÇÕES DA SÉRIE (TOQUE LONGO NO NÚMERO) */}
-      <Modal
+      <SetMenuSheet
         visible={setMenuVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSetMenuVisible(false)}
-      >
-        <View style={styles.menuOverlay}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setSetMenuVisible(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Fechar opções"
-          />
-          <View style={styles.menuSheet}>
-            <Text variant="headline" style={styles.menuTitle}>
-              {selectedSetForMenu?.set.isWarmup
-                ? 'Série de aquecimento'
-                : `Série ${selectedSetForMenu?.set.index}`}
-            </Text>
-
-            <Pressable
-              onPress={handleToggleWarmup}
-              style={styles.menuOption}
-              accessibilityRole="button"
-              accessibilityLabel="Alternar série de aquecimento"
-            >
-              <Flame size={20} color="#FF7A59" strokeWidth={2} />
-              <Text variant="bodyLarge" style={styles.menuOptionText}>
-                {selectedSetForMenu?.set.isWarmup
-                  ? 'Desmarcar aquecimento'
-                  : 'Marcar como aquecimento'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={handleDeleteSet}
-              style={styles.menuOption}
-              accessibilityRole="button"
-              accessibilityLabel="Remover série"
-            >
-              <Trash2 size={20} color={colors.error} strokeWidth={2} />
-              <Text
-                variant="bodyLarge"
-                style={[styles.menuOptionText, { color: colors.error }]}
-              >
-                Remover série
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+        selectedSet={selectedSetForMenu?.set ?? null}
+        bottomInset={insets.bottom}
+        reducedMotion={reducedMotion}
+        onClose={() => setSetMenuVisible(false)}
+        onToggleWarmup={handleToggleWarmup}
+        onDeleteSet={handleDeleteSet}
+      />
 
       {/* MODAL PARA ADICIONAR / EDITAR NOTAS DO EXERCÍCIO */}
-      <Modal
+      <NoteEditorModal
         visible={noteModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setNoteModalVisible(false)}
-      >
-        <View style={styles.numberModalOverlay}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setNoteModalVisible(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Fechar notas"
-          />
-          <View style={styles.noteModalContent}>
-            <Text variant="headline" style={styles.noteModalTitle}>
-              Notas do exercício
-            </Text>
-            <TextInput
-              style={styles.noteModalInput}
-              value={noteModalValue}
-              onChangeText={setNoteModalValue}
-              placeholder="Ex: Banco a 30°, pegada pronada..."
-              placeholderTextColor="#7D746B"
-              multiline
-              maxLength={500}
-              autoFocus
-            />
-            <View style={styles.noteModalActions}>
-              <Button
-                title="Cancelar"
-                variant="secondary"
-                onPress={() => setNoteModalVisible(false)}
-                style={{ flex: 1, height: 44, borderRadius: radii.pill }}
-              />
-              <Button
-                title="Salvar"
-                variant="primary"
-                onPress={handleSaveNote}
-                style={{ flex: 1, height: 44, borderRadius: radii.pill }}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
+        title="Notas do exercício"
+        value={noteModalValue}
+        onChangeText={setNoteModalValue}
+        placeholder="Ex: Banco a 30°, pegada pronada..."
+        closeAccessibilityLabel="Fechar notas"
+        onClose={() => setNoteModalVisible(false)}
+        onSave={handleSaveNote}
+        reducedMotion={reducedMotion}
+      />
 
       {/* TOAST DE RECORDE */}
       <Toast
@@ -3358,6 +3425,435 @@ export const ActiveSessionScreen: React.FC = () => {
     </View>
   );
 };
+
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
+
+interface NoteEditorModalProps {
+  visible: boolean;
+  title: string;
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder: string;
+  closeAccessibilityLabel: string;
+  onClose: () => void;
+  onSave: () => void;
+  reducedMotion: boolean;
+}
+
+const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
+  visible,
+  title,
+  value,
+  onChangeText,
+  placeholder,
+  closeAccessibilityLabel,
+  onClose,
+  onSave,
+  reducedMotion,
+}) => {
+  const [mounted, setMounted] = useState(visible);
+  const wasVisibleRef = useRef(false);
+
+  const backdropOpacity = useSharedValue(visible ? 1 : 0);
+  const cardOpacity = useSharedValue(visible ? 1 : 0);
+  const cardScale = useSharedValue(visible || reducedMotion ? 1 : 0.95);
+
+  useEffect(() => {
+    if (visible) {
+      if (!mounted) {
+        setMounted(true);
+        return;
+      }
+      if (wasVisibleRef.current) return;
+      wasVisibleRef.current = true;
+
+      cancelAnimation(backdropOpacity);
+      cancelAnimation(cardOpacity);
+      cancelAnimation(cardScale);
+
+      backdropOpacity.set(0);
+      cardOpacity.set(0);
+      backdropOpacity.set(
+        withTiming(1, { duration: 200, easing: EASE_OUT })
+      );
+      cardOpacity.set(
+        withTiming(1, { duration: 200, easing: EASE_OUT })
+      );
+
+      if (reducedMotion) {
+        cardScale.set(1);
+      } else {
+        cardScale.set(0.95);
+        cardScale.set(
+          withTiming(1, { duration: 200, easing: EASE_OUT, reduceMotion: ReduceMotion.System })
+        );
+      }
+    } else {
+      wasVisibleRef.current = false;
+      if (mounted) {
+        cancelAnimation(backdropOpacity);
+        cancelAnimation(cardOpacity);
+        cancelAnimation(cardScale);
+
+        backdropOpacity.set(
+          withTiming(0, { duration: 150, easing: EASE_OUT })
+        );
+        cardOpacity.set(
+          withTiming(
+            0,
+            { duration: 150, easing: EASE_OUT },
+            (finished) => {
+              if (finished) {
+                scheduleOnRN(setMounted, false);
+              }
+            }
+          )
+        );
+        if (reducedMotion) {
+          cardScale.set(1);
+        } else {
+          cardScale.set(
+            withTiming(0.95, { duration: 150, easing: EASE_OUT, reduceMotion: ReduceMotion.System })
+          );
+        }
+      }
+    }
+  }, [visible, mounted, reducedMotion, backdropOpacity, cardOpacity, cardScale]);
+
+  const backdropAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.get(),
+  }));
+
+  const cardAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: cardOpacity.get(),
+    transform: [{ scale: cardScale.get() }],
+  }));
+
+  if (!mounted) return null;
+
+  return (
+    <Modal
+      visible={mounted}
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        style={styles.noteModalKeyboardWrap}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <Animated.View style={[styles.modalBackdropOverlay, backdropAnimatedStyle]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel={closeAccessibilityLabel}
+          />
+        </Animated.View>
+        <Animated.View style={[styles.noteModalContent, cardAnimatedStyle]}>
+          <Text variant="headline" style={styles.noteModalTitle}>
+            {title}
+          </Text>
+          <TextInput
+            style={styles.noteModalInput}
+            value={value}
+            onChangeText={onChangeText}
+            placeholder={placeholder}
+            placeholderTextColor="#7D746B"
+            multiline
+            maxLength={500}
+            autoFocus
+          />
+          <View style={styles.noteModalActions}>
+            <Button
+              title="Cancelar"
+              variant="secondary"
+              onPress={onClose}
+              style={{ flex: 1, height: 44, borderRadius: radii.pill }}
+            />
+            <Button
+              title="Salvar"
+              variant="primary"
+              onPress={onSave}
+              style={{ flex: 1, height: 44, borderRadius: radii.pill }}
+            />
+          </View>
+        </Animated.View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+};
+
+interface SetMenuSheetProps {
+  visible: boolean;
+  selectedSet: SetItem | null;
+  bottomInset: number;
+  reducedMotion: boolean;
+  onClose: () => void;
+  onToggleWarmup: () => void;
+  onDeleteSet: () => void;
+}
+
+const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
+  visible,
+  selectedSet,
+  bottomInset,
+  reducedMotion,
+  onClose,
+  onToggleWarmup,
+  onDeleteSet,
+}) => {
+  const [mounted, setMounted] = useState(visible);
+  const wasVisibleRef = useRef(false);
+  const lastSetSnapshotRef = useRef<{ index: number; isWarmup: boolean }>({
+    index: 1,
+    isWarmup: false,
+  });
+
+  if (selectedSet) {
+    lastSetSnapshotRef.current = {
+      index: selectedSet.index,
+      isWarmup: selectedSet.isWarmup,
+    };
+  }
+
+  const sheetHeightSV = useSharedValue(280);
+  const backdropOpacity = useSharedValue(visible ? 1 : 0);
+  const sheetOpacity = useSharedValue(visible ? 1 : 0);
+  const sheetTranslateY = useSharedValue(visible || reducedMotion ? 0 : 280);
+
+  useEffect(() => {
+    if (visible) {
+      if (!mounted) {
+        setMounted(true);
+        return;
+      }
+      if (wasVisibleRef.current) return;
+      wasVisibleRef.current = true;
+
+      cancelAnimation(backdropOpacity);
+      cancelAnimation(sheetOpacity);
+      cancelAnimation(sheetTranslateY);
+
+      backdropOpacity.set(0);
+      backdropOpacity.set(
+        withTiming(1, { duration: 240, easing: EASE_OUT })
+      );
+
+      if (reducedMotion) {
+        sheetTranslateY.set(0);
+        sheetOpacity.set(0);
+        sheetOpacity.set(
+          withTiming(1, { duration: 240, easing: EASE_OUT })
+        );
+      } else {
+        const offscreenY = Math.max(sheetHeightSV.get(), 280);
+        sheetOpacity.set(1);
+        sheetTranslateY.set(offscreenY);
+        sheetTranslateY.set(
+          withTiming(0, { duration: 240, easing: EASE_OUT, reduceMotion: ReduceMotion.System })
+        );
+      }
+    } else {
+      wasVisibleRef.current = false;
+      if (mounted) {
+        cancelAnimation(backdropOpacity);
+        cancelAnimation(sheetOpacity);
+        cancelAnimation(sheetTranslateY);
+
+        backdropOpacity.set(
+          withTiming(0, { duration: 180, easing: EASE_OUT })
+        );
+
+        if (reducedMotion) {
+          sheetTranslateY.set(0);
+          sheetOpacity.set(
+            withTiming(
+              0,
+              { duration: 180, easing: EASE_OUT },
+              (finished) => {
+                if (finished) {
+                  scheduleOnRN(setMounted, false);
+                }
+              }
+            )
+          );
+        } else {
+          const offscreenY = Math.max(sheetHeightSV.get(), 280);
+          sheetTranslateY.set(
+            withTiming(
+              offscreenY,
+              { duration: 180, easing: EASE_OUT, reduceMotion: ReduceMotion.System },
+              (finished) => {
+                if (finished) {
+                  scheduleOnRN(setMounted, false);
+                }
+              }
+            )
+          );
+        }
+      }
+    }
+  }, [visible, mounted, reducedMotion, backdropOpacity, sheetOpacity, sheetTranslateY, sheetHeightSV]);
+
+  const backdropAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.get(),
+  }));
+
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: sheetOpacity.get(),
+    transform: [{ translateY: sheetTranslateY.get() }],
+  }));
+
+  if (!mounted) return null;
+
+  const displaySnapshot = lastSetSnapshotRef.current;
+
+  return (
+    <Modal
+      visible={mounted}
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View style={styles.menuOverlay}>
+        <Animated.View style={[styles.modalBackdropOverlay, backdropAnimatedStyle]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Fechar opções"
+          />
+        </Animated.View>
+        <Animated.View
+          onLayout={(e) => {
+            const h = Math.ceil(e.nativeEvent.layout.height);
+            if (h > 0) sheetHeightSV.set(h);
+          }}
+          style={[
+            styles.menuSheet,
+            { paddingBottom: Math.max(bottomInset, 20) + 16 },
+            sheetAnimatedStyle,
+          ]}
+        >
+          <Text variant="headline" style={styles.menuTitle}>
+            {displaySnapshot.isWarmup
+              ? 'Série de aquecimento'
+              : `Série ${displaySnapshot.index}`}
+          </Text>
+
+          <Pressable
+            onPress={onToggleWarmup}
+            pressRetentionOffset={16}
+            accessibilityRole="button"
+            accessibilityLabel="Alternar série de aquecimento"
+          >
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.menuOption,
+                  reducedMotion
+                    ? pressStyles.transitionOpacity
+                    : pressStyles.transitionRowPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.rowPressedHighlight
+                    : pressStyles.rowIdle,
+                ]}
+              >
+                <Flame size={20} color="#FF7A59" strokeWidth={2} />
+                <Text variant="bodyLarge" style={styles.menuOptionText}>
+                  {displaySnapshot.isWarmup
+                    ? 'Desmarcar aquecimento'
+                    : 'Marcar como aquecimento'}
+                </Text>
+              </Animated.View>
+            )}
+          </Pressable>
+
+          <Pressable
+            onPress={onDeleteSet}
+            pressRetentionOffset={16}
+            accessibilityRole="button"
+            accessibilityLabel="Remover série"
+          >
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.menuOption,
+                  reducedMotion
+                    ? pressStyles.transitionOpacity
+                    : pressStyles.transitionRowPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : pressStyles.rowPressedHighlight
+                    : pressStyles.rowIdle,
+                ]}
+              >
+                <Trash2 size={20} color={colors.error} strokeWidth={2} />
+                <Text
+                  variant="bodyLarge"
+                  style={[styles.menuOptionText, { color: colors.error }]}
+                >
+                  Remover série
+                </Text>
+              </Animated.View>
+            )}
+          </Pressable>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+};
+
+const pressStyles = css.create({
+  transitionPress: {
+    transitionProperty: ['transform', 'opacity'],
+    transitionDuration: '120ms',
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionRowPress: {
+    transitionProperty: ['transform', 'opacity', 'backgroundColor'],
+    transitionDuration: '120ms',
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: '120ms',
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  idle: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+  },
+  rowIdle: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+    backgroundColor: 'transparent',
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.97 }],
+  },
+  widePressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.985 }],
+  },
+  rowPressedHighlight: {
+    opacity: 0.9,
+    transform: [{ scale: 0.985 }],
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  pressedOpacityOnly: {
+    opacity: 0.82,
+    transform: [{ scale: 1 }],
+  },
+});
 
 const styles = StyleSheet.create({
   screenRoot: {
@@ -3420,6 +3916,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     backgroundColor: '#2D2925',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 122, 89, 0)',
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 22,
@@ -3478,6 +3976,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   progressBarTrack: {
+    position: 'relative',
     height: 3,
     backgroundColor: '#2D2925',
     borderRadius: 2,
@@ -3487,15 +3986,23 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   progressBarFill: {
-    height: '100%',
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: '100%',
     backgroundColor: '#FF7A59',
     borderRadius: 2,
+    transformOrigin: 'left',
   },
   addNotesRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingVertical: 8,
+    paddingHorizontal: 6,
+    marginHorizontal: -6,
+    borderRadius: 10,
     marginTop: 2,
   },
   addNotesIconWrap: {
@@ -4095,9 +4602,12 @@ const styles = StyleSheet.create({
   },
 
   /* SET ACTION MODAL */
+  modalBackdropOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
   menuOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
     justifyContent: 'flex-end',
   },
   menuSheet: {
@@ -4105,7 +4615,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
-    paddingBottom: 36,
     gap: 12,
     borderWidth: 1,
     borderBottomWidth: 0,
@@ -4122,6 +4631,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
     paddingVertical: 14,
+    paddingHorizontal: 10,
+    marginHorizontal: -10,
+    borderRadius: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.05)',
   },
@@ -4132,6 +4644,12 @@ const styles = StyleSheet.create({
   },
 
   /* NOTE MODAL */
+  noteModalKeyboardWrap: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
   noteModalContent: {
     width: '100%',
     maxWidth: 340,

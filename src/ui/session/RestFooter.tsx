@@ -1,17 +1,27 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
+  css,
+  cubicBezier,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { C, F } from './tokens';
 import { formatClock } from '../../domain/sessionMath';
 
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
+const ENTER_DURATION = 220;
+const EXIT_DURATION = 180;
+const ENTER_OFFSET_Y = 20;
+
 interface Props {
+  visible?: boolean;
   remainingS: number;
   totalS: number;
   onAdjust: (deltaS: number) => void;
@@ -22,16 +32,72 @@ interface Props {
   onHeightChange?: (height: number) => void;
 }
 
-/** Rodapé fixo do descanso: −15 s · 01:22 · +30 s · Pular. Renderize só enquanto houver descanso. */
-export function RestFooter({ remainingS, totalS, onAdjust, onSkip, bottomOffset = 12, label = 'Descanso', onHeightChange }: Props) {
+/** Rodapé fixo do descanso: −15 s · 01:22 · +30 s · Pular. */
+export function RestFooter({
+  visible = true,
+  remainingS,
+  totalS,
+  onAdjust,
+  onSkip,
+  bottomOffset = 12,
+  label = 'Descanso',
+  onHeightChange,
+}: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
   const reducedMotion = useReducedMotion();
+  const [mounted, setMounted] = useState(visible);
+  const wasVisibleRef = useRef(false);
+
+  const containerOpacity = useSharedValue(visible ? 1 : 0);
+  const containerTranslateY = useSharedValue(visible || reducedMotion ? 0 : ENTER_OFFSET_Y);
+
   const trackWidth = useSharedValue(0);
   const progressSV = useSharedValue(
     totalS > 0 ? Math.min(1, Math.max(0, (totalS - remainingS) / totalS)) : 0
   );
   const lastSyncRef = useRef<{ totalS: number; expectedRemainingS: number; atMs: number } | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      if (!mounted) {
+        setMounted(true);
+        return;
+      }
+      if (wasVisibleRef.current) return;
+      wasVisibleRef.current = true;
+      cancelAnimation(containerOpacity);
+      cancelAnimation(containerTranslateY);
+
+      containerOpacity.set(0);
+      containerOpacity.set(withTiming(1, { duration: ENTER_DURATION, easing: EASE_OUT }));
+      if (reducedMotion) {
+        containerTranslateY.set(0);
+      } else {
+        containerTranslateY.set(ENTER_OFFSET_Y);
+        containerTranslateY.set(withTiming(0, { duration: ENTER_DURATION, easing: EASE_OUT }));
+      }
+    } else {
+      wasVisibleRef.current = false;
+      if (mounted) {
+        cancelAnimation(containerOpacity);
+        cancelAnimation(containerTranslateY);
+
+        containerOpacity.set(
+          withTiming(0, { duration: EXIT_DURATION, easing: EASE_OUT }, (finished) => {
+            if (finished) {
+              scheduleOnRN(setMounted, false);
+            }
+          })
+        );
+        if (!reducedMotion) {
+          containerTranslateY.set(
+            withTiming(ENTER_OFFSET_Y, { duration: EXIT_DURATION, easing: EASE_OUT })
+          );
+        }
+      }
+    }
+  }, [visible, mounted, reducedMotion, containerOpacity, containerTranslateY]);
 
   useEffect(() => {
     const targetProgress =
@@ -67,20 +133,32 @@ export function RestFooter({ remainingS, totalS, onAdjust, onSkip, bottomOffset 
     }
   }, [remainingS, totalS, reducedMotion, progressSV]);
 
+  const containerAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: containerOpacity.get(),
+    transform: [{ translateY: containerTranslateY.get() }],
+  }));
+
   const fillAnimatedStyle = useAnimatedStyle(() => {
     const trackW = trackWidth.get();
+    const p = Math.min(1, Math.max(0, progressSV.get()));
     if (trackW <= 0) {
-      return { width: 0, opacity: 0 };
+      return {
+        opacity: 0,
+        transform: [{ translateX: 0 }, { scaleX: 0 }],
+      };
     }
     return {
-      width: Math.max(0, Math.min(trackW, progressSV.get() * trackW)),
-      opacity: 1,
+      opacity: p > 0 ? 1 : 0,
+      transform: [{ translateX: ((p - 1) * trackW) / 2 }, { scaleX: p }],
     };
   });
 
+  if (!mounted) return null;
+
   return (
-    <View
-      style={[s.wrap, isNarrow && s.wrapNarrow, { bottom: bottomOffset }]}
+    <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
+      style={[s.wrap, isNarrow && s.wrapNarrow, { bottom: bottomOffset }, containerAnimatedStyle]}
       accessibilityLiveRegion="polite"
       onLayout={(e) => {
         const h = Math.ceil(e.nativeEvent.layout.height);
@@ -94,12 +172,27 @@ export function RestFooter({ remainingS, totalS, onAdjust, onSkip, bottomOffset 
       )}
       <View style={[s.row, isNarrow && s.rowNarrow]}>
         <Pressable
-          style={[s.adj, isNarrow && s.adjNarrow]}
           onPress={() => onAdjust(-15)}
+          pressRetentionOffset={16}
           accessibilityRole="button"
           accessibilityLabel="Menos 15 segundos"
         >
-          <Text style={s.adjText} numberOfLines={1}>−15 s</Text>
+          {({ pressed }) => (
+            <Animated.View
+              style={[
+                s.adj,
+                isNarrow && s.adjNarrow,
+                reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                pressed
+                  ? reducedMotion
+                    ? pressStyles.pressedOpacityOnly
+                    : pressStyles.pressed
+                  : pressStyles.idle,
+              ]}
+            >
+              <Text style={s.adjText} numberOfLines={1}>−15 s</Text>
+            </Animated.View>
+          )}
         </Pressable>
 
         <Text
@@ -113,21 +206,51 @@ export function RestFooter({ remainingS, totalS, onAdjust, onSkip, bottomOffset 
         </Text>
 
         <Pressable
-          style={[s.adj, isNarrow && s.adjNarrow]}
           onPress={() => onAdjust(30)}
+          pressRetentionOffset={16}
           accessibilityRole="button"
           accessibilityLabel="Mais 30 segundos"
         >
-          <Text style={s.adjText} numberOfLines={1}>+30 s</Text>
+          {({ pressed }) => (
+            <Animated.View
+              style={[
+                s.adj,
+                isNarrow && s.adjNarrow,
+                reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                pressed
+                  ? reducedMotion
+                    ? pressStyles.pressedOpacityOnly
+                    : pressStyles.pressed
+                  : pressStyles.idle,
+              ]}
+            >
+              <Text style={s.adjText} numberOfLines={1}>+30 s</Text>
+            </Animated.View>
+          )}
         </Pressable>
 
         <Pressable
-          style={[s.skip, isNarrow && s.skipNarrow]}
           onPress={onSkip}
+          pressRetentionOffset={16}
           accessibilityRole="button"
           accessibilityLabel="Pular descanso"
         >
-          <Text style={s.skipText} numberOfLines={1}>Pular</Text>
+          {({ pressed }) => (
+            <Animated.View
+              style={[
+                s.skip,
+                isNarrow && s.skipNarrow,
+                reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                pressed
+                  ? reducedMotion
+                    ? pressStyles.pressedOpacityOnly
+                    : pressStyles.pressed
+                  : pressStyles.idle,
+              ]}
+            >
+              <Text style={s.skipText} numberOfLines={1}>Pular</Text>
+            </Animated.View>
+          )}
         </Pressable>
       </View>
       <View
@@ -141,16 +264,40 @@ export function RestFooter({ remainingS, totalS, onAdjust, onSkip, bottomOffset 
       >
         <Animated.View style={[s.fill, fillAnimatedStyle]} />
       </View>
-    </View>
+    </Animated.View>
   );
 }
+
+const pressStyles = css.create({
+  transitionPress: {
+    transitionProperty: ['transform', 'opacity'],
+    transitionDuration: '120ms',
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: '120ms',
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  idle: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.97 }],
+  },
+  pressedOpacityOnly: {
+    opacity: 0.82,
+    transform: [{ scale: 1 }],
+  },
+});
 
 const s = StyleSheet.create({
   wrap: {
     position: 'absolute', left: 20, right: 20,
     backgroundColor: '#3A251F', borderRadius: 24, borderWidth: 1, borderColor: C.primary,
     paddingTop: 8, paddingBottom: 12, paddingHorizontal: 12,
-    shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8,
   },
   wrapNarrow: {
     left: 12,
@@ -174,5 +321,5 @@ const s = StyleSheet.create({
   skipNarrow: { minWidth: 62, paddingHorizontal: 10 },
   skipText: { fontFamily: F.bodyMedium, fontSize: 14, color: C.onPrimary },
   track: { position: 'relative', height: 4, borderRadius: 2, backgroundColor: C.border, marginTop: 10, overflow: 'hidden' },
-  fill: { position: 'absolute', top: 0, left: 0, bottom: 0, borderRadius: 2, backgroundColor: C.primary },
+  fill: { position: 'absolute', top: 0, left: 0, bottom: 0, width: '100%', borderRadius: 2, backgroundColor: C.primary },
 });

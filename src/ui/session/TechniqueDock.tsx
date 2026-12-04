@@ -393,12 +393,16 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const restProgressAnimatedStyle = useAnimatedStyle(() => {
     const trackW = restTrackWidth.get();
+    const p = Math.min(1, Math.max(0, restProgress.get()));
     if (trackW <= 0) {
-      return { width: 0, opacity: 0 };
+      return {
+        opacity: 0,
+        transform: [{ translateX: 0 }, { scaleX: 0 }],
+      };
     }
     return {
-      width: Math.max(0, Math.min(trackW, restProgress.get() * trackW)),
-      opacity: 1,
+      opacity: p > 0 ? 1 : 0,
+      transform: [{ translateX: ((p - 1) * trackW) / 2 }, { scaleX: p }],
     };
   });
 
@@ -3269,6 +3273,7 @@ const s = StyleSheet.create({
     top: 0,
     left: 0,
     bottom: 0,
+    width: '100%',
     borderRadius: 2,
     backgroundColor: colors.primary,
   },
