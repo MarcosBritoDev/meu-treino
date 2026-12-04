@@ -8,7 +8,10 @@
     "userInterfaceStyle": "dark",
     "backgroundColor": "#1A1715",
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "infoPlist": {
+        "CADisableMinimumFrameDurationOnPhone": true
+      }
     },
     "android": {
       "adaptiveIcon": {

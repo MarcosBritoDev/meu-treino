@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
@@ -23,11 +23,23 @@ import {
   Toast,
   PRBadge,
   EmptyState,
+  SetTable,
 } from '../ui';
-import { Dumbbell, Info } from 'lucide-react-native';
+import { Dumbbell } from 'lucide-react-native';
+import {
+  getActiveSessionFixture,
+  toSetTableVMs,
+  type BreakUIDatasetKey,
+} from '../dev/activeSessionFixtures';
+import {
+  BreakUIToggle,
+  getInitialDevFixtureMode,
+  persistDevFixtureMode,
+} from '../dev/BreakUIToggle';
 
 export const DevGalleryScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const insets = useSafeAreaInsets();
 
   // Estados locais para interatividade na galeria
   const [chipSelected, setChipSelected] = useState(true);
@@ -39,6 +51,23 @@ export const DevGalleryScreen: React.FC = () => {
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('Série concluída com sucesso');
 
+  // Break UI (dev-only) state para SetTable e ActiveSessionScreen
+  const [breakUiDataset, setBreakUiDataset] = useState<BreakUIDatasetKey>(() => {
+    const initial = getInitialDevFixtureMode('demo');
+    return initial === 'live' ? 'demo' : initial;
+  });
+  const [setTableMode, setSetTableMode] = useState<'active' | 'preview'>('active');
+
+  const breakUiFixture = useMemo(
+    () => (__DEV__ ? getActiveSessionFixture(breakUiDataset) : null),
+    [breakUiDataset]
+  );
+
+  const flatFixtureSets = useMemo(() => {
+    if (!breakUiFixture) return [];
+    return breakUiFixture.exercises.flatMap((ex) => toSetTableVMs(ex));
+  }, [breakUiFixture]);
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScreenHeader
@@ -47,9 +76,57 @@ export const DevGalleryScreen: React.FC = () => {
       />
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          __DEV__ && { paddingBottom: spacing.xl * 3 + insets.bottom },
+        ]}
         showsVerticalScrollIndicator={false}
       >
+        {__DEV__ && breakUiFixture && (
+          <Card variant="surface" style={styles.sectionCard}>
+            <Text variant="headline" style={styles.sectionTitle}>
+              0. Break UI — ActiveSession & SetTable
+            </Text>
+            <Button
+              title="Abrir ActiveSessionScreen (Stress Test)"
+              variant="primary"
+              onPress={() =>
+                navigation.navigate('ActiveSession', { sessionId: '__break_ui__' })
+              }
+            />
+            <SegmentedControl
+              options={[
+                { label: 'SetTable: Active', value: 'active' },
+                { label: 'SetTable: Preview', value: 'preview' },
+              ]}
+              value={setTableMode}
+              onChange={(val) => setSetTableMode(val)}
+            />
+            <Text variant="bodySmall" color="secondary">
+              {`Dataset: ${breakUiDataset} (${flatFixtureSets.length} linhas)`}
+            </Text>
+            <SetTable
+              mode={setTableMode}
+              sets={flatFixtureSets}
+              unit="kg"
+              previous={flatFixtureSets.map((item) =>
+                item.previous
+                  ? {
+                      weightKg: item.previous.weightKg ?? item.previous.weight ?? 0,
+                      reps: item.previous.reps,
+                    }
+                  : null
+              )}
+              refExerciseName={(id) => breakUiFixture.refExerciseNames?.[id]}
+              onToggle={() => {}}
+              onToggleAllComplete={() => {}}
+              onActiveChange={() => {}}
+              onRowClick={() => {}}
+              onMenuAction={() => {}}
+            />
+          </Card>
+        )}
+
         {/* 1. Botões em todos os estados */}
         <Card variant="surface" style={styles.sectionCard}>
           <Text variant="headline" style={styles.sectionTitle}>
@@ -323,6 +400,18 @@ export const DevGalleryScreen: React.FC = () => {
         type="success"
         onDismiss={() => setToastVisible(false)}
       />
+
+      {__DEV__ && (
+        <BreakUIToggle
+          value={breakUiDataset}
+          onChange={(next) => {
+            setBreakUiDataset(next);
+            persistDevFixtureMode(next);
+          }}
+          includeLive={false}
+          bottomOffset={Math.max(insets.bottom, 6) + 4}
+        />
+      )}
     </SafeAreaView>
   );
 };

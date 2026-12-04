@@ -51,6 +51,15 @@ import { SetTypeSheet, SetTypeOptionKey } from '../ui/SetTypeSheet';
 import { triggerHaptic } from '../ui/haptics';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getExpoDb } from '../db/client';
+import {
+  getActiveSessionFixture,
+  type DevFixtureMode,
+} from '../dev/activeSessionFixtures';
+import {
+  BreakUIToggle,
+  getInitialDevFixtureMode,
+  persistDevFixtureMode,
+} from '../dev/BreakUIToggle';
 import { SetTable } from '../ui/session/SetTable';
 import { RestFooter } from '../ui/session/RestFooter';
 import { TechniqueDock } from '../ui/session/TechniqueDock';
@@ -158,6 +167,27 @@ export const ActiveSessionScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteParams>();
   const sessionId = route.params?.sessionId;
+
+  const isSandboxRoute = __DEV__ && sessionId === '__break_ui__';
+  const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
+    getInitialDevFixtureMode(isSandboxRoute ? 'demo' : 'live')
+  );
+  const isDevFixtureActive = __DEV__ && devFixtureMode !== 'live';
+
+  const handleChangeDevFixture = useCallback((next: DevFixtureMode) => {
+    setDevFixtureMode(next);
+    persistDevFixtureMode(next);
+  }, []);
+
+  const getSessionDb = useCallback(() => {
+    if (isDevFixtureActive) {
+      return {
+        runSync: () => {},
+        getAllSync: <T = any>() => [] as T[],
+      };
+    }
+    return getExpoDb();
+  }, [isDevFixtureActive]);
 
   const { unit, defaultIncrement, defaultRestS, autoRestTimer, restAlert } = useSettingsStore();
 
@@ -284,6 +314,34 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // 1. CARREGAMENTO COMPLETO DA SESSÃO ATIVA
   const loadSession = useCallback(() => {
+    if (__DEV__ && devFixtureMode !== 'live') {
+      const fixture = getActiveSessionFixture(devFixtureMode);
+      setSessionName(fixture.sessionName);
+      setGroupName(fixture.groupName);
+      setSessionNote(fixture.sessionNote);
+      setStartedAt(fixture.startedAt);
+      setTotalPausedS(fixture.totalPausedS);
+      setIsPaused(false);
+      setPausedAt(null);
+      setRestActive(false);
+      setRestRemaining(0);
+      setRestTotalSeconds(0);
+      setRestTriggeredBySetId(null);
+      setActiveTechniqueSetIdState(null);
+      setTechniqueDockModeState('sheet');
+      setExercises(fixture.exercises);
+      const nextExpanded: Record<string, boolean> = {};
+      fixture.exercises.forEach((item) => {
+        nextExpanded[item.id] = true;
+      });
+      setExpandedMap(nextExpanded);
+      const firstIncomplete = fixture.exercises.find((item) =>
+        item.sets.some((s) => s.completedAt === null)
+      );
+      setExpandedExerciseId(firstIncomplete?.id ?? fixture.exercises[0]?.id ?? null);
+      return;
+    }
+
     if (!sessionId) return;
     try {
       const rawDb = getExpoDb();
@@ -580,7 +638,7 @@ export const ActiveSessionScreen: React.FC = () => {
     } catch (err) {
       console.warn('Erro ao carregar sessão ativa:', err);
     }
-  }, [sessionId, unit]);
+  }, [sessionId, unit, devFixtureMode]);
 
   useEffect(() => {
     loadSession();
@@ -629,7 +687,7 @@ export const ActiveSessionScreen: React.FC = () => {
         const newTotalPaused = totalPausedS + pauseDiffS;
         setTotalPausedS(newTotalPaused);
         try {
-          const rawDb = getExpoDb();
+          const rawDb = getSessionDb();
           rawDb.runSync(`UPDATE sessions SET total_paused_s = ? WHERE id = ?`, [
             newTotalPaused,
             sessionId || '',
@@ -701,12 +759,11 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // 4. ATUALIZAÇÃO E CONCLUSÃO DE SÉRIES
   const handleToggleSetCheck = (exercise: ActiveExerciseItem, setItem: SetItem) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     const isAlreadyCompleted = setItem.completedAt !== null;
 
     if (isAlreadyCompleted) {
-      // Desmarca a série
-      triggerHaptic('light');
+      // Desmarca a série (haptic leve disparado no toque em SetTable)
       rawDb.runSync(
         `UPDATE sets SET completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
         [setItem.id]
@@ -781,12 +838,10 @@ export const ActiveSessionScreen: React.FC = () => {
         [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setItem.id]
       );
 
+      // Haptic de confirmação ('success') já disparado sincronamente no toque em SetTable
       if (isPrW || isPrV) {
-        triggerHaptic('success');
         setToastMessage(`Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`);
         setToastVisible(true);
-      } else {
-        triggerHaptic('light');
       }
 
       setExercises((prev) =>
@@ -884,7 +939,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // Alternar em lote todas as séries de um exercício (Modo Ativo)
   const handleToggleAllComplete = (exerciseId: string) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     const exercise = exercises.find((e) => e.id === exerciseId);
     if (!exercise || exercise.sets.length === 0) return;
 
@@ -1083,7 +1138,7 @@ export const ActiveSessionScreen: React.FC = () => {
     weightKg: number | null,
     isClear = false
   ) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     setExercises((prev) => {
       const exIdx = prev.findIndex((e) => e.id === exerciseId);
       if (exIdx === -1) return prev;
@@ -1138,7 +1193,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // Alteração direta de carga ou repetições
   const handleActiveChange = (exerciseId: string, setId: string, field: string, value: any) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     if (field === 'weight') {
       if (value === '' || value === null || (typeof value === 'string' && value.trim() === '')) {
         updateExerciseSetWeight(exerciseId, setId, null, true);
@@ -1173,7 +1228,7 @@ export const ActiveSessionScreen: React.FC = () => {
     const targetExercise = exercises.find((e) => e.id === addSetExerciseId);
     if (!targetExercise) return;
 
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     const nextIdx = targetExercise.sets.length + 1;
     const newSetId = `set_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
@@ -1296,7 +1351,7 @@ export const ActiveSessionScreen: React.FC = () => {
     nextSubReps: number[],
     isCompleteAll = false
   ) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     let exercise: ActiveExerciseItem | undefined;
     let targetSet: SetItem | undefined;
     for (const ex of exercises) {
@@ -1454,7 +1509,7 @@ export const ActiveSessionScreen: React.FC = () => {
     finalSubReps: number[],
     stoppedByMin: boolean
   ) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     const exercise = exercises.find((e) => e.id === exerciseId);
     const targetSet = exercise?.sets.find((s) => s.id === setId);
     if (!exercise || !targetSet) return;
@@ -1577,7 +1632,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // Executa o reset completo da série de micro-pausa
   const executeResetTechniqueSet = (targetSetId: string) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     let targetExercise: ActiveExerciseItem | undefined;
     for (const ex of exercises) {
       if (ex.sets.some((s) => s.id === targetSetId)) {
@@ -1710,12 +1765,16 @@ export const ActiveSessionScreen: React.FC = () => {
 
   const handleRemoveExerciseById = (sessionExerciseId: string) => {
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`DELETE FROM session_exercises WHERE id = ?`, [sessionExerciseId]);
       triggerHaptic('medium');
       setToastMessage('Exercício removido deste treino');
       setToastVisible(true);
-      loadSession();
+      if (isDevFixtureActive) {
+        setExercises((prev) => prev.filter((e) => e.id !== sessionExerciseId));
+      } else {
+        loadSession();
+      }
     } catch (err) {
       console.warn('Erro ao remover exercício:', err);
     }
@@ -1723,7 +1782,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
   const handleUpdateExerciseNote = (sessionExerciseId: string, note: string) => {
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [note, sessionExerciseId]);
       setExercises((prev) =>
         prev.map((e) => (e.id === sessionExerciseId ? { ...e, note } : e))
@@ -1734,7 +1793,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const handleMoveExercise = (sessionExerciseId: string, direction: 'up' | 'down') => {
     const idx = exercises.findIndex((e) => e.id === sessionExerciseId);
     if (idx === -1) return;
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     if (direction === 'up' && idx > 0) {
       const cur = exercises[idx];
       const prev = exercises[idx - 1];
@@ -1753,7 +1812,7 @@ export const ActiveSessionScreen: React.FC = () => {
   };
 
   const handleMenuAction = (exerciseId: string, action: string, setId: string) => {
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     const ex = exercises.find((e) => e.id === exerciseId);
     if (!ex) return;
     const idx = ex.sets.findIndex((s) => s.id === setId);
@@ -1841,7 +1900,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const handleUpdateReps = (exerciseId: string, setId: string, newReps: number) => {
     const finalReps = Math.max(1, Math.round(newReps));
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [finalReps, setId]);
     } catch {}
 
@@ -1860,7 +1919,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const handleUpdateRpe = (exerciseId: string, setId: string, rpe: number) => {
     triggerHaptic('selection');
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`UPDATE sets SET rpe = ? WHERE id = ?`, [rpe, setId]);
     } catch {}
 
@@ -1879,7 +1938,7 @@ export const ActiveSessionScreen: React.FC = () => {
   // Adicionar série ao fim do exercício
   const handleAddSet = (exercise: ActiveExerciseItem) => {
     triggerHaptic('light');
-    const rawDb = getExpoDb();
+    const rawDb = getSessionDb();
     const nextIdx = exercise.sets.length + 1;
     const lastSet = exercise.sets[exercise.sets.length - 1];
     const weight = lastSet ? lastSet.weight : 20.0;
@@ -1922,7 +1981,7 @@ export const ActiveSessionScreen: React.FC = () => {
     const { exercise, set } = selectedSetForMenu;
     const newWarmup = !set.isWarmup;
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(
         `UPDATE sets SET is_warmup = ?, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
         [newWarmup ? 1 : 0, set.id]
@@ -1956,7 +2015,7 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!selectedSetForMenu) return;
     const { exercise, set } = selectedSetForMenu;
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`DELETE FROM sets WHERE id = ?`, [set.id]);
       setExercises((prev) =>
         prev.map((ex) =>
@@ -1993,7 +2052,7 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!selectedExerciseForNote) return;
     const noteVal = noteModalValue.trim() || null;
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [
         noteVal,
         selectedExerciseForNote.id,
@@ -2013,14 +2072,14 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // Salvar anotações da sessão como um todo
   const handleSaveSessionNote = () => {
-    if (!sessionId) return;
+    if (!sessionId && !isDevFixtureActive) return;
     triggerHaptic('light');
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       const trimmed = sessionNoteInput.trim();
       rawDb.runSync(`UPDATE sessions SET note = ? WHERE id = ?`, [
         trimmed || null,
-        sessionId,
+        sessionId || '',
       ]);
       setSessionNote(trimmed);
       setToastMessage('Anotações do treino salvas');
@@ -2036,7 +2095,7 @@ export const ActiveSessionScreen: React.FC = () => {
     triggerHaptic('selection');
     const nextRest = cycleRest(exercise.restS);
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`UPDATE session_exercises SET rest_s = ? WHERE id = ?`, [
         nextRest,
         exercise.id,
@@ -2128,7 +2187,7 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!selectedExerciseForAction) return;
     triggerHaptic('medium');
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       rawDb.runSync(`DELETE FROM session_exercises WHERE id = ?`, [selectedExerciseForAction.id]);
     } catch {}
 
@@ -2153,7 +2212,7 @@ export const ActiveSessionScreen: React.FC = () => {
   }) => {
     if (!selectedExerciseForAction) return;
     try {
-      const rawDb = getExpoDb();
+      const rawDb = getSessionDb();
       // 1. Atualiza apenas session_exercises (nunca workout_exercises)
       rawDb.runSync(
         `UPDATE session_exercises 
@@ -2222,6 +2281,16 @@ export const ActiveSessionScreen: React.FC = () => {
   }, [exercises]);
 
   const handleConfirmFinish = () => {
+    if (isDevFixtureActive) {
+      setFinishModalVisible(false);
+      if (isSandboxRoute) {
+        navigation.goBack();
+      } else {
+        setToastMessage('Break UI: conclusão simulada (banco intacto)');
+        setToastVisible(true);
+      }
+      return;
+    }
     if (!sessionId) return;
     try {
       const rawDb = getExpoDb();
@@ -2240,6 +2309,16 @@ export const ActiveSessionScreen: React.FC = () => {
   };
 
   const handleConfirmDiscard = () => {
+    if (isDevFixtureActive) {
+      setDiscardModalVisible(false);
+      if (isSandboxRoute) {
+        navigation.goBack();
+      } else {
+        setToastMessage('Break UI: descarte simulado (banco intacto)');
+        setToastVisible(true);
+      }
+      return;
+    }
     if (!sessionId) return;
     try {
       const rawDb = getExpoDb();
@@ -3049,6 +3128,15 @@ export const ActiveSessionScreen: React.FC = () => {
         message={toastMessage}
         onDismiss={() => setToastVisible(false)}
       />
+
+      {__DEV__ && (
+        <BreakUIToggle
+          value={devFixtureMode}
+          onChange={handleChangeDevFixture}
+          includeLive={!isSandboxRoute}
+          bottomOffset={Math.max(insets.bottom, 6) + 4}
+        />
+      )}
     </View>
   );
 };

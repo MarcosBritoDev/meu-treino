@@ -9,11 +9,15 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import Animated, { css, cubicBezier, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { triggerHaptic } from './haptics';
 import { formatWeight, Unit, SetType, canAddDropAtEnd } from '../domain/sessionMath';
 import { colors, fontFamilies, radii, spacing } from '../theme';
+
+const PRESS_DURATION = '120ms';
+const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
 
 export type SetTypeOptionKey =
   | 'warmup'
@@ -48,6 +52,7 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
 }) => {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
 
   if (!visible) return null;
 
@@ -183,6 +188,87 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
 
   const cardWidth = (width - 40 - 10) / 2; // 2 colunas com margens
 
+  const renderOptionCard = (
+    opt: {
+      key: SetTypeOptionKey;
+      badge: string;
+      badgeBg: string;
+      badgeColor: string;
+      badgeBorder: string;
+      title: string;
+      desc: string;
+      disabled?: boolean;
+    },
+    isAdvanced = false
+  ) => {
+    const isDisabled = Boolean(opt.disabled);
+    return (
+      <Pressable
+        key={opt.key}
+        disabled={isDisabled}
+        onPress={() => !isDisabled && handleSelect(opt.key)}
+        style={{ width: cardWidth }}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: isDisabled }}
+        accessibilityLabel={`${opt.title}, ${opt.desc}`}
+        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+        pressRetentionOffset={16}
+      >
+        {({ pressed }) => (
+          <Animated.View
+            style={[
+              styles.optionCard,
+              isAdvanced && styles.advancedCard,
+              isDisabled && styles.optionCardDisabled,
+              pressed && !isDisabled && styles.optionCardPressed,
+              reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+              pressed && !isDisabled
+                ? reducedMotion
+                  ? pressStyles.pressedOpacityOnly
+                  : pressStyles.pressed
+                : pressStyles.idle,
+            ]}
+          >
+            <View
+              style={[
+                styles.badge,
+                {
+                  backgroundColor: opt.badgeBg,
+                  borderColor: opt.badgeBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.badgeText, { color: opt.badgeColor }]}>
+                {opt.badge}
+              </Text>
+            </View>
+
+            <View style={styles.optionContent}>
+              <Text
+                style={[
+                  styles.optionTitle,
+                  isDisabled && styles.optionTitleDisabled,
+                ]}
+                numberOfLines={1}
+              >
+                {opt.title}
+              </Text>
+              <Text
+                style={[
+                  styles.optionDesc,
+                  isDisabled && styles.optionDescDisabled,
+                ]}
+                numberOfLines={2}
+              >
+                {opt.desc}
+              </Text>
+            </View>
+          </Animated.View>
+        )}
+      </Pressable>
+    );
+  };
+
   return (
     <Modal
       transparent
@@ -230,61 +316,7 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
 
             {/* Grade 2x3 rápida de 1 toque */}
             <View style={styles.grid}>
-              {options.map((opt) => {
-                const isDisabled = Boolean(opt.disabled);
-                return (
-                  <Pressable
-                    key={opt.key}
-                    disabled={isDisabled}
-                    onPress={() => !isDisabled && handleSelect(opt.key)}
-                    style={({ pressed }) => [
-                      styles.optionCard,
-                      { width: cardWidth },
-                      isDisabled && styles.optionCardDisabled,
-                      pressed && !isDisabled && styles.optionCardPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: isDisabled }}
-                    accessibilityLabel={`${opt.title}, ${opt.desc}`}
-                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                  >
-                    <View
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor: opt.badgeBg,
-                          borderColor: opt.badgeBorder,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.badgeText, { color: opt.badgeColor }]}>
-                        {opt.badge}
-                      </Text>
-                    </View>
-
-                    <View style={styles.optionContent}>
-                      <Text
-                        style={[
-                          styles.optionTitle,
-                          isDisabled && styles.optionTitleDisabled,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {opt.title}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.optionDesc,
-                          isDisabled && styles.optionDescDisabled,
-                        ]}
-                        numberOfLines={2}
-                      >
-                        {opt.desc}
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
+              {options.map((opt) => renderOptionCard(opt, false))}
             </View>
 
             {/* Seção Técnicas avançadas (grade 2x2, minHeight: 56) */}
@@ -293,44 +325,7 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
             </View>
 
             <View style={styles.grid}>
-              {advancedOptions.map((opt) => (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => handleSelect(opt.key)}
-                  style={({ pressed }) => [
-                    styles.optionCard,
-                    styles.advancedCard,
-                    { width: cardWidth },
-                    pressed && styles.optionCardPressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${opt.title}, ${opt.desc}`}
-                  hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                >
-                  <View
-                    style={[
-                      styles.badge,
-                      {
-                        backgroundColor: opt.badgeBg,
-                        borderColor: opt.badgeBorder,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.badgeText, { color: opt.badgeColor }]}>
-                      {opt.badge}
-                    </Text>
-                  </View>
-
-                  <View style={styles.optionContent}>
-                    <Text style={styles.optionTitle} numberOfLines={1}>
-                      {opt.title}
-                    </Text>
-                    <Text style={styles.optionDesc} numberOfLines={2}>
-                      {opt.desc}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
+              {advancedOptions.map((opt) => renderOptionCard(opt, true))}
             </View>
           </View>
         </View>
@@ -338,6 +333,31 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
     </Modal>
   );
 };
+
+const pressStyles = css.create({
+  transitionPress: {
+    transitionProperty: ['transform', 'opacity'],
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  idle: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+  },
+  pressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.96 }],
+  },
+  pressedOpacityOnly: {
+    opacity: 0.85,
+    transform: [{ scale: 1 }],
+  },
+});
 
 const styles = StyleSheet.create({
   keyboardContainer: {

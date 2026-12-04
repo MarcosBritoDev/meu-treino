@@ -8,6 +8,14 @@ import {
   Modal,
   Alert,
 } from 'react-native';
+import Animated, {
+  css,
+  cubicBezier,
+  Easing,
+  LinearTransition,
+  ReduceMotion,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import {
   Clock,
   Plus,
@@ -25,7 +33,15 @@ import {
 } from 'lucide-react-native';
 import { SetTable, SetVM, SetMenuAction } from './session/SetTable';
 import { Unit, formatRestShort, SupersetType } from '../domain';
+import { fontFamilies } from '../theme';
 import { triggerHaptic } from './haptics';
+
+const PRESS_DURATION = '120ms';
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
+const FOOTER_LAYOUT = LinearTransition.duration(200)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.System);
 
 export interface ExerciseCardProps {
   index: number;
@@ -117,6 +133,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
 }) => {
   const [exerciseMenuVisible, setExerciseMenuVisible] = useState(false);
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
+  const reducedMotion = useReducedMotion();
 
   const isExpanded = isExpandedProp !== undefined ? isExpandedProp : internalExpanded;
 
@@ -331,23 +348,37 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           />
 
           {/* RODAPÉ DO CARD: + Adicionar série, Substituir, Anilhas */}
-          <View style={styles.footerRow}>
+          <Animated.View
+            layout={reducedMotion ? undefined : FOOTER_LAYOUT}
+            style={styles.footerRow}
+          >
             <View style={styles.footerActionsLeft}>
               <Pressable
                 onPress={() => {
                   triggerHaptic('light');
                   onOpenAddSet?.(exercise.id);
                 }}
-                style={({ pressed }) => [
-                  styles.footerActionBtn,
-                  pressed && { opacity: 0.7 },
-                ]}
                 hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                pressRetentionOffset={16}
                 accessibilityRole="button"
                 accessibilityLabel="Adicionar série"
               >
-                <Plus size={15} color="#FF7A59" strokeWidth={2.4} />
-                <Text style={styles.addSetText}>Adicionar série</Text>
+                {({ pressed }) => (
+                  <Animated.View
+                    style={[
+                      styles.footerActionBtn,
+                      reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+                      pressed
+                        ? reducedMotion
+                          ? pressStyles.pressedOpacityOnly
+                          : pressStyles.pressed
+                        : pressStyles.idle,
+                    ]}
+                  >
+                    <Plus size={15} color="#FF7A59" strokeWidth={2.4} />
+                    <Text style={styles.addSetText}>Adicionar série</Text>
+                  </Animated.View>
+                )}
               </Pressable>
 
               <Pressable
@@ -386,7 +417,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                 </Pressable>
               )}
             </View>
-          </View>
+          </Animated.View>
         </>
       )}
 
@@ -536,6 +567,31 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   );
 };
 
+const pressStyles = css.create({
+  transitionPress: {
+    transitionProperty: ['transform', 'opacity'],
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  idle: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.96 }],
+  },
+  pressedOpacityOnly: {
+    opacity: 0.75,
+    transform: [{ scale: 1 }],
+  },
+});
+
 const styles = StyleSheet.create({
   cardContainer: {
     backgroundColor: '#23201D',
@@ -580,15 +636,17 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#B7ADA3',
     marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   collapsedSubtitleTextComplete: {
     color: '#FF7A59',
   },
   indexText: {
+    fontFamily: fontFamilies.outfitBold,
     fontSize: 12,
-    fontWeight: '700',
     color: '#B7ADA3',
     marginRight: 6,
+    fontVariant: ['tabular-nums'],
   },
   exerciseNameText: {
     fontSize: 14,
@@ -622,9 +680,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   restBadgeText: {
+    fontFamily: fontFamilies.outfitSemiBold,
     fontSize: 11,
-    fontWeight: '600',
     color: '#F5EFE8',
+    fontVariant: ['tabular-nums'],
   },
   noteInput: {
     fontSize: 12,

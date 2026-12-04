@@ -1,4 +1,4 @@
-import React, { memo, useState, useRef } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -8,6 +8,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, {
+  css,
+  cubicBezier,
+  Easing,
+  FadeIn,
+  FadeInDown,
+  LinearTransition,
+  ReduceMotion,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import {
   Check,
   CheckCheck,
@@ -48,6 +58,23 @@ import {
   DEFAULT_MUSCLE_ROUND_CONFIG,
 } from '../../domain/techniqueMath';
 import { triggerHaptic } from '../haptics';
+
+const PRESS_DURATION = '120ms';
+const CHECK_STATE_DURATION = '150ms';
+const ROW_STATE_DURATION = '180ms';
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
+
+const ROW_ENTER = FadeInDown.duration(220)
+  .easing(EASE_OUT)
+  .withInitialValues({ opacity: 0, transform: [{ translateY: 8 }] })
+  .reduceMotion(ReduceMotion.System);
+const ROW_ENTER_REDUCED = FadeIn.duration(160)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.Never);
+const ROW_LAYOUT = LinearTransition.duration(200)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.System);
 
 const MICRO_PAUSE_INFO: Record<string, { title: string; body: string }> = {
   cluster: {
@@ -159,6 +186,21 @@ export function SetTable(p: SetTableProps) {
   const mode = p.mode ?? 'active';
   const [activeMenuSetId, setActiveMenuSetId] = useState<string | null>(null);
   const activeTechniqueSetId = p.activeTechniqueSetId ?? p.activeDockSetId ?? null;
+  const reducedMotion = useReducedMotion();
+
+  // Rastreia IDs já montados para animar apenas novas séries inseridas após o mount inicial
+  const hasMountedRef = useRef(false);
+  const knownSetIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    hasMountedRef.current = true;
+    knownSetIdsRef.current = new Set(p.sets.map((item) => item.id));
+  }, [p.sets]);
+
+  const rowEntering = reducedMotion ? ROW_ENTER_REDUCED : ROW_ENTER;
+  const rowLayout = reducedMotion ? undefined : ROW_LAYOUT;
+  const isNewRow = (setId: string) =>
+    hasMountedRef.current && !knownSetIdsRef.current.has(setId);
 
   // ==========================================================================
   // 1. MODO PRÉVIA (3 COLUNAS LIMPAS: Série | Meta | ⋮ — SEM PESO, SEM DUPLICATA)
@@ -211,8 +253,15 @@ export function SetTable(p: SetTableProps) {
                 : '';
             const effort = rawEffort.replace(/\s*da anterior$/i, '');
 
+            const isNew = isNewRow(set.id);
+
             return (
-              <View key={set.id} style={s.previewRowWrap}>
+              <Animated.View
+                key={set.id}
+                entering={isNew ? rowEntering : undefined}
+                layout={rowLayout}
+                style={s.previewRowWrap}
+              >
                 <Pressable
                   style={({ pressed }) => [
                     s.previewRow,
@@ -299,7 +348,7 @@ export function SetTable(p: SetTableProps) {
                     </Pressable>
                   </View>
                 </Pressable>
-              </View>
+              </Animated.View>
             );
           })}
         </View>
@@ -525,32 +574,96 @@ export function SetTable(p: SetTableProps) {
         {p.sets.map((set, i) => {
           const badgeLabel = getSetDisplayLabel(p.sets, i);
           const prevItem = previousList[i] ?? (set as any).previous ?? null;
+          const isNew = isNewRow(set.id);
 
           return (
-            <SetRow
+            <Animated.View
               key={set.id}
-              set={set}
-              label={badgeLabel}
-              state={states[i]}
-              previous={prevItem}
-              target={null}
-              unit={p.unit}
-              onToggle={p.onToggle}
-              onEditWeight={p.onEditWeight}
-              onEditReps={p.onEditReps}
-              onActiveChange={p.onActiveChange}
-              onOpenMenu={p.onOpenMenu}
-              refExerciseName={p.refExerciseName}
-              onUpdateSubReps={p.onUpdateSubReps}
-              activeTechniqueSetId={activeTechniqueSetId}
-              onOpenTechniqueDock={p.onOpenTechniqueDock}
-            />
+              entering={isNew ? rowEntering : undefined}
+              layout={rowLayout}
+            >
+              <SetRow
+                set={set}
+                label={badgeLabel}
+                state={states[i]}
+                previous={prevItem}
+                target={null}
+                unit={p.unit}
+                reducedMotion={reducedMotion}
+                onToggle={p.onToggle}
+                onEditWeight={p.onEditWeight}
+                onEditReps={p.onEditReps}
+                onActiveChange={p.onActiveChange}
+                onOpenMenu={p.onOpenMenu}
+                refExerciseName={p.refExerciseName}
+                onUpdateSubReps={p.onUpdateSubReps}
+                activeTechniqueSetId={activeTechniqueSetId}
+                onOpenTechniqueDock={p.onOpenTechniqueDock}
+              />
+            </Animated.View>
           );
         })}
       </View>
     </View>
   );
 }
+
+interface AnimatedCheckButtonProps {
+  done: boolean;
+  reducedMotion: boolean;
+  onPress: () => void;
+  accessibilityRole: 'checkbox' | 'button';
+  accessibilityState?: { checked: boolean };
+  accessibilityLabel: string;
+}
+
+const AnimatedCheckButton = memo(function AnimatedCheckButton({
+  done,
+  reducedMotion,
+  onPress,
+  accessibilityRole,
+  accessibilityState,
+  accessibilityLabel,
+}: AnimatedCheckButtonProps) {
+  return (
+    <Pressable
+      hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+      pressRetentionOffset={16}
+      onPress={onPress}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
+      accessibilityLabel={accessibilityLabel}
+    >
+      {({ pressed }) => (
+        <Animated.View
+          style={[
+            s.checkPressable,
+            reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+            pressed
+              ? reducedMotion
+                ? pressStyles.pressedOpacityOnly
+                : pressStyles.pressed
+              : pressStyles.idle,
+          ]}
+        >
+          <Animated.View
+            style={[
+              s.checkCircle,
+              pressStyles.transitionCheckState,
+              done ? s.checkCircleDone : s.checkCirclePending,
+            ]}
+          >
+            <Check
+              size={17}
+              color={done ? colors.onSuccess : colors.onSurfaceVariant}
+              strokeWidth={done ? 3 : 2.2}
+            />
+          </Animated.View>
+        </Animated.View>
+      )}
+    </Pressable>
+  );
+});
 
 interface SetRowProps {
   set: SetVM;
@@ -559,6 +672,7 @@ interface SetRowProps {
   previous: PreviousVM | { weightKg?: number; weight?: number; reps: number; rpe?: number | null } | null;
   target?: TargetVM | null;
   unit: Unit;
+  reducedMotion: boolean;
   onToggle?: (id: string) => void;
   onEditWeight?: (id: string) => void;
   onEditReps?: (id: string) => void;
@@ -577,6 +691,7 @@ const SetRow = memo(function SetRow({
   state,
   previous,
   unit,
+  reducedMotion,
   onToggle,
   onEditWeight,
   onEditReps,
@@ -658,15 +773,33 @@ const SetRow = memo(function SetRow({
       ? (set.reps !== null && set.reps !== undefined ? String(set.reps) : '')
       : '';
 
+  const highlightLayers = [
+    { key: 'done', active: done && !current && !isTechniqueActive, layerStyle: s.activeRowDone },
+    { key: 'current', active: current, layerStyle: s.activeRowCurrent },
+    { key: 'dock', active: isTechniqueActive, layerStyle: s.activeRowDockActive },
+  ];
+
   return (
-    <View
-      style={[
-        s.activeRow,
-        done && s.activeRowDone,
-        current && s.activeRowCurrent,
-        isTechniqueActive && s.activeRowDockActive,
-      ]}
-    >
+    <View style={s.activeRow}>
+      {/* Camadas absolutas de destaque para animar apenas opacity e scale sem causar reflow */}
+      {highlightLayers.map((layer) => (
+        <Animated.View
+          key={layer.key}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[
+            s.layerFill,
+            layer.layerStyle,
+            reducedMotion ? pressStyles.transitionStateOpacity : pressStyles.transitionState,
+            layer.active
+              ? pressStyles.stateVisible
+              : reducedMotion
+                ? pressStyles.stateHiddenOpacityOnly
+                : pressStyles.rowHighlightHidden,
+          ]}
+        />
+      ))}
       {/* 1. SÉRIE BADGE */}
       <View style={s.activeColSerie}>
         {isMicroPause ? (
@@ -861,63 +994,124 @@ const SetRow = memo(function SetRow({
                 </Pressable>
               </View>
               <View style={s.activeColCheck}>
-                <Pressable
+                <AnimatedCheckButton
+                  done={true}
+                  reducedMotion={reducedMotion}
                   onPress={() => {
                     triggerHaptic('light');
                     onOpenTechniqueDock?.(set.id);
                   }}
-                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-                  style={({ pressed }) => [
-                    s.checkPressable,
-                    pressed && { opacity: 0.8 },
-                  ]}
                   accessibilityRole="button"
                   accessibilityLabel={`Série ${label} concluída com ${completedTotalReps} repetições, tocar para editar`}
+                />
+              </View>
+            </View>
+          ) : (
+            <View style={s.techniqueSlot}>
+              <View
+                style={s.layerFill}
+                pointerEvents={!isTechniqueActive ? 'auto' : 'none'}
+                accessibilityElementsHidden={isTechniqueActive}
+                importantForAccessibility={!isTechniqueActive ? 'yes' : 'no-hide-descendants'}
+              >
+                <Pressable
+                  disabled={isTechniqueActive}
+                  onPress={() => {
+                    if (isTechniqueActive) return;
+                    triggerHaptic('medium');
+                    onOpenTechniqueDock?.(set.id);
+                  }}
+                  hitSlop={4}
+                  pressRetentionOffset={16}
+                  style={s.layerFill}
+                  accessible={!isTechniqueActive}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Iniciar ${effort || 'técnica'} na série ${label}`}
                 >
-                  <View style={[s.checkCircle, s.checkCircleDone]}>
-                    <Check size={17} color={colors.onSuccess} strokeWidth={3} />
-                  </View>
+                  {({ pressed }) => (
+                    <Animated.View
+                      style={[
+                        s.layerFill,
+                        s.techniqueStartBtn,
+                        reducedMotion
+                          ? pressStyles.transitionStateOpacity
+                          : pressed && !isTechniqueActive
+                            ? pressStyles.transitionPress
+                            : pressStyles.transitionState,
+                        !isTechniqueActive
+                          ? pressed
+                            ? reducedMotion
+                              ? pressStyles.pressedOpacityOnly
+                              : pressStyles.pressed
+                            : pressStyles.stateVisible
+                          : reducedMotion
+                            ? pressStyles.stateHiddenOpacityOnly
+                            : pressStyles.techniqueHidden,
+                      ]}
+                    >
+                      <Play size={12} color={colors.onSurface} fill={colors.onSurface} />
+                      <Text allowFontScaling={true} style={s.techniqueStartBtnText}>
+                        Iniciar
+                      </Text>
+                    </Animated.View>
+                  )}
+                </Pressable>
+              </View>
+
+              <View
+                style={s.layerFill}
+                pointerEvents={isTechniqueActive ? 'auto' : 'none'}
+                accessibilityElementsHidden={!isTechniqueActive}
+                importantForAccessibility={isTechniqueActive ? 'yes' : 'no-hide-descendants'}
+              >
+                <Pressable
+                  disabled={!isTechniqueActive}
+                  onPress={() => {
+                    if (!isTechniqueActive) return;
+                    triggerHaptic('light');
+                    onOpenTechniqueDock?.(set.id);
+                  }}
+                  hitSlop={4}
+                  pressRetentionOffset={16}
+                  style={s.layerFill}
+                  accessible={isTechniqueActive}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${inProgressLabel}, abrir controles da técnica para série ${label}`}
+                >
+                  {({ pressed }) => (
+                    <Animated.View
+                      style={[
+                        s.layerFill,
+                        s.techniqueProgressBtn,
+                        reducedMotion
+                          ? pressStyles.transitionStateOpacity
+                          : pressed && isTechniqueActive
+                            ? pressStyles.transitionPress
+                            : pressStyles.transitionState,
+                        isTechniqueActive
+                          ? pressed
+                            ? reducedMotion
+                              ? pressStyles.pressedOpacityOnly
+                              : pressStyles.pressed
+                            : pressStyles.stateVisible
+                          : reducedMotion
+                            ? pressStyles.stateHiddenOpacityOnly
+                            : pressStyles.techniqueHidden,
+                      ]}
+                    >
+                      <Timer size={13} color={colors.onPrimaryContainer} strokeWidth={2.2} />
+                      <Text
+                        allowFontScaling={true}
+                        numberOfLines={2}
+                        style={s.techniqueProgressBtnText}
+                      >
+                        {inProgressLabel}
+                      </Text>
+                    </Animated.View>
+                  )}
                 </Pressable>
               </View>
             </View>
-          ) : isTechniqueActive ? (
-            <Pressable
-              onPress={() => {
-                triggerHaptic('light');
-                onOpenTechniqueDock?.(set.id);
-              }}
-              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-              style={({ pressed }) => [
-                s.techniqueProgressBtn,
-                pressed && { opacity: 0.85 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`${inProgressLabel}, abrir controles da técnica para série ${label}`}
-            >
-              <Timer size={13} color={colors.onPrimaryContainer} strokeWidth={2.2} />
-              <Text allowFontScaling={true} style={s.techniqueProgressBtnText}>
-                {inProgressLabel}
-              </Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() => {
-                triggerHaptic('medium');
-                onOpenTechniqueDock?.(set.id);
-              }}
-              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-              style={({ pressed }) => [
-                s.techniqueStartBtn,
-                pressed && { opacity: 0.8 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Iniciar ${effort || 'técnica'} na série ${label}`}
-            >
-              <Play size={12} color={colors.onSurface} fill={colors.onSurface} />
-              <Text allowFontScaling={true} style={s.techniqueStartBtnText}>
-                Iniciar
-              </Text>
-            </Pressable>
           )}
         </View>
       ) : (
@@ -950,33 +1144,78 @@ const SetRow = memo(function SetRow({
 
           {/* 5. AÇÃO (Checkmark ✓) */}
           <View style={s.activeColCheck}>
-            <Pressable
-              style={({ pressed }) => [
-                s.checkPressable,
-                pressed && { opacity: 0.75 },
-              ]}
-              hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+            <AnimatedCheckButton
+              done={done}
+              reducedMotion={reducedMotion}
               onPress={() => {
-                triggerHaptic('medium');
+                triggerHaptic(done ? 'light' : 'success');
                 onToggle?.(set.id);
               }}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: done }}
               accessibilityLabel={done ? `Desmarcar série ${label}` : `Concluir série ${label}`}
-            >
-              <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
-                <Check
-                  size={17}
-                  color={done ? colors.onSuccess : colors.onSurfaceVariant}
-                  strokeWidth={done ? 3 : 2.2}
-                />
-              </View>
-            </Pressable>
+            />
           </View>
         </>
       )}
     </View>
   );
+});
+
+const pressStyles = css.create({
+  transitionPress: {
+    transitionProperty: ['transform', 'opacity'],
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionCheckState: {
+    transitionProperty: ['backgroundColor', 'opacity'],
+    transitionDuration: CHECK_STATE_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionState: {
+    transitionProperty: ['opacity', 'transform'],
+    transitionDuration: ROW_STATE_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionStateOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: ROW_STATE_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  idle: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+  },
+  stateVisible: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+  },
+  stateHiddenOpacityOnly: {
+    opacity: 0,
+    transform: [{ scale: 1 }],
+  },
+  rowHighlightHidden: {
+    opacity: 0,
+    transform: [{ scale: 0.985 }],
+  },
+  techniqueHidden: {
+    opacity: 0,
+    transform: [{ scale: 0.95 }],
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.96 }],
+  },
+  pressedOpacityOnly: {
+    opacity: 0.82,
+    transform: [{ scale: 1 }],
+  },
 });
 
 const s = StyleSheet.create({
@@ -1042,8 +1281,8 @@ const s = StyleSheet.create({
   previewBadgeText: {
     fontSize: 12,
     fontFamily: F.numberBold,
-    fontWeight: '700',
     color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
   },
   badgeTextThreeLetters: {
     fontSize: 12,
@@ -1099,9 +1338,9 @@ const s = StyleSheet.create({
   previewMetaPrimary: {
     fontFamily: F.numberBold,
     fontSize: 13.5,
-    fontWeight: '700',
     color: colors.onSurface,
     lineHeight: 18,
+    fontVariant: ['tabular-nums'],
   },
   previewMetaSub: {
     fontFamily: F.body,
@@ -1109,6 +1348,7 @@ const s = StyleSheet.create({
     color: colors.onSurfaceVariant,
     lineHeight: 16,
     marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   previewMenuBtn: {
     width: 36,
@@ -1246,6 +1486,18 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  techniqueSlot: {
+    position: 'relative',
+    width: '100%',
+    height: 46,
+  },
+  layerFill: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
   techniqueCompletedRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1271,9 +1523,9 @@ const s = StyleSheet.create({
   activeStatPrimary: {
     fontFamily: F.numberBold,
     fontSize: 12.5,
-    fontWeight: '700',
     color: colors.onSurface,
     lineHeight: 16,
+    fontVariant: ['tabular-nums'],
   },
   activeStatMetaLine: {
     fontFamily: F.bodyMedium,
@@ -1281,12 +1533,14 @@ const s = StyleSheet.create({
     color: colors.onSurfaceVariant,
     lineHeight: 16,
     marginTop: 1,
+    fontVariant: ['tabular-nums'],
   },
   metaEffortInline: {
     fontFamily: F.body,
     fontSize: 12,
     color: colors.onSurfaceVariant,
     lineHeight: 16,
+    fontVariant: ['tabular-nums'],
   },
   activeStatBlocks: {
     fontFamily: F.numberBold,
@@ -1302,6 +1556,7 @@ const s = StyleSheet.create({
     color: colors.onSurfaceVariant,
     lineHeight: 16,
     marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   sessionOnlyTag: {
     fontSize: 12,
@@ -1321,7 +1576,6 @@ const s = StyleSheet.create({
     textAlign: 'center',
     fontSize: 14,
     fontFamily: F.numberBold,
-    fontWeight: '700',
     color: colors.onSurface,
     fontVariant: ['tabular-nums'],
     paddingVertical: 0,
@@ -1340,8 +1594,6 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(192, 132, 252, 0.08)',
   },
   techniqueStartBtn: {
-    width: '100%',
-    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1351,7 +1603,7 @@ const s = StyleSheet.create({
     borderColor: colors.outline,
     borderRadius: 10,
     paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   techniqueStartBtnText: {
     fontFamily: F.bodyMedium,
@@ -1360,8 +1612,6 @@ const s = StyleSheet.create({
     color: colors.onSurface,
   },
   techniqueProgressBtn: {
-    width: '100%',
-    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1371,14 +1621,13 @@ const s = StyleSheet.create({
     borderColor: colors.primary,
     borderRadius: 10,
     paddingHorizontal: 6,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   techniqueProgressBtnText: {
     flexShrink: 1,
     textAlign: 'center',
     fontFamily: F.numberBold,
     fontSize: 12,
-    fontWeight: '700',
     color: colors.onPrimaryContainer,
     fontVariant: ['tabular-nums'],
   },
@@ -1397,9 +1646,8 @@ const s = StyleSheet.create({
   microPauseTotalText: {
     fontSize: 13,
     fontFamily: F.numberBold,
-    fontWeight: '700',
     color: colors.onSurface,
-    fontVariant: ['tabular-nums'] as any,
+    fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
   checkPressable: {

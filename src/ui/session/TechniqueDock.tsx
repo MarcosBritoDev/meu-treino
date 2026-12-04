@@ -4,14 +4,28 @@ import {
   Text,
   Pressable,
   StyleSheet,
-  Animated,
   AccessibilityInfo,
   BackHandler,
-  PanResponder,
   ScrollView,
   useWindowDimensions,
   findNodeHandle,
 } from 'react-native';
+import Animated, {
+  css,
+  cubicBezier,
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withTiming,
+  cancelAnimation,
+  interpolate,
+  Extrapolation,
+  Easing,
+  useReducedMotion,
+  ReduceMotion,
+} from 'react-native-reanimated';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Radio,
@@ -50,6 +64,23 @@ import {
 import { colors } from '../../theme/colors';
 import { BlockGrid } from './BlockGrid';
 import { F } from './tokens';
+
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
+const PRESS_DURATION = '120ms';
+const SHEET_DISMISS_RATIO = 0.4;
+
+// Projeção exponencial (estilo iOS) para decidir fechamento por velocidade de flick.
+function project(velocity: number, decelerationRate = 0.998): number {
+  'worklet';
+  return ((velocity / 1000) * decelerationRate) / (1 - decelerationRate);
+}
+
+// Resistência elástica ao puxar acima do topo sem deixar vão no rodapé.
+function rubberband(overshoot: number, dimension: number, constant = 0.55): number {
+  'worklet';
+  return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
+}
 
 export interface TechniqueDockSetProps {
   id: string;
@@ -168,84 +199,72 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const canHandsFree = setType === 'cluster' || setType === 'muscle_round';
 
-  // 2. Estado de animação, Reduce Motion, swipe-down e gerenciamento de foco (sem <Modal> nativo)
-  const [reduceMotion, setReduceMotion] = useState(false);
-  const reduceMotionRef = useRef(false);
-  const sheetAnim = useRef(new Animated.Value(mode === 'sheet' ? 1 : 0)).current;
-  const dragY = useRef(new Animated.Value(0)).current;
-  const prevModeRef = useRef<'sheet' | 'mini'>(mode);
+  // 2. Estado de animação na UI thread, Reduce Motion e gerenciamento de foco (sem <Modal> nativo)
+  const reducedMotion = useReducedMotion();
+  const reducedMotionSV = useSharedValue(reducedMotion);
+  const initialSheetHeight = Math.max(240, Math.round(windowHeight * 0.5));
+  const sheetHeight = useSharedValue(initialSheetHeight);
+  const translateY = useSharedValue(mode === 'sheet' && !reducedMotion ? initialSheetHeight : 0);
+  const dragStartY = useSharedValue(0);
+  const backdropProgress = useSharedValue(mode === 'sheet' ? 1 : 0);
+  const isDismissing = useSharedValue(false);
   const sheetTitleRef = useRef<React.ElementRef<typeof Text>>(null);
   const miniDockBarRef = useRef<React.ElementRef<typeof Pressable>>(null);
 
   useEffect(() => {
-    reduceMotionRef.current = reduceMotion;
-  }, [reduceMotion]);
+    reducedMotionSV.set(reducedMotion);
+  }, [reducedMotion, reducedMotionSV]);
 
   useEffect(() => {
-    let mounted = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (mounted) setReduceMotion(Boolean(enabled));
-      })
-      .catch(() => {});
-    const subscription = AccessibilityInfo.addEventListener?.(
-      'reduceMotionChanged',
-      (enabled) => {
-        setReduceMotion(Boolean(enabled));
-      }
-    );
-    return () => {
-      mounted = false;
-      subscription?.remove?.();
-    };
-  }, []);
+    if (mode !== 'sheet') {
+      isDismissing.set(false);
+      return;
+    }
 
-  useEffect(() => {
-    const targetValue = mode === 'sheet' ? 1 : 0;
-    const isInitialOrSame = prevModeRef.current === mode;
-    prevModeRef.current = mode;
-    dragY.setValue(0);
+    isDismissing.set(false);
+    cancelAnimation(translateY);
+    cancelAnimation(backdropProgress);
 
-    if (reduceMotion) {
-      sheetAnim.setValue(targetValue);
-    } else if (isInitialOrSame) {
-      sheetAnim.setValue(targetValue);
+    if (reducedMotion) {
+      translateY.set(0);
+      backdropProgress.set(0);
+      backdropProgress.set(withTiming(1, { duration: 150, easing: EASE_OUT }));
     } else {
-      if (mode === 'sheet') {
-        sheetAnim.setValue(0);
+      const startOffset = Math.max(sheetHeight.get(), 240);
+      backdropProgress.set(1);
+      translateY.set(startOffset);
+      translateY.set(
+        withSpring(0, {
+          duration: 300,
+          dampingRatio: 0.92,
+          overshootClamping: true,
+          reduceMotion: ReduceMotion.System,
+        })
+      );
+    }
+
+    const focusTimer = setTimeout(() => {
+      const node = findNodeHandle(sheetTitleRef.current);
+      if (node) {
+        AccessibilityInfo.setAccessibilityFocus?.(node);
       }
-      Animated.timing(sheetAnim, {
-        toValue: targetValue,
-        duration: mode === 'sheet' ? 200 : 140,
-        useNativeDriver: true,
-      }).start();
+    }, 140);
+    return () => clearTimeout(focusTimer);
+  }, [mode, reducedMotion, translateY, backdropProgress, sheetHeight, isDismissing]);
+
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.get() }],
+  }));
+
+  const backdropAnimatedStyle = useAnimatedStyle(() => {
+    if (reducedMotionSV.get()) {
+      return { opacity: backdropProgress.get() };
     }
-
-    if (mode === 'sheet') {
-      const focusTimer = setTimeout(() => {
-        const node = findNodeHandle(sheetTitleRef.current);
-        if (node) {
-          AccessibilityInfo.setAccessibilityFocus?.(node);
-        }
-      }, 140);
-      return () => clearTimeout(focusTimer);
-    }
-  }, [mode, reduceMotion, sheetAnim, dragY]);
-
-  const backdropOpacity = sheetAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 1],
+    const height = Math.max(sheetHeight.get(), 240);
+    return {
+      opacity: interpolate(translateY.get(), [0, height], [1, 0], Extrapolation.CLAMP),
+    };
   });
-
-  const sheetBaseTranslateY = sheetAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [reduceMotion ? 0 : 40, 0],
-  });
-
-  const sheetTranslateY = useMemo(
-    () => Animated.add(sheetBaseTranslateY, dragY),
-    [sheetBaseTranslateY, dragY]
-  );
 
   // 3. Estado de blocos realizados
   const initialSubReps = useMemo(
@@ -304,6 +323,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   const repeatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const repeatIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const didRepeatRef = useRef<boolean>(false);
+  const stepperValRef = useRef<number>(stepperValue);
+  useEffect(() => {
+    stepperValRef.current = stepperValue;
+  }, [stepperValue]);
 
   const stopStepperRepeat = useCallback(() => {
     if (repeatTimeoutRef.current !== null) {
@@ -317,16 +340,20 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   }, []);
 
   const startStepperRepeat = useCallback(
-    (stepFn: () => void) => {
+    (stepFn: () => void, canStep?: () => boolean) => {
       stopStepperRepeat();
       didRepeatRef.current = false;
       repeatTimeoutRef.current = setTimeout(() => {
         didRepeatRef.current = true;
-        triggerHaptic('selection');
-        stepFn();
-        repeatIntervalRef.current = setInterval(() => {
-          triggerHaptic('selection');
+        if (!canStep || canStep()) {
+          triggerHaptic('light');
           stepFn();
+        }
+        repeatIntervalRef.current = setInterval(() => {
+          if (!canStep || canStep()) {
+            triggerHaptic('light');
+            stepFn();
+          }
         }, 110);
       }, 350);
     },
@@ -334,13 +361,15 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   );
 
   const handleStepperTap = useCallback(
-    (stepFn: () => void) => {
+    (stepFn: () => void, canStep?: () => boolean) => {
       if (didRepeatRef.current) {
         didRepeatRef.current = false;
         return;
       }
-      triggerHaptic('selection');
-      stepFn();
+      if (!canStep || canStep()) {
+        triggerHaptic('light');
+        stepFn();
+      }
     },
     []
   );
@@ -359,8 +388,23 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     five: false,
     end: false,
   });
+  const restTrackWidth = useSharedValue(0);
+  const restProgress = useSharedValue(0);
+
+  const restProgressAnimatedStyle = useAnimatedStyle(() => {
+    const trackW = restTrackWidth.get();
+    if (trackW <= 0) {
+      return { width: 0, opacity: 0 };
+    }
+    return {
+      width: Math.max(0, Math.min(trackW, restProgress.get() * trackW)),
+      opacity: 1,
+    };
+  });
 
   const stopManualRest = () => {
+    cancelAnimation(restProgress);
+    restProgress.set(0);
     manualEndAtRef.current = 0;
     manualLastSecRef.current = 0;
     manualTotalRef.current = 0;
@@ -380,6 +424,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       if (secLeft !== manualLastSecRef.current) {
         manualLastSecRef.current = secLeft;
         setManualRestRemaining(secLeft);
+        if (reducedMotionSV.get()) {
+          const total = Math.max(1, manualTotalRef.current);
+          restProgress.set(Math.max(0, Math.min(1, secLeft / total)));
+        }
 
         if (
           secLeft === 10 &&
@@ -404,6 +452,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
         }
         if (secLeft <= 0 && !manualMilestoneRef.current.end) {
           manualMilestoneRef.current.end = true;
+          cancelAnimation(restProgress);
+          restProgress.set(0);
           triggerHaptic('success');
           setIsManualResting(false);
           setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
@@ -413,7 +463,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     }, 50);
 
     return () => clearInterval(timer);
-  }, [isManualResting]);
+  }, [isManualResting, reducedMotionSV, restProgress]);
 
   // 6. Modo Mãos Livres (Piloto Automático baseado em timestamp real, polling 50ms)
   const [handsFree, setHandsFree] = useState<boolean>(false);
@@ -436,6 +486,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   const [editingBlock, setEditingBlock] = useState<{ index: number; val: number } | null>(
     null
   );
+  const editingBlockValRef = useRef<number>(0);
+  useEffect(() => {
+    editingBlockValRef.current = editingBlock?.val ?? 0;
+  }, [editingBlock]);
 
   useEffect(() => {
     if (editingBlock === null) {
@@ -694,7 +748,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   const doneSum = sumSubReps(subReps);
 
   const startManualPauseAndSaveBlock = () => {
-    triggerHaptic('medium');
+    triggerHaptic('success');
     const nextSubs = [...subReps, stepperValue];
     subRepsRef.current = nextSubs;
     setSubReps(nextSubs);
@@ -704,6 +758,16 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     manualMilestoneRef.current = { ten: false, five: false, end: false };
     manualEndAtRef.current = Date.now() + intraRestS * 1000;
     manualLastSecRef.current = intraRestS;
+    cancelAnimation(restProgress);
+    restProgress.set(1);
+    if (!reducedMotion) {
+      restProgress.set(
+        withTiming(0, {
+          duration: Math.max(100, intraRestS * 1000),
+          easing: Easing.linear,
+        })
+      );
+    }
     setManualRestRemaining(intraRestS);
     setIsManualResting(true);
     setLiveRestAnnouncement(`Pausa curta iniciada: ${intraRestS} segundos`);
@@ -760,9 +824,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     executeManualMainPress();
   };
 
-  // 10. Minimizar, Swipe-down, BackHandler, Reiniciar e Descartar com diálogo temático
-  const handleMinimize = useCallback(() => {
-    triggerHaptic('light');
+  // 10. Minimizar, Swipe-down na UI thread, BackHandler, Reiniciar e Descartar com diálogo temático
+  const commitMinimize = useCallback(() => {
     stopStepperRepeat();
     setConfirmDialog(null);
     setFullScreenVisible(false);
@@ -781,52 +844,150 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     }
   }, [onChangeMode, onMinimizeFocusRestore, onClose, stopStepperRepeat]);
 
+  const fireSnapHomeHaptic = useCallback(() => {
+    triggerHaptic('light');
+  }, []);
+
+  const handleMinimize = useCallback(() => {
+    if (isDismissing.get()) return;
+    triggerHaptic('light');
+    isDismissing.set(true);
+    cancelAnimation(translateY);
+
+    if (reducedMotion) {
+      backdropProgress.set(
+        withTiming(0, { duration: 120, easing: EASE_OUT }, (finished) => {
+          isDismissing.set(false);
+          if (finished) {
+            scheduleOnRN(commitMinimize);
+          }
+        })
+      );
+      return;
+    }
+
+    const targetHeight = Math.max(sheetHeight.get(), 240);
+    translateY.set(
+      withSpring(
+        targetHeight,
+        {
+          duration: 280,
+          dampingRatio: 1,
+          overshootClamping: true,
+          reduceMotion: ReduceMotion.System,
+        },
+        (finished) => {
+          isDismissing.set(false);
+          if (finished) {
+            scheduleOnRN(commitMinimize);
+          }
+        }
+      )
+    );
+  }, [
+    backdropProgress,
+    commitMinimize,
+    isDismissing,
+    reducedMotion,
+    sheetHeight,
+    translateY,
+  ]);
+
   const handleMinimizeRef = useRef(handleMinimize);
   useEffect(() => {
     handleMinimizeRef.current = handleMinimize;
   }, [handleMinimize]);
 
-  const sheetDragPanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_, gestureState) =>
-          gestureState.dy > 4 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
-        onPanResponderMove: (_, gestureState) => {
-          if (!reduceMotionRef.current && gestureState.dy > 0) {
-            dragY.setValue(gestureState.dy);
-          }
-        },
-        onPanResponderRelease: (_, gestureState) => {
-          if (gestureState.dy > 72 || gestureState.vy > 0.6) {
-            dragY.setValue(0);
-            handleMinimizeRef.current();
-            return;
-          }
-          if (reduceMotionRef.current) {
-            dragY.setValue(0);
-          } else {
-            Animated.spring(dragY, {
-              toValue: 0,
-              useNativeDriver: true,
-              bounciness: 4,
-            }).start();
-          }
-        },
-        onPanResponderTerminate: () => {
-          if (reduceMotionRef.current) {
-            dragY.setValue(0);
-          } else {
-            Animated.spring(dragY, {
-              toValue: 0,
-              useNativeDriver: true,
-              bounciness: 4,
-            }).start();
-          }
-        },
-      }),
-    [dragY]
-  );
+  const sheetPanGesture = usePanGesture({
+    enabled:
+      mode === 'sheet' &&
+      !moreMenuVisible &&
+      editingBlock === null &&
+      confirmDialog === null &&
+      !fullScreenVisible,
+    activeOffsetY: [-10, 10],
+    failOffsetX: [-20, 20],
+    onActivate: () => {
+      'worklet';
+      cancelAnimation(translateY);
+      isDismissing.set(false);
+      dragStartY.set(translateY.get());
+    },
+    onUpdate: (e) => {
+      'worklet';
+      const next = dragStartY.get() + e.translationY;
+      const height = Math.max(sheetHeight.get(), 240);
+      if (next >= 0) {
+        translateY.set(next);
+      } else if (reducedMotionSV.get()) {
+        translateY.set(0);
+      } else {
+        translateY.set(rubberband(next, height));
+      }
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      const height = Math.max(sheetHeight.get(), 240);
+      const currentY = translateY.get();
+      const projected = currentY + project(e.velocityY);
+      const shouldDismiss = !e.canceled && projected > height * SHEET_DISMISS_RATIO;
+
+      if (shouldDismiss) {
+        if (reducedMotionSV.get()) {
+          isDismissing.set(true);
+          backdropProgress.set(
+            withTiming(0, { duration: 120, easing: EASE_OUT }, (finished) => {
+              isDismissing.set(false);
+              if (finished) {
+                scheduleOnRN(commitMinimize);
+              }
+            })
+          );
+          return;
+        }
+
+        isDismissing.set(true);
+        translateY.set(
+          withSpring(
+            height,
+            {
+              duration: 280,
+              dampingRatio: 1,
+              velocity: Math.max(0, e.velocityY),
+              overshootClamping: true,
+              reduceMotion: ReduceMotion.System,
+            },
+            (finished) => {
+              isDismissing.set(false);
+              if (finished) {
+                scheduleOnRN(commitMinimize);
+              }
+            }
+          )
+        );
+        return;
+      }
+
+      isDismissing.set(false);
+      if (reducedMotionSV.get()) {
+        translateY.set(0);
+      } else {
+        translateY.set(
+          withSpring(0, {
+            duration: 300,
+            dampingRatio: 0.9,
+            velocity: e.velocityY,
+            overshootClamping: true,
+            reduceMotion: ReduceMotion.System,
+          })
+        );
+      }
+
+      if (currentY > 12) {
+        scheduleOnRN(fireSnapHomeHaptic);
+      }
+    },
+  });
 
   // Pilha de BackHandler do Android: overlays -> fullScreen -> sheet->mini -> false
   useEffect(() => {
@@ -1199,7 +1360,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       {mode === 'sheet' && (
         <View style={s.sheetLayer} pointerEvents="box-none">
           {/* Backdrop animado */}
-          <Animated.View style={[s.backdrop, { opacity: backdropOpacity }]}>
+          <Animated.View style={[s.backdrop, backdropAnimatedStyle]}>
             <Pressable
               style={StyleSheet.absoluteFill}
               onPress={handleMinimize}
@@ -1213,79 +1374,86 @@ export const TechniqueDock = React.memo(function TechniqueDock({
             accessibilityViewIsModal={true}
             onLayout={(e) => {
               const h = Math.round(e.nativeEvent.layout.height);
-              if (h > 0) onSheetHeightChange?.(h);
+              if (h > 0) {
+                sheetHeight.set(h);
+                onSheetHeightChange?.(h);
+              }
             }}
             style={[
               s.sheetContainer,
               {
                 maxHeight: resolvedMaxSheetHeight,
                 paddingBottom: Math.max(insets.bottom, 10),
-                transform: [{ translateY: sheetTranslateY }],
               },
+              sheetAnimatedStyle,
             ]}
           >
-            {/* Alça visual com gesto de arrastar para baixo */}
-            <View
-              style={s.sheetHandleArea}
-              {...sheetDragPanResponder.panHandlers}
-            >
-              <View style={s.sheetHandle} />
-            </View>
+            {/* Extensão inferior fora do fluxo para evitar vão ao esticar para cima */}
+            <View pointerEvents="none" style={s.sheetBottomBleed} />
 
-            {/* 1. CABEÇALHO FIXO NO TOPO (badge + nome + menu ⋯ + minimizar ⌄) */}
-            <View style={s.header}>
-              <View style={s.headerTopRow}>
-                <View style={s.headerTitleLeft}>
-                  <View style={[s.techBadge, { backgroundColor: badgeBg }]}>
-                    <Text
-                      allowFontScaling={true}
-                      style={[s.techBadgeText, { color: badgeTextColor }]}
-                    >
-                      {techBadge}
-                    </Text>
-                  </View>
-
-                  <Text
-                    ref={sheetTitleRef}
-                    allowFontScaling={true}
-                    style={s.techNameText}
-                  >
-                    {techName}
-                  </Text>
+            {/* Alça + cabeçalho como área de arrasto 1:1 na UI thread */}
+            <GestureDetector gesture={sheetPanGesture}>
+              <View collapsable={false}>
+                <View style={s.sheetHandleArea}>
+                  <View style={s.sheetHandle} />
                 </View>
 
-                <View style={s.headerRight}>
-                  <Pressable
-                    onPress={() => {
-                      triggerHaptic('light');
-                      setMoreMenuVisible(true);
-                    }}
-                    hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
-                    style={({ pressed }) => [
-                      s.headerNeutralIconBtn,
-                      pressed && { opacity: 0.75 },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Mais ações"
-                  >
-                    <MoreHorizontal size={19} color={colors.onSurface} strokeWidth={2.2} />
-                  </Pressable>
+                {/* 1. CABEÇALHO FIXO NO TOPO (badge + nome + menu ⋯ + minimizar ⌄) */}
+                <View style={s.header}>
+                  <View style={s.headerTopRow}>
+                    <View style={s.headerTitleLeft}>
+                      <View style={[s.techBadge, { backgroundColor: badgeBg }]}>
+                        <Text
+                          allowFontScaling={true}
+                          style={[s.techBadgeText, { color: badgeTextColor }]}
+                        >
+                          {techBadge}
+                        </Text>
+                      </View>
 
-                  <Pressable
-                    onPress={handleMinimize}
-                    hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
-                    style={({ pressed }) => [
-                      s.headerNeutralIconBtn,
-                      pressed && { opacity: 0.75 },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Minimizar painel"
-                  >
-                    <ChevronDown size={19} color={colors.onSurface} strokeWidth={2.4} />
-                  </Pressable>
+                      <Text
+                        ref={sheetTitleRef}
+                        allowFontScaling={true}
+                        style={s.techNameText}
+                      >
+                        {techName}
+                      </Text>
+                    </View>
+
+                    <View style={s.headerRight}>
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          setMoreMenuVisible(true);
+                        }}
+                        hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
+                        style={({ pressed }) => [
+                          s.headerNeutralIconBtn,
+                          pressed && { opacity: 0.75 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Mais ações"
+                      >
+                        <MoreHorizontal size={19} color={colors.onSurface} strokeWidth={2.2} />
+                      </Pressable>
+
+                      <Pressable
+                        onPress={handleMinimize}
+                        hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
+                        style={({ pressed }) => [
+                          s.headerNeutralIconBtn,
+                          pressed && { opacity: 0.75 },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Minimizar painel"
+                      >
+                        <ChevronDown size={19} color={colors.onSurface} strokeWidth={2.4} />
+                      </Pressable>
+                    </View>
+                  </View>
                 </View>
               </View>
-            </View>
+            </GestureDetector>
 
             {/* 2. MIOLO ROLÁVEL: EXERCÍCIO, MÃOS LIVRES, BLOCOS E TOTAL */}
             <ScrollView
@@ -1497,6 +1665,18 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       {`${String(manualRestRemaining).padStart(2, '0')}s`}
                     </Text>
 
+                    <View
+                      style={s.restProgressTrack}
+                      accessibilityElementsHidden={true}
+                      importantForAccessibility="no-hide-descendants"
+                      onLayout={(e) => {
+                        const w = e.nativeEvent.layout.width;
+                        if (w > 0) restTrackWidth.set(w);
+                      }}
+                    >
+                      <Animated.View style={[s.restProgressFill, restProgressAnimatedStyle]} />
+                    </View>
+
                     <View style={s.restActionsRow}>
                       {!isFixedTotal && subReps.length >= 1 && (
                         <Pressable
@@ -1573,28 +1753,26 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                   <View style={s.manualControlsColumn}>
                     <View style={s.manualControlsRow}>
                       <View style={s.stepperBox}>
-                        <Pressable
+                        <StepperPressButton
                           onPressIn={() =>
-                            startStepperRepeat(() =>
-                              setStepperValue((v) => Math.max(0, v - 1))
+                            startStepperRepeat(
+                              () => setStepperValue((v) => Math.max(0, v - 1)),
+                              () => stepperValRef.current > 0
                             )
                           }
                           onPressOut={stopStepperRepeat}
                           onPress={() =>
-                            handleStepperTap(() =>
-                              setStepperValue((v) => Math.max(0, v - 1))
+                            handleStepperTap(
+                              () => setStepperValue((v) => Math.max(0, v - 1)),
+                              () => stepperValRef.current > 0
                             )
                           }
-                          style={({ pressed }) => [
-                            s.stepperBtn,
-                            pressed && s.stepperBtnPressed,
-                          ]}
-                          accessibilityRole="button"
+                          reducedMotion={reducedMotion}
                           accessibilityLabel="Diminuir repetições"
                           accessibilityValue={{ now: stepperValue, min: 0 }}
                         >
                           <Minus size={20} color={colors.onSurface} strokeWidth={2.4} />
-                        </Pressable>
+                        </StepperPressButton>
 
                         <View
                           style={s.stepperValCol}
@@ -1610,7 +1788,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                           </Text>
                         </View>
 
-                        <Pressable
+                        <StepperPressButton
                           onPressIn={() =>
                             startStepperRepeat(() => setStepperValue((v) => v + 1))
                           }
@@ -1618,29 +1796,18 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                           onPress={() =>
                             handleStepperTap(() => setStepperValue((v) => v + 1))
                           }
-                          style={({ pressed }) => [
-                            s.stepperBtn,
-                            pressed && s.stepperBtnPressed,
-                          ]}
-                          accessibilityRole="button"
+                          reducedMotion={reducedMotion}
                           accessibilityLabel="Aumentar repetições"
                           accessibilityValue={{ now: stepperValue, min: 0 }}
                         >
                           <Plus size={20} color={colors.onSurface} strokeWidth={2.4} />
-                        </Pressable>
+                        </StepperPressButton>
                       </View>
 
                       <Pressable
                         onPress={handleManualMainPress}
-                        style={({ pressed }) => [
-                          s.mainActionBtn,
-                          isMyoRepsBelowMin
-                            ? s.mainActionBtnAlert
-                            : isLastAllowedBlock
-                              ? s.mainActionBtnGreen
-                              : s.mainActionBtnCoral,
-                          pressed && { opacity: 0.88, transform: [{ scale: 0.99 }] },
-                        ]}
+                        pressRetentionOffset={16}
+                        style={s.mainActionBtnSlot}
                         accessibilityRole="button"
                         accessibilityLabel={
                           isMyoRepsBelowMin
@@ -1650,13 +1817,33 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                               : `Registrar bloco de ${stepperValue} repetições e pausar ${intraRestS} segundos`
                         }
                       >
-                        <Text allowFontScaling={true} style={s.mainActionBtnText}>
-                          {isMyoRepsBelowMin
-                            ? 'Encerrar série'
-                            : isLastAllowedBlock
-                              ? 'Concluir série'
-                              : `Feito · Pausar ${intraRestS}s`}
-                        </Text>
+                        {({ pressed }) => (
+                          <Animated.View
+                            style={[
+                              s.mainActionBtn,
+                              isMyoRepsBelowMin
+                                ? s.mainActionBtnAlert
+                                : isLastAllowedBlock
+                                  ? s.mainActionBtnGreen
+                                  : s.mainActionBtnCoral,
+                              reducedMotion
+                                ? pressStyles.transitionOpacity
+                                : pressStyles.transitionPress,
+                              pressed &&
+                                (reducedMotion
+                                  ? pressStyles.actionPressedOpacityOnly
+                                  : pressStyles.actionPressed),
+                            ]}
+                          >
+                            <Text allowFontScaling={true} style={s.mainActionBtnText}>
+                              {isMyoRepsBelowMin
+                                ? 'Encerrar série'
+                                : isLastAllowedBlock
+                                  ? 'Concluir série'
+                                  : `Feito · Pausar ${intraRestS}s`}
+                            </Text>
+                          </Animated.View>
+                        )}
                       </Pressable>
                     </View>
 
@@ -1708,12 +1895,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       triggerHaptic('success');
                       onFinishSet(subReps, false);
                     }}
-                    style={({ pressed }) => [
-                      s.mainActionBtn,
-                      s.mainActionBtnGreen,
-                      subReps.length === 0 && s.mainActionBtnDisabled,
-                      pressed && { opacity: 0.88, transform: [{ scale: 0.99 }] },
-                    ]}
+                    pressRetentionOffset={16}
+                    style={s.mainActionBtnSlot}
                     accessibilityRole="button"
                     accessibilityLabel={
                       subReps.length === 0
@@ -1721,15 +1904,33 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                         : `Concluir série com ${doneSum} repetições`
                     }
                   >
-                    <Text
-                      allowFontScaling={true}
-                      style={[
-                        s.mainActionBtnText,
-                        subReps.length === 0 && s.mainActionBtnTextDisabled,
-                      ]}
-                    >
-                      {subReps.length === 0 ? 'Nenhum bloco feito' : 'Concluir série'}
-                    </Text>
+                    {({ pressed }) => (
+                      <Animated.View
+                        style={[
+                          s.mainActionBtn,
+                          s.mainActionBtnGreen,
+                          subReps.length === 0 && s.mainActionBtnDisabled,
+                          reducedMotion
+                            ? pressStyles.transitionOpacity
+                            : pressStyles.transitionPress,
+                          pressed &&
+                            subReps.length > 0 &&
+                            (reducedMotion
+                              ? pressStyles.actionPressedOpacityOnly
+                              : pressStyles.actionPressed),
+                        ]}
+                      >
+                        <Text
+                          allowFontScaling={true}
+                          style={[
+                            s.mainActionBtnText,
+                            subReps.length === 0 && s.mainActionBtnTextDisabled,
+                          ]}
+                        >
+                          {subReps.length === 0 ? 'Nenhum bloco feito' : 'Concluir série'}
+                        </Text>
+                      </Animated.View>
+                    )}
                   </Pressable>
                 </View>
               ) : (
@@ -1919,32 +2120,32 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                   </Text>
 
                   <View style={s.adjustStepperRow}>
-                    <Pressable
+                    <StepperPressButton
                       onPressIn={() =>
-                        startStepperRepeat(() =>
-                          setEditingBlock((prev) =>
-                            prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
-                          )
+                        startStepperRepeat(
+                          () =>
+                            setEditingBlock((prev) =>
+                              prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
+                            ),
+                          () => editingBlockValRef.current > 0
                         )
                       }
                       onPressOut={stopStepperRepeat}
                       onPress={() =>
-                        handleStepperTap(() =>
-                          setEditingBlock((prev) =>
-                            prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
-                          )
+                        handleStepperTap(
+                          () =>
+                            setEditingBlock((prev) =>
+                              prev ? { ...prev, val: Math.max(0, prev.val - 1) } : null
+                            ),
+                          () => editingBlockValRef.current > 0
                         )
                       }
-                      style={({ pressed }) => [
-                        s.stepperBtn,
-                        pressed && s.stepperBtnPressed,
-                      ]}
-                      accessibilityRole="button"
+                      reducedMotion={reducedMotion}
                       accessibilityLabel="Diminuir repetições do bloco"
                       accessibilityValue={{ now: editingBlock.val, min: 0 }}
                     >
                       <Minus size={20} color={colors.onSurface} />
-                    </Pressable>
+                    </StepperPressButton>
 
                     <View
                       style={s.stepperValCol}
@@ -1960,7 +2161,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                       </Text>
                     </View>
 
-                    <Pressable
+                    <StepperPressButton
                       onPressIn={() =>
                         startStepperRepeat(() =>
                           setEditingBlock((prev) =>
@@ -1976,16 +2177,12 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                           )
                         )
                       }
-                      style={({ pressed }) => [
-                        s.stepperBtn,
-                        pressed && s.stepperBtnPressed,
-                      ]}
-                      accessibilityRole="button"
+                      reducedMotion={reducedMotion}
                       accessibilityLabel="Aumentar repetições do bloco"
                       accessibilityValue={{ now: editingBlock.val, min: 0 }}
                     >
                       <Plus size={20} color={colors.onSurface} />
-                    </Pressable>
+                    </StepperPressButton>
                   </View>
 
                   {/* Ação 1: Salvar reps (não pausa nem reinicia timer de pausa em andamento) */}
@@ -2431,6 +2628,85 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   );
 });
 
+interface StepperPressButtonProps {
+  onPressIn: () => void;
+  onPressOut: () => void;
+  onPress: () => void;
+  reducedMotion: boolean;
+  accessibilityLabel: string;
+  accessibilityValue: { now: number; min: number };
+  children: React.ReactNode;
+}
+
+const StepperPressButton = React.memo(function StepperPressButton({
+  onPressIn,
+  onPressOut,
+  onPress,
+  reducedMotion,
+  accessibilityLabel,
+  accessibilityValue,
+  children,
+}: StepperPressButtonProps) {
+  return (
+    <Pressable
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      onPress={onPress}
+      hitSlop={4}
+      pressRetentionOffset={16}
+      style={s.stepperBtnSlot}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityValue={accessibilityValue}
+    >
+      {({ pressed }) => (
+        <Animated.View
+          style={[
+            s.stepperBtn,
+            reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+            pressed && s.stepperBtnPressed,
+            pressed &&
+              (reducedMotion
+                ? pressStyles.stepperPressedOpacityOnly
+                : pressStyles.stepperPressed),
+          ]}
+        >
+          {children}
+        </Animated.View>
+      )}
+    </Pressable>
+  );
+});
+
+const pressStyles = css.create({
+  transitionPress: {
+    transitionProperty: ['transform', 'opacity'],
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionOpacity: {
+    transitionProperty: 'opacity',
+    transitionDuration: PRESS_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  stepperPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.97 }],
+  },
+  stepperPressedOpacityOnly: {
+    opacity: 0.82,
+    transform: [{ scale: 1 }],
+  },
+  actionPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.97 }],
+  },
+  actionPressedOpacityOnly: {
+    opacity: 0.88,
+    transform: [{ scale: 1 }],
+  },
+});
+
 const s = StyleSheet.create({
   rootSheet: {
     position: 'absolute',
@@ -2465,11 +2741,20 @@ const s = StyleSheet.create({
     paddingTop: 4,
     paddingHorizontal: 16,
   },
+  sheetBottomBleed: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: '100%',
+    height: 48,
+    backgroundColor: colors.surfaceContainer,
+  },
   sheetHandleArea: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    minHeight: 20,
+    paddingTop: 8,
+    paddingBottom: 6,
+    minHeight: 24,
   },
   sheetHandle: {
     width: 40,
@@ -2647,6 +2932,7 @@ const s = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 18,
     color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
 
@@ -2683,6 +2969,7 @@ const s = StyleSheet.create({
     fontFamily: F.bodyMedium,
     fontSize: 13.5,
     color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
   },
   undoChip: {
     flexDirection: 'row',
@@ -2794,6 +3081,7 @@ const s = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
   },
 
   myoWarningBanner: {
@@ -2811,6 +3099,7 @@ const s = StyleSheet.create({
     fontFamily: F.bodyMedium,
     fontSize: 12,
     color: colors.onErrorContainer,
+    fontVariant: ['tabular-nums'],
   },
 
   // Rodapé de Ação
@@ -2836,6 +3125,10 @@ const s = StyleSheet.create({
     borderRadius: 9999,
     paddingHorizontal: 4,
     height: 56,
+  },
+  stepperBtnSlot: {
+    width: 48,
+    height: 48,
   },
   stepperBtn: {
     width: 48,
@@ -2866,8 +3159,12 @@ const s = StyleSheet.create({
     lineHeight: 16,
     color: colors.onSurfaceVariant,
   },
-  mainActionBtn: {
+  mainActionBtnSlot: {
     flex: 1,
+    minHeight: 56,
+  },
+  mainActionBtn: {
+    width: '100%',
     minHeight: 56,
     borderRadius: 9999,
     alignItems: 'center',
@@ -2890,6 +3187,7 @@ const s = StyleSheet.create({
     fontFamily: F.bodyMedium,
     fontSize: 14,
     color: colors.onPrimary,
+    fontVariant: ['tabular-nums'],
   },
   mainActionBtnTextDisabled: {
     color: colors.onSurfaceDisabled,
@@ -2957,6 +3255,22 @@ const s = StyleSheet.create({
     color: colors.onSurface,
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
+  },
+  restProgressTrack: {
+    position: 'relative',
+    width: '100%',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceContainerHigh,
+    overflow: 'hidden',
+  },
+  restProgressFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    bottom: 0,
+    borderRadius: 2,
+    backgroundColor: colors.primary,
   },
   restActionsRow: {
     flexDirection: 'row',
