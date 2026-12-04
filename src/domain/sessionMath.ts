@@ -69,16 +69,34 @@ export const kgToDisplay = (kg: number, unit: Unit): number =>
 export const displayToKg = (value: number, unit: Unit): number =>
   round2(unit === 'kg' ? value : value / KG_TO_LB);
 
-/** "62,5" (pt-BR). kg com até 2 casas; lb com até 1. */
+/** "62,5" (pt-BR) para inputs editáveis. kg com até 2 casas; lb com até 1. */
 export function formatWeight(kg: number | null | undefined, unit: Unit): string {
-  if (kg === null || kg === undefined || Number.isNaN(kg)) return '—';
+  if (kg === null || kg === undefined || !Number.isFinite(kg)) return '—';
   const v = unit === 'kg' ? round2(kg) : round1(kgToDisplay(kg, unit));
   return String(v).replace('.', ',');
 }
 
+/** Formata números somente leitura com separador de milhar pt-BR (ex: 1.284 ou 1.003,1). */
+export function formatNumberBR(
+  val: number | null | undefined,
+  maxDecimals = 2
+): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  return new Intl.NumberFormat('pt-BR', {
+    maximumFractionDigits: maxDecimals,
+  }).format(val);
+}
+
+/** Formata peso somente leitura com separador de milhar pt-BR. */
+export function formatWeightDisplay(kg: number | null | undefined, unit: Unit): string {
+  if (kg === null || kg === undefined || !Number.isFinite(kg)) return '—';
+  const v = unit === 'kg' ? round2(kg) : round1(kgToDisplay(kg, unit));
+  return formatNumberBR(v, unit === 'kg' ? 2 : 1);
+}
+
 /** Formata número com vírgula decimal pt-BR (ex: 7,5 ou 8). */
 export function formatDecimalBR(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—';
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   const rounded = Math.round(val * 10) / 10;
   return String(rounded).replace('.', ',');
 }
@@ -139,18 +157,20 @@ export function formatRepsTarget(set: SetTargetLike): string {
   const min = set.minReps ?? set.min_reps ?? null;
   const max = set.maxReps ?? set.max_reps ?? null;
 
+  const repWord = (n: number) => (n === 1 ? 'rep' : 'reps');
+
   if (mode === 'reps') {
-    return min !== null ? `${min} reps` : '—';
+    return min !== null ? `${min} ${repWord(min)}` : '—';
   }
   if (mode === 'reps_range') {
     if (min !== null && max !== null) {
-      return min === max ? `${min} reps` : `${min}–${max} reps`;
+      return min === max ? `${min} ${repWord(min)}` : `${min}–${max} reps`;
     }
-    return min !== null ? `${min} reps` : '—';
+    return min !== null ? `${min} ${repWord(min)}` : '—';
   }
   if (mode === 'reps_max') {
     const val = max ?? min;
-    return val !== null ? `Até ${val} reps` : 'Reps Max';
+    return val !== null ? `Até ${val} ${repWord(val)}` : 'Reps Max';
   }
   if (mode === 'amrap') {
     return 'AMRAP';
@@ -261,8 +281,8 @@ export function formatEffort(
 
   if (type === 'drop') {
     const rawDrop = set.drop_percent ?? set.dropPercent;
-    if (rawDrop !== null && rawDrop !== undefined && !Number.isNaN(Number(rawDrop))) {
-      const dropPercent = Number(rawDrop);
+    if (rawDrop !== null && rawDrop !== undefined && Number.isFinite(Number(rawDrop))) {
+      const dropPercent = Math.min(90, Math.max(1, Number(rawDrop)));
       const formattedPercent = Number.isInteger(dropPercent)
         ? String(dropPercent)
         : String(round2(dropPercent)).replace('.', ',');
@@ -343,7 +363,8 @@ export function formatTarget(
   const type = set.type || 'normal';
   if (type === 'drop') {
     const rawDrop = set.drop_percent ?? set.dropPercent ?? 20;
-    const dropPercent = Number(rawDrop);
+    const numDrop = Number(rawDrop);
+    const dropPercent = Number.isFinite(numDrop) ? Math.min(90, Math.max(1, numDrop)) : 20;
     const formattedPercent = Number.isInteger(dropPercent)
       ? String(dropPercent)
       : String(round2(dropPercent)).replace('.', ',');
@@ -535,10 +556,36 @@ export function getSetDisplayLabel(
 }
 
 /**
+ * Pré-computa todos os rótulos de exibição em O(N) (evita loop O(N²) no render de listas grandes).
+ */
+export function computeSetDisplayLabels(
+  sets: Array<{ type?: SetType | string; isWarmup?: boolean }>
+): string[] {
+  if (!sets || sets.length === 0) return [];
+  let normalCount = 0;
+  return sets.map((set) => {
+    const type = (set.type || (set.isWarmup ? 'warmup' : 'normal')) as SetType;
+    if (type === 'warmup') return 'A';
+    if (type === 'failure') {
+      normalCount++;
+      return 'F';
+    }
+    if (type === 'drop') return 'D';
+    if (type === 'cluster') return 'CL';
+    if (type === 'muscle_round') return 'MR';
+    if (type === 'myo_reps') return 'MYO';
+    if (type === 'rest_pause') return 'RP';
+
+    normalCount++;
+    return String(normalCount);
+  });
+}
+
+/**
  * Mantém compatibilidade com a função legada setLabels.
  */
 export function setLabels(sets: Array<{ isWarmup?: boolean; type?: SetType | string }>): string[] {
-  return sets.map((_, i) => getSetDisplayLabel(sets, i));
+  return computeSetDisplayLabels(sets);
 }
 
 /**

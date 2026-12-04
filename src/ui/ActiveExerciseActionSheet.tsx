@@ -44,8 +44,8 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
         {/* CABEÇALHO */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
-            <Text variant="headline" style={styles.title} numberOfLines={1}>
-              {exerciseName || 'Opções do exercício'}
+            <Text variant="headline" style={styles.title}>
+              {exerciseName?.trim() || 'Opções do exercício'}
             </Text>
             <View style={styles.infoBadge}>
               <Info size={13} color={colors.primary} strokeWidth={2.2} />
@@ -195,14 +195,16 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: colors.outlineVariant,
+    gap: 8,
   },
   headerLeft: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   title: {

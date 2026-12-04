@@ -112,7 +112,12 @@ export const DevGalleryScreen: React.FC = () => {
               previous={flatFixtureSets.map((item) =>
                 item.previous
                   ? {
-                      weightKg: item.previous.weightKg ?? item.previous.weight ?? 0,
+                      weightKg:
+                        'weightKg' in item.previous && item.previous.weightKg !== undefined
+                          ? item.previous.weightKg
+                          : 'weight' in item.previous && item.previous.weight !== undefined
+                            ? item.previous.weight
+                            : 0,
                       reps: item.previous.reps,
                     }
                   : null

@@ -1,13 +1,16 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { FlashList, FlashListRef } from '@shopify/flash-list';
 import Animated, {
   css,
   cubicBezier,
@@ -43,7 +46,9 @@ import {
   formatRepsTarget,
   formatEffort,
   formatTarget,
-  getSetDisplayLabel,
+  computeSetDisplayLabels,
+  formatNumberBR,
+  formatWeightDisplay,
   canPerformSetAction,
 } from '../../domain/sessionMath';
 import {
@@ -171,6 +176,7 @@ export interface SetTableProps {
   onToggleAllComplete?: () => void;
   onEditWeight?: (setId: string) => void;
   onEditReps?: (setId: string) => void;
+  onFocusInput?: (setId: string, node: any) => void;
   onActiveChange?: (setId: string, field: 'weight' | 'reps', value: any) => void;
   onOpenMenu?: (setId: string) => void;
   onAddSet?: () => void;
@@ -182,11 +188,18 @@ export interface SetTableProps {
   onOpenTechniqueDock?: (setId: string) => void;
 }
 
+const PreviewRowSeparator = () => <View style={{ height: 4 }} />;
+const ActiveRowSeparator = () => <View style={{ height: 6 }} />;
+const LIST_OVERRIDE_PROPS = { initialDrawBatchSize: 16 };
+
 export function SetTable(p: SetTableProps) {
   const mode = p.mode ?? 'active';
   const [activeMenuSetId, setActiveMenuSetId] = useState<string | null>(null);
   const activeTechniqueSetId = p.activeTechniqueSetId ?? p.activeDockSetId ?? null;
   const reducedMotion = useReducedMotion();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isNarrow = windowWidth <= 360;
+  const innerFlashListRef = useRef<FlashListRef<SetVM>>(null);
 
   // Rastreia IDs já montados para animar apenas novas séries inseridas após o mount inicial
   const hasMountedRef = useRef(false);
@@ -197,15 +210,81 @@ export function SetTable(p: SetTableProps) {
     knownSetIdsRef.current = new Set(p.sets.map((item) => item.id));
   }, [p.sets]);
 
-  const rowEntering = reducedMotion ? ROW_ENTER_REDUCED : ROW_ENTER;
-  const rowLayout = reducedMotion ? undefined : ROW_LAYOUT;
+  useEffect(() => {
+    if (activeMenuSetId !== null && !p.sets.some((item) => item.id === activeMenuSetId)) {
+      setActiveMenuSetId(null);
+    }
+  }, [activeMenuSetId, p.sets]);
+
+  const isLargeList = p.sets.length > 25;
+  const shouldVirtualize = p.sets.length > 40;
+  const displayLabels = useMemo(() => computeSetDisplayLabels(p.sets), [p.sets]);
+  const listDrawDistance = Math.max(900, Math.round(windowHeight * 1.5));
+
+  const getSetItemType = useCallback((item: SetVM) => {
+    const t = item.type || (item.isWarmup ? 'warmup' : item.isFailure ? 'failure' : 'normal');
+    if (isMicroPauseTechnique(t)) {
+      const done = Boolean(item.completed || (item.completedAt !== null && item.completedAt !== undefined));
+      return done ? 'micro_done' : 'micro_active';
+    }
+    const hasEffort = Boolean(item.effortMode && item.effortMode !== 'none');
+    return hasEffort ? 'normal_effort' : 'normal';
+  }, []);
+
+  const overrideSetItemLayout = useCallback((layout: { span?: number }) => {
+    layout.span = 1;
+  }, []);
+
+  const handleSetInputFocus = useCallback(
+    (setId: string, node: any) => {
+      if (shouldVirtualize) {
+        const idx = p.sets.findIndex((s) => s.id === setId);
+        if (idx >= 0) {
+          try {
+            innerFlashListRef.current?.scrollToIndex({
+              index: idx,
+              animated: true,
+              viewPosition: 0.3,
+            });
+          } catch {}
+        }
+      }
+      p.onFocusInput?.(setId, node);
+    },
+    [shouldVirtualize, p.sets, p.onFocusInput]
+  );
+
+  const activeExtraData = useMemo(
+    () => ({ activeTechniqueSetId, unit: p.unit, isNarrow }),
+    [activeTechniqueSetId, p.unit, isNarrow]
+  );
+
+  const setKeyExtractor = useCallback((item: SetVM) => item.id, []);
+
+  const rowEntering = isLargeList ? undefined : reducedMotion ? ROW_ENTER_REDUCED : ROW_ENTER;
+  const rowLayout = isLargeList || reducedMotion ? undefined : ROW_LAYOUT;
   const isNewRow = (setId: string) =>
-    hasMountedRef.current && !knownSetIdsRef.current.has(setId);
+    !isLargeList && hasMountedRef.current && !knownSetIdsRef.current.has(setId);
+
+  const truncateRefName = (name?: string) => {
+    if (!name) return undefined;
+    return name.length > 28 ? `${name.slice(0, 27)}…` : name;
+  };
 
   // ==========================================================================
   // 1. MODO PRÉVIA (3 COLUNAS LIMPAS: Série | Meta | ⋮ — SEM PESO, SEM DUPLICATA)
   // ==========================================================================
   if (mode === 'preview') {
+    if (p.sets.length === 0) {
+      return (
+        <View style={s.emptyTableBox}>
+          <Text allowFontScaling={true} style={s.emptyTableText}>
+            Nenhuma série adicionada
+          </Text>
+        </View>
+      );
+    }
+
     const activeMenuIndex = activeMenuSetId
       ? p.sets.findIndex((s) => s.id === activeMenuSetId)
       : -1;
@@ -217,6 +296,122 @@ export function SetTable(p: SetTableProps) {
       canPerformSetAction(p.sets, 'down', activeMenuIndex);
     const canRemove =
       activeMenuIndex >= 0 && canPerformSetAction(p.sets, 'remove', activeMenuIndex);
+
+    const renderPreviewRow = (set: SetVM, i: number) => {
+      const badgeLabel = displayLabels[i] ?? '';
+      const setType = (set.type ||
+        (set.isWarmup ? 'warmup' : set.isFailure ? 'failure' : 'normal')) as string;
+      const repsTarget = formatRepsTarget(set);
+      const refExerciseId = set.effortRefExerciseId ?? set.effort_ref_exercise_id;
+      const rawRefName = refExerciseId
+        ? p.refExerciseName?.(refExerciseId)
+        : undefined;
+      const refName = truncateRefName(rawRefName);
+      const isAdvanced = isMicroPauseTechnique(setType);
+      const rawEffort =
+        setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
+          ? formatTarget(set, p.unit, refName)
+          : '';
+      const effort = rawEffort.replace(/\s*da anterior$/i, '');
+      const isNew = isNewRow(set.id);
+      const isThreeLetters = badgeLabel.length >= 3;
+
+      return (
+        <Animated.View
+          key={set.id}
+          entering={isNew ? rowEntering : undefined}
+          layout={rowLayout}
+          style={s.previewRowWrap}
+        >
+          <Pressable
+            style={({ pressed }) => [
+              s.previewRow,
+              pressed && s.previewRowPressed,
+            ]}
+            onPress={() => p.onRowClick?.(set, badgeLabel)}
+            accessibilityRole="button"
+            accessibilityLabel={`Série ${badgeLabel}, meta ${repsTarget}${
+              effort ? ', ' + effort : ''
+            }`}
+          >
+            {/* 1. SÉRIE BADGE */}
+            <View style={s.previewColSerie}>
+              <View
+                style={[
+                  s.previewBadgeBase,
+                  isThreeLetters && s.badgeThreeLetters,
+                  setType === 'warmup' && s.badgeWarmup,
+                  setType === 'failure' && s.badgeFailure,
+                  setType === 'drop' && s.badgeDrop,
+                  setType === 'cluster' && s.badgeCluster,
+                  setType === 'muscle_round' && s.badgeMuscleRound,
+                  setType === 'myo_reps' && s.badgeMyoReps,
+                  setType === 'rest_pause' && s.badgeRestPause,
+                  (setType === 'normal' || (!setType && !set.isWarmup)) &&
+                    s.badgeNormal,
+                ]}
+              >
+                <Text
+                  allowFontScaling={true}
+                  numberOfLines={1}
+                  style={[
+                    s.previewBadgeText,
+                    isThreeLetters && s.badgeTextThreeLetters,
+                    setType === 'warmup' && s.badgeTextWarmup,
+                    setType === 'failure' && s.badgeTextFailure,
+                    setType === 'drop' && s.badgeTextDrop,
+                    setType === 'cluster' && s.badgeTextCluster,
+                    setType === 'muscle_round' && s.badgeTextMuscleRound,
+                    setType === 'myo_reps' && s.badgeTextMyoReps,
+                    setType === 'rest_pause' && s.badgeTextRestPause,
+                    (setType === 'normal' || (!setType && !set.isWarmup)) &&
+                      s.badgeTextNormal,
+                  ]}
+                >
+                  {badgeLabel}
+                </Text>
+              </View>
+            </View>
+
+            {/* 2. META (Reps em destaque Outfit tabular + Esforço em subtexto) */}
+            <View style={s.previewColMeta}>
+              <Text allowFontScaling={true} style={s.previewMetaPrimary}>
+                {repsTarget}
+              </Text>
+              {Boolean(effort) && (
+                <Text
+                  allowFontScaling={true}
+                  numberOfLines={2}
+                  ellipsizeMode="tail"
+                  style={s.previewMetaSub}
+                >
+                  {effort}
+                </Text>
+              )}
+            </View>
+
+            {/* 3. AÇÃO (⋮) */}
+            <View style={s.previewColAction}>
+              <Pressable
+                style={({ pressed }) => [
+                  s.previewMenuBtn,
+                  pressed && { opacity: 0.6 },
+                ]}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  setActiveMenuSetId(set.id);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Opções da série ${badgeLabel}`}
+              >
+                <MoreVertical size={18} color={colors.onSurfaceVariant} />
+              </Pressable>
+            </View>
+          </Pressable>
+        </Animated.View>
+      );
+    };
 
     return (
       <View style={s.tableContainer}>
@@ -236,125 +431,29 @@ export function SetTable(p: SetTableProps) {
         </View>
 
         {/* Linhas da prévia */}
-        <View style={s.previewRowsContainer}>
-          {p.sets.map((set, i) => {
-            const badgeLabel = getSetDisplayLabel(p.sets, i);
-            const setType = (set.type ||
-              (set.isWarmup ? 'warmup' : set.isFailure ? 'failure' : 'normal')) as string;
-            const repsTarget = formatRepsTarget(set);
-            const refExerciseId = set.effortRefExerciseId ?? set.effort_ref_exercise_id;
-            const refName = refExerciseId
-              ? p.refExerciseName?.(refExerciseId)
-              : undefined;
-            const isAdvanced = isMicroPauseTechnique(setType);
-            const rawEffort =
-              setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
-                ? formatTarget(set, p.unit, refName)
-                : '';
-            const effort = rawEffort.replace(/\s*da anterior$/i, '');
-
-            const isNew = isNewRow(set.id);
-
-            return (
-              <Animated.View
-                key={set.id}
-                entering={isNew ? rowEntering : undefined}
-                layout={rowLayout}
-                style={s.previewRowWrap}
-              >
-                <Pressable
-                  style={({ pressed }) => [
-                    s.previewRow,
-                    pressed && s.previewRowPressed,
-                  ]}
-                  onPress={() => p.onRowClick?.(set, badgeLabel)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Série ${badgeLabel}, meta ${repsTarget}${
-                    effort ? ', ' + effort : ''
-                  }`}
-                >
-                  {/* 1. SÉRIE BADGE */}
-                  <View style={s.previewColSerie}>
-                    {(() => {
-                      const isThreeLetters = badgeLabel.length >= 3;
-                      return (
-                        <View
-                          style={[
-                            s.previewBadgeBase,
-                            isThreeLetters && s.badgeThreeLetters,
-                            setType === 'warmup' && s.badgeWarmup,
-                            setType === 'failure' && s.badgeFailure,
-                            setType === 'drop' && s.badgeDrop,
-                            setType === 'cluster' && s.badgeCluster,
-                            setType === 'muscle_round' && s.badgeMuscleRound,
-                            setType === 'myo_reps' && s.badgeMyoReps,
-                            setType === 'rest_pause' && s.badgeRestPause,
-                            (setType === 'normal' || (!setType && !set.isWarmup)) &&
-                              s.badgeNormal,
-                          ]}
-                        >
-                          <Text
-                            allowFontScaling={true}
-                            numberOfLines={1}
-                            style={[
-                              s.previewBadgeText,
-                              isThreeLetters && s.badgeTextThreeLetters,
-                              setType === 'warmup' && s.badgeTextWarmup,
-                              setType === 'failure' && s.badgeTextFailure,
-                              setType === 'drop' && s.badgeTextDrop,
-                              setType === 'cluster' && s.badgeTextCluster,
-                              setType === 'muscle_round' && s.badgeTextMuscleRound,
-                              setType === 'myo_reps' && s.badgeTextMyoReps,
-                              setType === 'rest_pause' && s.badgeTextRestPause,
-                              (setType === 'normal' || (!setType && !set.isWarmup)) &&
-                                s.badgeTextNormal,
-                            ]}
-                          >
-                            {badgeLabel}
-                          </Text>
-                        </View>
-                      );
-                    })()}
-                  </View>
-
-                  {/* 2. META (Reps em destaque Outfit tabular + Esforço em subtexto) */}
-                  <View style={s.previewColMeta}>
-                    <Text allowFontScaling={true} style={s.previewMetaPrimary}>
-                      {repsTarget}
-                    </Text>
-                    {Boolean(effort) && (
-                      <Text allowFontScaling={true} style={s.previewMetaSub}>
-                        {effort}
-                      </Text>
-                    )}
-                  </View>
-
-                  {/* 3. AÇÃO (⋮) */}
-                  <View style={s.previewColAction}>
-                    <Pressable
-                      style={({ pressed }) => [
-                        s.previewMenuBtn,
-                        pressed && { opacity: 0.6 },
-                      ]}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        setActiveMenuSetId(set.id);
-                      }}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Opções da série ${badgeLabel}`}
-                    >
-                      <MoreVertical size={18} color={colors.onSurfaceVariant} />
-                    </Pressable>
-                  </View>
-                </Pressable>
-              </Animated.View>
-            );
-          })}
-        </View>
+        {shouldVirtualize ? (
+          <View style={{ height: Math.min(540, Math.round(windowHeight * 0.6)) }}>
+            <FlashList
+              data={p.sets}
+              keyExtractor={setKeyExtractor}
+              getItemType={getSetItemType}
+              overrideItemLayout={overrideSetItemLayout}
+              drawDistance={listDrawDistance}
+              overrideProps={LIST_OVERRIDE_PROPS}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              ItemSeparatorComponent={PreviewRowSeparator}
+              renderItem={({ item, index }) => renderPreviewRow(item, index)}
+            />
+          </View>
+        ) : (
+          <View style={s.previewRowsContainer}>
+            {p.sets.map((set, i) => renderPreviewRow(set, i))}
+          </View>
+        )}
 
         {/* Menu Contextual Modal para Ações da Série (Duplicar, Mover, Remover) */}
-        {activeMenuSetId !== null && (
+        {activeMenuSetId !== null && activeMenuIndex >= 0 && (
           <Modal
             transparent
             visible={activeMenuSetId !== null}
@@ -365,7 +464,11 @@ export function SetTable(p: SetTableProps) {
               style={s.menuModalOverlay}
               onPress={() => setActiveMenuSetId(null)}
             >
-              <View style={s.menuModalContent}>
+              <ScrollView
+                style={s.menuModalScroll}
+                contentContainerStyle={s.menuModalContent}
+                bounces={false}
+              >
                 <Pressable
                   style={({ pressed }) => [
                     s.menuItem,
@@ -477,7 +580,7 @@ export function SetTable(p: SetTableProps) {
                     Remover
                   </Text>
                 </Pressable>
-              </View>
+              </ScrollView>
             </Pressable>
           </Modal>
         )}
@@ -488,6 +591,16 @@ export function SetTable(p: SetTableProps) {
   // ==========================================================================
   // 2. MODO ATIVO (5 COLUNAS FOLGADAS: Série | Meta e anterior | kg/lb | Reps | ✓)
   // ==========================================================================
+  if (p.sets.length === 0) {
+    return (
+      <View style={s.emptyTableBox}>
+        <Text allowFontScaling={true} style={s.emptyTableText}>
+          Nenhuma série adicionada
+        </Text>
+      </View>
+    );
+  }
+
   const states = rowStates(
     p.sets.map((s) => ({ completedAt: s.completedAt ?? null }))
   );
@@ -498,10 +611,58 @@ export function SetTable(p: SetTableProps) {
       (s) => Boolean(s.completed || (s.completedAt !== null && s.completedAt !== undefined))
     );
 
+  const colWeightStyle = isNarrow ? s.activeColWeightNarrow : s.activeColWeight;
+  const colRepsStyle = isNarrow ? s.activeColRepsNarrow : s.activeColReps;
+  const colCheckStyle = isNarrow ? s.activeColCheckNarrow : s.activeColCheck;
+
+  const renderActiveRow = (set: SetVM, i: number) => {
+    const badgeLabel = displayLabels[i] ?? '';
+    const prevItem = previousList[i] ?? (set as any).previous ?? null;
+    const isNew = isNewRow(set.id);
+
+    const rowNode = (
+      <SetRow
+        set={set}
+        label={badgeLabel}
+        state={states[i]}
+        previous={prevItem}
+        target={null}
+        unit={p.unit}
+        reducedMotion={reducedMotion}
+        isNarrow={isNarrow}
+        disableHeavyMotion={isLargeList}
+        onToggle={p.onToggle}
+        onEditWeight={p.onEditWeight}
+        onEditReps={p.onEditReps}
+        onFocusInput={handleSetInputFocus}
+        onActiveChange={p.onActiveChange}
+        onOpenMenu={p.onOpenMenu}
+        refExerciseName={p.refExerciseName}
+        onUpdateSubReps={p.onUpdateSubReps}
+        activeTechniqueSetId={activeTechniqueSetId}
+        onOpenTechniqueDock={p.onOpenTechniqueDock}
+      />
+    );
+
+    if (isLargeList) {
+      return <View key={set.id}>{rowNode}</View>;
+    }
+
+    return (
+      <Animated.View
+        key={set.id}
+        entering={isNew ? rowEntering : undefined}
+        layout={rowLayout}
+      >
+        {rowNode}
+      </Animated.View>
+    );
+  };
+
   return (
     <View style={s.tableContainer}>
       {/* CABEÇALHO DE 5 COLUNAS FOLGADAS */}
-      <View style={s.activeHeader}>
+      <View style={[s.activeHeader, isNarrow && s.activeHeaderNarrow]}>
         <Text
           allowFontScaling={true}
           style={[s.headText, s.activeColSerie]}
@@ -512,7 +673,7 @@ export function SetTable(p: SetTableProps) {
         </Text>
         <Text
           allowFontScaling={true}
-          style={[s.headText, s.activeColMeta, { textAlign: 'left' }]}
+          style={[s.headText, s.activeColMeta, isNarrow && s.activeColMetaNarrow, { textAlign: 'left' }]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
@@ -520,7 +681,7 @@ export function SetTable(p: SetTableProps) {
         </Text>
         <Text
           allowFontScaling={true}
-          style={[s.headText, s.activeColWeight]}
+          style={[s.headText, colWeightStyle]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
@@ -528,13 +689,13 @@ export function SetTable(p: SetTableProps) {
         </Text>
         <Text
           allowFontScaling={true}
-          style={[s.headText, s.activeColReps]}
+          style={[s.headText, colRepsStyle]}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
           Reps
         </Text>
-        <View style={s.activeColCheck}>
+        <View style={colCheckStyle}>
           <Pressable
             disabled={p.sets.length === 0}
             onPress={() => {
@@ -558,6 +719,7 @@ export function SetTable(p: SetTableProps) {
             />
             <Text
               allowFontScaling={true}
+              numberOfLines={1}
               style={[
                 s.checkAllHeaderText,
                 allCompleted && p.sets.length > 0 && s.checkAllHeaderTextDone,
@@ -570,40 +732,28 @@ export function SetTable(p: SetTableProps) {
       </View>
 
       {/* LINHAS DA TABELA */}
-      <View style={s.activeRowsContainer}>
-        {p.sets.map((set, i) => {
-          const badgeLabel = getSetDisplayLabel(p.sets, i);
-          const prevItem = previousList[i] ?? (set as any).previous ?? null;
-          const isNew = isNewRow(set.id);
-
-          return (
-            <Animated.View
-              key={set.id}
-              entering={isNew ? rowEntering : undefined}
-              layout={rowLayout}
-            >
-              <SetRow
-                set={set}
-                label={badgeLabel}
-                state={states[i]}
-                previous={prevItem}
-                target={null}
-                unit={p.unit}
-                reducedMotion={reducedMotion}
-                onToggle={p.onToggle}
-                onEditWeight={p.onEditWeight}
-                onEditReps={p.onEditReps}
-                onActiveChange={p.onActiveChange}
-                onOpenMenu={p.onOpenMenu}
-                refExerciseName={p.refExerciseName}
-                onUpdateSubReps={p.onUpdateSubReps}
-                activeTechniqueSetId={activeTechniqueSetId}
-                onOpenTechniqueDock={p.onOpenTechniqueDock}
-              />
-            </Animated.View>
-          );
-        })}
-      </View>
+      {shouldVirtualize ? (
+        <View style={{ height: Math.min(540, Math.round(windowHeight * 0.6)) }}>
+          <FlashList
+            ref={innerFlashListRef}
+            data={p.sets}
+            keyExtractor={setKeyExtractor}
+            getItemType={getSetItemType}
+            overrideItemLayout={overrideSetItemLayout}
+            drawDistance={listDrawDistance}
+            overrideProps={LIST_OVERRIDE_PROPS}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            extraData={activeExtraData}
+            ItemSeparatorComponent={ActiveRowSeparator}
+            renderItem={({ item, index }) => renderActiveRow(item, index)}
+          />
+        </View>
+      ) : (
+        <View style={s.activeRowsContainer}>
+          {p.sets.map((set, i) => renderActiveRow(set, i))}
+        </View>
+      )}
     </View>
   );
 }
@@ -611,6 +761,7 @@ export function SetTable(p: SetTableProps) {
 interface AnimatedCheckButtonProps {
   done: boolean;
   reducedMotion: boolean;
+  disableHeavyMotion?: boolean;
   onPress: () => void;
   accessibilityRole: 'checkbox' | 'button';
   accessibilityState?: { checked: boolean };
@@ -620,6 +771,7 @@ interface AnimatedCheckButtonProps {
 const AnimatedCheckButton = memo(function AnimatedCheckButton({
   done,
   reducedMotion,
+  disableHeavyMotion = false,
   onPress,
   accessibilityRole,
   accessibilityState,
@@ -634,33 +786,45 @@ const AnimatedCheckButton = memo(function AnimatedCheckButton({
       accessibilityState={accessibilityState}
       accessibilityLabel={accessibilityLabel}
     >
-      {({ pressed }) => (
-        <Animated.View
-          style={[
-            s.checkPressable,
-            reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-            pressed
-              ? reducedMotion
-                ? pressStyles.pressedOpacityOnly
-                : pressStyles.pressed
-              : pressStyles.idle,
-          ]}
-        >
+      {({ pressed }) =>
+        disableHeavyMotion ? (
+          <View style={[s.checkPressable, pressed && { opacity: 0.78 }]}>
+            <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
+              <Check
+                size={17}
+                color={done ? colors.onSuccess : colors.onSurfaceVariant}
+                strokeWidth={done ? 3 : 2.2}
+              />
+            </View>
+          </View>
+        ) : (
           <Animated.View
             style={[
-              s.checkCircle,
-              pressStyles.transitionCheckState,
-              done ? s.checkCircleDone : s.checkCirclePending,
+              s.checkPressable,
+              reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
+              pressed
+                ? reducedMotion
+                  ? pressStyles.pressedOpacityOnly
+                  : pressStyles.pressed
+                : pressStyles.idle,
             ]}
           >
-            <Check
-              size={17}
-              color={done ? colors.onSuccess : colors.onSurfaceVariant}
-              strokeWidth={done ? 3 : 2.2}
-            />
+            <Animated.View
+              style={[
+                s.checkCircle,
+                pressStyles.transitionCheckState,
+                done ? s.checkCircleDone : s.checkCirclePending,
+              ]}
+            >
+              <Check
+                size={17}
+                color={done ? colors.onSuccess : colors.onSurfaceVariant}
+                strokeWidth={done ? 3 : 2.2}
+              />
+            </Animated.View>
           </Animated.View>
-        </Animated.View>
-      )}
+        )
+      }
     </Pressable>
   );
 });
@@ -673,9 +837,12 @@ interface SetRowProps {
   target?: TargetVM | null;
   unit: Unit;
   reducedMotion: boolean;
+  isNarrow?: boolean;
+  disableHeavyMotion?: boolean;
   onToggle?: (id: string) => void;
   onEditWeight?: (id: string) => void;
   onEditReps?: (id: string) => void;
+  onFocusInput?: (setId: string, node: any) => void;
   onActiveChange?: (setId: string, field: 'weight' | 'reps', value: any) => void;
   onOpenMenu?: (id: string) => void;
   refExerciseName?: (refExId: string) => string | undefined;
@@ -692,9 +859,12 @@ const SetRow = memo(function SetRow({
   previous,
   unit,
   reducedMotion,
+  isNarrow = false,
+  disableHeavyMotion = false,
   onToggle,
   onEditWeight,
   onEditReps,
+  onFocusInput,
   onActiveChange,
   refExerciseName,
   activeTechniqueSetId,
@@ -703,6 +873,7 @@ const SetRow = memo(function SetRow({
 }: SetRowProps) {
   const [isWeightFocused, setIsWeightFocused] = useState(false);
   const [isRepsFocused, setIsRepsFocused] = useState(false);
+  const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const repsInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
 
   const resolvedActiveTechniqueSetId = activeTechniqueSetId ?? activeDockSetId ?? null;
@@ -721,16 +892,24 @@ const SetRow = memo(function SetRow({
   const prevWeight = previous
     ? (previous as any).weightKg ?? (previous as any).weight
     : null;
+  const prevRepsSafe =
+    previous && Number.isFinite(Number(previous.reps))
+      ? Math.max(0, Math.round(Number(previous.reps)))
+      : null;
   const prevText =
-    previous && prevWeight !== null && prevWeight !== undefined
-      ? `${formatWeight(prevWeight, unit)} ${unit} × ${previous.reps}`
+    previous && prevWeight !== null && prevWeight !== undefined && Number.isFinite(Number(prevWeight)) && prevRepsSafe !== null
+      ? `${formatWeightDisplay(Number(prevWeight), unit)} ${unit} × ${formatNumberBR(prevRepsSafe)}`
       : '—';
 
-  // 2. Meta: formatRepsTarget e esforço
+  // 2. Meta: formatRepsTarget e esforço (trunca refExerciseName com segurança)
   const isAdvanced = isMicroPauseTechnique(setType);
   const repsTarget = formatRepsTarget(set);
   const refExerciseId = set.effortRefExerciseId ?? set.effort_ref_exercise_id;
-  const refName = refExerciseId ? refExerciseName?.(refExerciseId) : undefined;
+  const rawRefName = refExerciseId ? refExerciseName?.(refExerciseId) : undefined;
+  const refName =
+    rawRefName && rawRefName.length > (isNarrow ? 18 : 26)
+      ? `${rawRefName.slice(0, isNarrow ? 17 : 25)}…`
+      : rawRefName;
   const rawEffort =
     setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
       ? (setType === 'drop' ? formatTarget(set, unit, refName) : formatEffort(set, unit, refName))
@@ -739,7 +918,10 @@ const SetRow = memo(function SetRow({
 
   const isManualDrop = setType === 'drop' && Boolean(set.manual_weight || (set as any).manualWeight);
   const rawWeight = set.weightKg ?? (set as any).weight;
-  const displayWeight = rawWeight !== null && rawWeight !== undefined ? formatWeight(rawWeight, unit) : '';
+  const displayWeight =
+    rawWeight !== null && rawWeight !== undefined && Number.isFinite(Number(rawWeight))
+      ? formatWeight(Math.max(0, Number(rawWeight)), unit)
+      : '';
 
   const subReps = parseSubReps(set.sub_reps ?? set.subReps);
   const totalSubReps = sumSubReps(subReps);
@@ -765,13 +947,25 @@ const SetRow = memo(function SetRow({
       : fixedTotalBlocks !== null
         ? `Bloco ${currentBlockNumber}/${fixedTotalBlocks}`
         : `Bloco ${currentBlockNumber}`;
-  const completedTotalReps = subReps.length > 0 ? totalSubReps : (set.reps ?? 0);
 
-  // Non-micro-pause display reps (unchanged)
+  const rawCompletedTotal = subReps.length > 0 ? totalSubReps : (set.reps ?? 0);
+  const completedTotalReps = Number.isFinite(Number(rawCompletedTotal))
+    ? Math.max(0, Math.round(Number(rawCompletedTotal)))
+    : 0;
+  const completedTotalLabel = formatNumberBR(completedTotalReps);
+
+  // Non-micro-pause display reps (sanitizado)
   const displayReps =
     !isMicroPause
-      ? (set.reps !== null && set.reps !== undefined ? String(set.reps) : '')
+      ? set.reps !== null && set.reps !== undefined && Number.isFinite(Number(set.reps))
+        ? String(Math.max(0, Math.round(Number(set.reps))))
+        : ''
       : '';
+
+  const colWeightStyle = isNarrow ? s.activeColWeightNarrow : s.activeColWeight;
+  const colRepsStyle = isNarrow ? s.activeColRepsNarrow : s.activeColReps;
+  const colCheckStyle = isNarrow ? s.activeColCheckNarrow : s.activeColCheck;
+  const colTechStyle = isNarrow ? s.activeColTechniqueNarrow : s.activeColTechnique;
 
   const highlightLayers = [
     { key: 'done', active: done && !current && !isTechniqueActive, layerStyle: s.activeRowDone },
@@ -780,9 +974,17 @@ const SetRow = memo(function SetRow({
   ];
 
   return (
-    <View style={s.activeRow}>
+    <View
+      style={[
+        s.activeRow,
+        isNarrow && s.activeRowNarrow,
+        disableHeavyMotion && done && !current && !isTechniqueActive && s.activeRowDone,
+        disableHeavyMotion && current && s.activeRowCurrent,
+        disableHeavyMotion && isTechniqueActive && s.activeRowDockActive,
+      ]}
+    >
       {/* Camadas absolutas de destaque para animar apenas opacity e scale sem causar reflow */}
-      {highlightLayers.map((layer) => (
+      {!disableHeavyMotion && highlightLayers.map((layer) => (
         <Animated.View
           key={layer.key}
           pointerEvents="none"
@@ -865,19 +1067,28 @@ const SetRow = memo(function SetRow({
             </Text>
           </View>
         )}
-        {Boolean(set.is_session_only) && (
-          <Text allowFontScaling={true} style={s.sessionOnlyTag}>
-            sessão
-          </Text>
-        )}
-        {Boolean(set.isPr) && (
-          <View style={s.prDot} accessibilityLabel="Novo recorde">
-            <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
+        {(Boolean(set.is_session_only) || Boolean(set.isPr)) && (
+          <View style={s.badgeSubRow}>
+            {Boolean(set.is_session_only) && (
+              <Text
+                allowFontScaling={true}
+                maxFontSizeMultiplier={1.2}
+                numberOfLines={1}
+                style={s.sessionOnlyTag}
+              >
+                Extra
+              </Text>
+            )}
+            {Boolean(set.isPr) && (
+              <View style={s.prDot} accessibilityLabel="Novo recorde">
+                <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
+              </View>
+            )}
           </View>
         )}
       </View>
 
-      {/* 2. META E ANTERIOR (Zero truncamento para técnicas de micro-pausa) */}
+      {/* 2. META E ANTERIOR */}
       {isMicroPause && isCompleted ? (
         <Pressable
           onPress={() => {
@@ -885,56 +1096,60 @@ const SetRow = memo(function SetRow({
             onOpenTechniqueDock?.(set.id);
           }}
           hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-          style={({ pressed }) => [s.activeColMeta, pressed && { opacity: 0.78 }]}
+          style={({ pressed }) => [
+            s.activeColMeta,
+            isNarrow && s.activeColMetaNarrow,
+            pressed && { opacity: 0.78 },
+          ]}
           accessibilityRole="button"
           accessibilityLabel={`${effort || repsTarget}, ${repsTarget}${
             subReps.length > 0 ? `, Feito: ${formatSubRepsCompact(subReps)}` : ''
           }. Tocar para revisar ou editar blocos da série ${label}`}
         >
-          <Text allowFontScaling={true} style={s.activeStatPrimary}>
+          <Text allowFontScaling={true} numberOfLines={2} ellipsizeMode="tail" style={s.activeStatPrimary}>
             {effort || repsTarget}
           </Text>
-          <Text allowFontScaling={true} style={s.activeStatMetaLine}>
+          <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatMetaLine}>
             {repsTarget}
           </Text>
           {subReps.length > 0 ? (
             <Text
               allowFontScaling={true}
-              numberOfLines={1}
+              numberOfLines={2}
               ellipsizeMode="tail"
               style={s.activeStatBlocks}
             >
               {`Feito: ${formatSubRepsCompact(subReps)}`}
             </Text>
           ) : (
-            <Text allowFontScaling={true} style={s.activeStatPrev}>
+            <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
               {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
             </Text>
           )}
         </Pressable>
       ) : (
-        <View style={s.activeColMeta}>
+        <View style={[s.activeColMeta, isNarrow && s.activeColMetaNarrow]}>
           {isMicroPause ? (
             <>
-              <Text allowFontScaling={true} style={s.activeStatPrimary}>
+              <Text allowFontScaling={true} numberOfLines={2} ellipsizeMode="tail" style={s.activeStatPrimary}>
                 {effort || repsTarget}
               </Text>
-              <Text allowFontScaling={true} style={s.activeStatMetaLine}>
+              <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatMetaLine}>
                 {repsTarget}
               </Text>
-              <Text allowFontScaling={true} style={s.activeStatPrev}>
+              <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
                 {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
               </Text>
             </>
           ) : (
             <>
-              <Text allowFontScaling={true} style={s.activeStatPrimary}>
+              <Text allowFontScaling={true} numberOfLines={2} ellipsizeMode="tail" style={s.activeStatPrimary}>
                 {repsTarget}
                 {Boolean(effort) && (
                   <Text allowFontScaling={true} style={s.metaEffortInline}>{` • ${effort}`}</Text>
                 )}
               </Text>
-              <Text allowFontScaling={true} style={s.activeStatPrev}>
+              <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
                 {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
               </Text>
             </>
@@ -943,20 +1158,23 @@ const SetRow = memo(function SetRow({
       )}
 
       {/* 3. CARGA (kg ou lb) */}
-      <View style={s.activeColWeight}>
+      <View style={colWeightStyle}>
         <TextInput
+          ref={weightInputRef}
           allowFontScaling={true}
           value={displayWeight === '—' ? '' : displayWeight}
           onChangeText={(val) => onActiveChange?.(set.id, 'weight', val)}
           onFocus={() => {
             setIsWeightFocused(true);
             onEditWeight?.(set.id);
+            onFocusInput?.(set.id, weightInputRef.current);
           }}
           onBlur={() => setIsWeightFocused(false)}
           placeholder="0"
           placeholderTextColor={colors.onSurfaceVariant}
           keyboardType="decimal-pad"
           returnKeyType="next"
+          maxLength={7}
           onSubmitEditing={() => repsInputRef.current?.focus()}
           selectTextOnFocus
           style={[
@@ -971,10 +1189,10 @@ const SetRow = memo(function SetRow({
 
       {/* 4 & 5. REPS + AÇÃO */}
       {isMicroPause ? (
-        <View style={s.activeColTechnique}>
+        <View style={colTechStyle}>
           {isCompleted ? (
             <View style={s.techniqueCompletedRow}>
-              <View style={s.activeColReps}>
+              <View style={colRepsStyle}>
                 <Pressable
                   onPress={() => {
                     triggerHaptic('light');
@@ -986,117 +1204,92 @@ const SetRow = memo(function SetRow({
                     pressed && { opacity: 0.8 },
                   ]}
                   accessibilityRole="button"
-                  accessibilityLabel={`${completedTotalReps} repetições concluídas, tocar para editar blocos da série ${label}`}
+                  accessibilityLabel={`${
+                    completedTotalReps === 1
+                      ? '1 repetição concluída'
+                      : `${completedTotalLabel} repetições concluídas`
+                  }, tocar para editar blocos da série ${label}`}
                 >
-                  <Text allowFontScaling={true} style={s.microPauseTotalText}>
-                    {completedTotalReps}
+                  <Text allowFontScaling={true} numberOfLines={1} style={s.microPauseTotalText}>
+                    {completedTotalLabel}
                   </Text>
                 </Pressable>
               </View>
-              <View style={s.activeColCheck}>
+              <View style={colCheckStyle}>
                 <AnimatedCheckButton
                   done={true}
                   reducedMotion={reducedMotion}
+                  disableHeavyMotion={disableHeavyMotion}
                   onPress={() => {
                     triggerHaptic('light');
                     onOpenTechniqueDock?.(set.id);
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={`Série ${label} concluída com ${completedTotalReps} repetições, tocar para editar`}
+                  accessibilityLabel={`Série ${label} concluída com ${
+                    completedTotalReps === 1 ? '1 repetição' : `${completedTotalLabel} repetições`
+                  }, tocar para editar`}
                 />
               </View>
             </View>
           ) : (
             <View style={s.techniqueSlot}>
-              <View
-                style={s.layerFill}
-                pointerEvents={!isTechniqueActive ? 'auto' : 'none'}
-                accessibilityElementsHidden={isTechniqueActive}
-                importantForAccessibility={!isTechniqueActive ? 'yes' : 'no-hide-descendants'}
-              >
+              {!isTechniqueActive ? (
                 <Pressable
-                  disabled={isTechniqueActive}
                   onPress={() => {
-                    if (isTechniqueActive) return;
                     triggerHaptic('medium');
                     onOpenTechniqueDock?.(set.id);
                   }}
                   hitSlop={4}
                   pressRetentionOffset={16}
-                  style={s.layerFill}
-                  accessible={!isTechniqueActive}
+                  style={s.techniqueFillBtn}
                   accessibilityRole="button"
                   accessibilityLabel={`Iniciar ${effort || 'técnica'} na série ${label}`}
                 >
                   {({ pressed }) => (
                     <Animated.View
                       style={[
-                        s.layerFill,
                         s.techniqueStartBtn,
                         reducedMotion
-                          ? pressStyles.transitionStateOpacity
-                          : pressed && !isTechniqueActive
-                            ? pressStyles.transitionPress
-                            : pressStyles.transitionState,
-                        !isTechniqueActive
-                          ? pressed
-                            ? reducedMotion
-                              ? pressStyles.pressedOpacityOnly
-                              : pressStyles.pressed
-                            : pressStyles.stateVisible
-                          : reducedMotion
-                            ? pressStyles.stateHiddenOpacityOnly
-                            : pressStyles.techniqueHidden,
+                          ? pressStyles.transitionOpacity
+                          : pressStyles.transitionPress,
+                        pressed
+                          ? reducedMotion
+                            ? pressStyles.pressedOpacityOnly
+                            : pressStyles.pressed
+                          : pressStyles.idle,
                       ]}
                     >
                       <Play size={12} color={colors.onSurface} fill={colors.onSurface} />
-                      <Text allowFontScaling={true} style={s.techniqueStartBtnText}>
+                      <Text allowFontScaling={true} numberOfLines={1} style={s.techniqueStartBtnText}>
                         Iniciar
                       </Text>
                     </Animated.View>
                   )}
                 </Pressable>
-              </View>
-
-              <View
-                style={s.layerFill}
-                pointerEvents={isTechniqueActive ? 'auto' : 'none'}
-                accessibilityElementsHidden={!isTechniqueActive}
-                importantForAccessibility={isTechniqueActive ? 'yes' : 'no-hide-descendants'}
-              >
+              ) : (
                 <Pressable
-                  disabled={!isTechniqueActive}
                   onPress={() => {
-                    if (!isTechniqueActive) return;
                     triggerHaptic('light');
                     onOpenTechniqueDock?.(set.id);
                   }}
                   hitSlop={4}
                   pressRetentionOffset={16}
-                  style={s.layerFill}
-                  accessible={isTechniqueActive}
+                  style={s.techniqueFillBtn}
                   accessibilityRole="button"
                   accessibilityLabel={`${inProgressLabel}, abrir controles da técnica para série ${label}`}
                 >
                   {({ pressed }) => (
                     <Animated.View
                       style={[
-                        s.layerFill,
                         s.techniqueProgressBtn,
                         reducedMotion
-                          ? pressStyles.transitionStateOpacity
-                          : pressed && isTechniqueActive
-                            ? pressStyles.transitionPress
-                            : pressStyles.transitionState,
-                        isTechniqueActive
-                          ? pressed
-                            ? reducedMotion
-                              ? pressStyles.pressedOpacityOnly
-                              : pressStyles.pressed
-                            : pressStyles.stateVisible
-                          : reducedMotion
-                            ? pressStyles.stateHiddenOpacityOnly
-                            : pressStyles.techniqueHidden,
+                          ? pressStyles.transitionOpacity
+                          : pressStyles.transitionPress,
+                        pressed
+                          ? reducedMotion
+                            ? pressStyles.pressedOpacityOnly
+                            : pressStyles.pressed
+                          : pressStyles.idle,
                       ]}
                     >
                       <Timer size={13} color={colors.onPrimaryContainer} strokeWidth={2.2} />
@@ -1110,14 +1303,14 @@ const SetRow = memo(function SetRow({
                     </Animated.View>
                   )}
                 </Pressable>
-              </View>
+              )}
             </View>
           )}
         </View>
       ) : (
         <>
           {/* 4. REPS normal */}
-          <View style={s.activeColReps}>
+          <View style={colRepsStyle}>
             <TextInput
               ref={repsInputRef}
               allowFontScaling={true}
@@ -1126,27 +1319,34 @@ const SetRow = memo(function SetRow({
               onFocus={() => {
                 setIsRepsFocused(true);
                 onEditReps?.(set.id);
+                onFocusInput?.(set.id, repsInputRef.current);
               }}
               onBlur={() => setIsRepsFocused(false)}
               placeholder="0"
               placeholderTextColor={colors.onSurfaceVariant}
               keyboardType="numeric"
               returnKeyType="done"
+              maxLength={4}
               selectTextOnFocus
               style={[
                 s.activeBoxInput,
                 isRepsFocused && s.activeBoxInputFocused,
                 done && s.activeBoxInputDone,
               ]}
-              accessibilityLabel={`${displayReps} repetições`}
+              accessibilityLabel={
+                displayReps === '1'
+                  ? '1 repetição'
+                  : `${displayReps || '0'} repetições`
+              }
             />
           </View>
 
           {/* 5. AÇÃO (Checkmark ✓) */}
-          <View style={s.activeColCheck}>
+          <View style={colCheckStyle}>
             <AnimatedCheckButton
               done={done}
               reducedMotion={reducedMotion}
+              disableHeavyMotion={disableHeavyMotion}
               onPress={() => {
                 triggerHaptic(done ? 'light' : 'success');
                 onToggle?.(set.id);
@@ -1367,8 +1567,13 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
+  menuModalScroll: {
+    maxHeight: '80%',
+    flexGrow: 0,
+  },
   menuModalContent: {
-    width: 220,
+    minWidth: 220,
+    maxWidth: '85%',
     backgroundColor: colors.surfaceContainer,
     borderRadius: 16,
     borderWidth: 1,
@@ -1379,6 +1584,20 @@ const s = StyleSheet.create({
     shadowOpacity: 0.4,
     shadowRadius: 16,
     elevation: 12,
+  },
+  emptyTableBox: {
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceContainerHigh,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTableText: {
+    fontFamily: F.body,
+    fontSize: 12.5,
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
   },
   menuItem: {
     flexDirection: 'row',
@@ -1426,6 +1645,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 4,
     marginBottom: 4,
   },
+  activeHeaderNarrow: {
+    paddingHorizontal: 2,
+  },
   activeRowsContainer: {
     gap: 6,
   },
@@ -1436,6 +1658,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 4,
     borderRadius: 10,
     minHeight: 54,
+  },
+  activeRowNarrow: {
+    paddingHorizontal: 2,
   },
   activeRowDone: {
     backgroundColor: 'rgba(255, 122, 89, 0.05)',
@@ -1454,7 +1679,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255, 122, 89, 0.08)',
   },
   activeColSerie: {
-    width: 40,
+    width: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1464,8 +1689,17 @@ const s = StyleSheet.create({
     paddingHorizontal: 6,
     justifyContent: 'center',
   },
+  activeColMetaNarrow: {
+    paddingHorizontal: 4,
+  },
   activeColWeight: {
-    width: 52,
+    width: 58,
+    paddingHorizontal: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeColWeightNarrow: {
+    width: 56,
     paddingHorizontal: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1476,20 +1710,41 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  activeColRepsNarrow: {
+    width: 48,
+    paddingHorizontal: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   activeColCheck: {
-    width: 50,
+    width: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeColCheckNarrow: {
+    width: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activeColTechnique: {
-    width: 100,
+    width: 98,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeColTechniqueNarrow: {
+    width: 92,
     alignItems: 'center',
     justifyContent: 'center',
   },
   techniqueSlot: {
-    position: 'relative',
     width: '100%',
-    height: 46,
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  techniqueFillBtn: {
+    width: '100%',
+    minHeight: 46,
+    justifyContent: 'center',
   },
   layerFill: {
     position: 'absolute',
@@ -1558,17 +1813,23 @@ const s = StyleSheet.create({
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
+  badgeSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    marginTop: 3,
+  },
   sessionOnlyTag: {
-    fontSize: 12,
+    fontSize: 10,
     fontFamily: F.bodyMedium,
     color: colors.onPrimaryContainer,
     fontWeight: '700',
-    marginTop: 2,
     textAlign: 'center',
   },
   activeBoxInput: {
     width: '100%',
-    height: 46,
+    minHeight: 46,
     backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
     borderColor: colors.transparent,
@@ -1578,8 +1839,8 @@ const s = StyleSheet.create({
     fontFamily: F.numberBold,
     color: colors.onSurface,
     fontVariant: ['tabular-nums'],
-    paddingVertical: 0,
-    paddingHorizontal: 1,
+    paddingVertical: 4,
+    paddingHorizontal: 2,
   },
   activeBoxInputFocused: {
     borderColor: colors.primary,
@@ -1594,6 +1855,8 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(192, 132, 252, 0.08)',
   },
   techniqueStartBtn: {
+    width: '100%',
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1603,7 +1866,7 @@ const s = StyleSheet.create({
     borderColor: colors.outline,
     borderRadius: 10,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 6,
   },
   techniqueStartBtnText: {
     fontFamily: F.bodyMedium,
@@ -1612,6 +1875,8 @@ const s = StyleSheet.create({
     color: colors.onSurface,
   },
   techniqueProgressBtn: {
+    width: '100%',
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1621,7 +1886,7 @@ const s = StyleSheet.create({
     borderColor: colors.primary,
     borderRadius: 10,
     paddingHorizontal: 6,
-    paddingVertical: 4,
+    paddingVertical: 6,
   },
   techniqueProgressBtnText: {
     flexShrink: 1,
@@ -1633,8 +1898,7 @@ const s = StyleSheet.create({
   },
   microPauseTotalBtn: {
     width: '100%',
-    minHeight: 44,
-    height: 46,
+    minHeight: 46,
     backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
     borderColor: colors.outline,
@@ -1642,6 +1906,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,
+    paddingVertical: 4,
   },
   microPauseTotalText: {
     fontSize: 13,
@@ -1652,7 +1917,7 @@ const s = StyleSheet.create({
   },
   checkPressable: {
     width: 44,
-    height: 46,
+    minHeight: 46,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1676,9 +1941,6 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
   prDot: {
-    position: 'absolute',
-    top: 2,
-    right: 2,
     width: 14,
     height: 14,
     borderRadius: 7,

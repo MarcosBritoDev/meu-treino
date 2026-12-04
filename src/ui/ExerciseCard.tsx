@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Modal,
   Alert,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   css,
@@ -83,6 +84,8 @@ export interface ExerciseCardProps {
   onUpdateSubReps?: (exerciseId: string, setId: string, subReps: number[], isCompleteAll: boolean) => void;
   activeDockSetId?: string | null;
   onOpenTechniqueDock?: (exerciseId: string, setId: string) => void;
+  onFocusSetInput?: (exerciseId: string, setId: string, node: any) => void;
+  refExerciseName?: (refExId: string) => string | undefined;
   // Bi-set / SuperSet props
   isPaired?: boolean;
   pairPosition?: 'first' | 'second' | 'none';
@@ -122,6 +125,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   onUpdateSubReps,
   activeDockSetId,
   onOpenTechniqueDock,
+  onFocusSetInput,
+  refExerciseName,
   isPaired = false,
   pairPosition = 'none',
   pairType = null,
@@ -134,6 +139,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const [exerciseMenuVisible, setExerciseMenuVisible] = useState(false);
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
   const reducedMotion = useReducedMotion();
+  const { width: windowWidth } = useWindowDimensions();
+  const isNarrow = windowWidth <= 360;
 
   const isExpanded = isExpandedProp !== undefined ? isExpandedProp : internalExpanded;
 
@@ -187,6 +194,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
     <View
       style={[
         styles.cardContainer,
+        isNarrow && styles.cardContainerNarrow,
         !isExpanded && styles.cardContainerCollapsed,
         !isExpanded && isAllCompleted && styles.cardContainerComplete,
         isPaired && [
@@ -253,8 +261,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           <Text style={styles.indexText}>{index + 1}</Text>
           <View style={styles.headerTitleWrap}>
             <View style={styles.nameAndChevronRow}>
-              <Text style={styles.exerciseNameText} numberOfLines={1}>
-                {exercise.name}
+              <Text style={styles.exerciseNameText} numberOfLines={mode === 'active' ? 2 : 1}>
+                {exercise.name?.trim() ? exercise.name : 'Exercício sem nome'}
               </Text>
               {isExpanded ? (
                 <ChevronDown size={15} color="#71717A" strokeWidth={2} style={styles.chevron} />
@@ -320,6 +328,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             onChangeText={(text) => onUpdateNote?.(exercise.id, text)}
             placeholder="Adicionar nota do exercício..."
             placeholderTextColor="#636366"
+            multiline
+            maxLength={500}
             style={styles.noteInput}
             accessibilityLabel="Nota do exercício"
           />
@@ -330,6 +340,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             sets={exercise.sets || []}
             unit={unit}
             previous={(exercise.sets || []).map((s: any) => s.previous ?? null)}
+            refExerciseName={refExerciseName}
             onRowClick={(set, badgeLabel) => onRowClick?.(exercise, set, badgeLabel)}
             onMenuAction={(action, setId) => onMenuAction?.(exercise.id, action, setId)}
             onToggle={(setId) => {
@@ -337,8 +348,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
               if (targetSet) onToggleComplete?.(exercise.id, targetSet);
             }}
             onToggleAllComplete={() => onToggleAllComplete?.(exercise.id)}
-            onEditWeight={(setId) => onActiveChange?.(exercise.id, setId, 'weight', null)}
-            onEditReps={(setId) => onActiveChange?.(exercise.id, setId, 'reps', null)}
+            onFocusInput={(setId, node) => onFocusSetInput?.(exercise.id, setId, node)}
             onActiveChange={(setId, field, val) => onActiveChange?.(exercise.id, setId, field, val)}
             onUpdateSubReps={(setId, subReps, isCompleteAll) =>
               onUpdateSubReps?.(exercise.id, setId, subReps, isCompleteAll)
@@ -349,10 +359,10 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
 
           {/* RODAPÉ DO CARD: + Adicionar série, Substituir, Anilhas */}
           <Animated.View
-            layout={reducedMotion ? undefined : FOOTER_LAYOUT}
+            layout={reducedMotion || setsList.length > 25 ? undefined : FOOTER_LAYOUT}
             style={styles.footerRow}
           >
-            <View style={styles.footerActionsLeft}>
+            <View style={[styles.footerActionsLeft, isNarrow && styles.footerActionsLeftNarrow]}>
               <Pressable
                 onPress={() => {
                   triggerHaptic('light');
@@ -601,6 +611,9 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 12,
   },
+  cardContainerNarrow: {
+    paddingHorizontal: 10,
+  },
   cardContainerCollapsed: {
     paddingVertical: 12,
     paddingHorizontal: 14,
@@ -691,6 +704,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     marginTop: 2,
     marginBottom: 6,
+    maxHeight: 72,
     backgroundColor: 'transparent',
   },
   footerRow: {
@@ -703,9 +717,15 @@ const styles = StyleSheet.create({
     borderTopColor: '#2D2925',
   },
   footerActionsLeft: {
+    flex: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 16,
+    columnGap: 16,
+    rowGap: 4,
+  },
+  footerActionsLeftNarrow: {
+    columnGap: 12,
   },
   footerActionBtn: {
     flexDirection: 'row',
@@ -796,8 +816,10 @@ const styles = StyleSheet.create({
   },
   pairHeaderBanner: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     marginBottom: 10,
     paddingBottom: 8,
     borderBottomWidth: 1,
@@ -805,8 +827,11 @@ const styles = StyleSheet.create({
   },
   pairHeaderLeft: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 1,
+    minWidth: 0,
   },
   pairBadgePill: {
     paddingHorizontal: 8,

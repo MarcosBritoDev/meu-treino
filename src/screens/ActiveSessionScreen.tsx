@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
-  ScrollView,
   StyleSheet,
   Pressable,
   TextInput,
   Modal,
+  Keyboard,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
+import { FlashList, FlashListRef } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -66,6 +68,7 @@ import { TechniqueDock } from '../ui/session/TechniqueDock';
 import {
   Unit,
   formatWeight,
+  formatWeightDisplay,
   parseNumber,
   displayToKg,
   detectarPR,
@@ -100,6 +103,7 @@ import {
 const MINI_DOCK_HEIGHT = 96;
 const SHEET_DOCK_HEIGHT = 400;
 const REST_TIMER_HEIGHT = 136;
+const EXERCISE_LIST_OVERRIDE_PROPS = { initialDrawBatchSize: 8 };
 
 // Persistência em memória por sessão para restaurar técnica ativa ao navegar/retornar sem alterar SQLite
 const persistedActiveTechniqueBySession = new Map<
@@ -162,7 +166,8 @@ export const ActiveSessionScreen: React.FC = () => {
   // Mantém a tela acesa durante todo o treino em andamento
   useKeepAwake();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isNarrow = windowWidth <= 360;
 
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteParams>();
@@ -204,6 +209,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const [exercises, setExercises] = useState<ActiveExerciseItem[]>([]);
+  const [refExerciseNamesMap, setRefExerciseNamesMap] = useState<Record<string, string>>({});
   const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
 
@@ -213,6 +219,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const [restTotalSeconds, setRestTotalSeconds] = useState<number>(90);
   const [restRemaining, setRestRemaining] = useState<number>(0);
   const [restTriggeredBySetId, setRestTriggeredBySetId] = useState<string | null>(null);
+  const [measuredRestHeight, setMeasuredRestHeight] = useState<number>(0);
 
   // Estado único da técnica de micro-pausa ativa (sheet | mini)
   const [activeTechniqueSetId, setActiveTechniqueSetIdState] = useState<string | null>(null);
@@ -224,11 +231,14 @@ export const ActiveSessionScreen: React.FC = () => {
   const [layoutTick, setLayoutTick] = useState<number>(0);
   const [resetTechniqueConfirmSetId, setResetTechniqueConfirmSetId] = useState<string | null>(null);
 
-  const scrollViewRef = useRef<ScrollView>(null);
+  const flashListRef = useRef<FlashListRef<ActiveExerciseItem>>(null);
   const currentScrollYRef = useRef<number>(0);
-  const exercisesListYRef = useRef<number>(0);
   const exerciseLayoutsRef = useRef<Record<string, { y: number; height: number }>>({});
   const pendingScrollSetIdRef = useRef<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
+  const keyboardHeightRef = useRef<number>(0);
+  const focusedInputRef = useRef<{ exerciseId: string; setId: string; node: any } | null>(null);
+  const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setActiveTechniqueSetId = useCallback(
     (
@@ -329,6 +339,7 @@ export const ActiveSessionScreen: React.FC = () => {
       setRestTriggeredBySetId(null);
       setActiveTechniqueSetIdState(null);
       setTechniqueDockModeState('sheet');
+      setRefExerciseNamesMap(fixture.refExerciseNames ?? {});
       setExercises(fixture.exercises);
       const nextExpanded: Record<string, boolean> = {};
       fixture.exercises.forEach((item) => {
@@ -576,6 +587,33 @@ export const ActiveSessionScreen: React.FC = () => {
 
       setExercises(items);
 
+      // Mapeia nomes de exercícios referenciados em % de 1RM
+      const refMap: Record<string, string> = {};
+      items.forEach((ex) => {
+        refMap[ex.exerciseId] = ex.name;
+      });
+      const missingRefIds = Array.from(
+        new Set(
+          items
+            .flatMap((ex) => ex.sets.map((st) => st.effortRefExerciseId))
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+            .filter((id) => !refMap[id])
+        )
+      );
+      if (missingRefIds.length > 0) {
+        try {
+          const placeholders = missingRefIds.map(() => '?').join(',');
+          const refRows = rawDb.getAllSync<{ id: string; name: string }>(
+            `SELECT id, name FROM exercises WHERE id IN (${placeholders})`,
+            missingRefIds
+          );
+          refRows.forEach((row) => {
+            refMap[row.id] = row.name;
+          });
+        } catch {}
+      }
+      setRefExerciseNamesMap(refMap);
+
       // Restaura técnica ativa salva em memória ou série de micro-pausa com andamento não concluído
       if (sessionId) {
         const saved = persistedActiveTechniqueBySession.get(sessionId);
@@ -668,6 +706,11 @@ export const ActiveSessionScreen: React.FC = () => {
     const pad = (n: number) => String(n).padStart(2, '0');
     if (mins >= 60) {
       const hours = Math.floor(mins / 60);
+      if (hours >= 24) {
+        const days = Math.floor(hours / 24);
+        const remHours = hours % 24;
+        return `${days}d ${remHours}h`;
+      }
       const remMins = mins % 60;
       return `${pad(hours)}:${pad(remMins)}:${pad(secs)}`;
     }
@@ -1200,20 +1243,22 @@ export const ActiveSessionScreen: React.FC = () => {
       } else {
         const parsed = typeof value === 'number' ? value : parseNumber(String(value));
         if (parsed !== null) {
-          const kg = unit === 'kg' ? parsed : displayToKg(parsed, unit);
-          updateExerciseSetWeight(exerciseId, setId, kg, false);
+          const clampedDisplay = Math.min(2000, Math.max(0, parsed));
+          const kg = unit === 'kg' ? clampedDisplay : displayToKg(clampedDisplay, unit);
+          updateExerciseSetWeight(exerciseId, setId, Math.min(2000, kg), false);
         }
       }
     } else if (field === 'reps') {
       const parsed = typeof value === 'number' ? value : parseInt(String(value), 10);
       if (!isNaN(parsed) && parsed >= 0) {
-        rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [parsed, setId]);
+        const clampedReps = Math.min(9999, Math.max(0, Math.round(parsed)));
+        rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [clampedReps, setId]);
         setExercises((prev) =>
           prev.map((ex) =>
             ex.id === exerciseId
               ? {
                   ...ex,
-                  sets: ex.sets.map((s) => (s.id === setId ? { ...s, reps: parsed } : s)),
+                  sets: ex.sets.map((s) => (s.id === setId ? { ...s, reps: clampedReps } : s)),
                 }
               : ex
           )
@@ -2360,6 +2405,12 @@ export const ActiveSessionScreen: React.FC = () => {
   }, [isTechniqueSheetOpen, activeTechniqueSetId]);
 
   useEffect(() => {
+    if (!restActive) {
+      setMeasuredRestHeight(0);
+    }
+  }, [restActive]);
+
+  useEffect(() => {
     if (
       !isTechniqueSheetOpen ||
       !activeTechniqueEntry ||
@@ -2375,29 +2426,16 @@ export const ActiveSessionScreen: React.FC = () => {
     }
 
     const { exercise, set } = activeTechniqueEntry;
-    const exLayout = exerciseLayoutsRef.current[exercise.id];
-    if (!exLayout || exLayout.height <= 0) {
-      return;
-    }
-
     const exIdx = exercises.findIndex((e) => e.id === exercise.id);
-    const nextEx = exIdx >= 0 && exIdx < exercises.length - 1 ? exercises[exIdx + 1] : null;
-    const isFirstOfPair = Boolean(exercise.supersetId) && nextEx?.supersetId === exercise.supersetId;
+    if (exIdx < 0) return;
 
-    const headerOffset = isFirstOfPair ? 158 : 117;
-    const footerOffset = isFirstOfPair ? 80 : 88;
+    const exLayout = exerciseLayoutsRef.current[exercise.id];
     const totalSets = Math.max(1, exercise.sets.length);
     const setIdx = Math.max(0, exercise.sets.findIndex((s) => s.id === set.id));
-    const rowsAreaHeight = Math.max(58 * totalSets, exLayout.height - headerOffset - footerOffset);
-    const approxRowHeight = rowsAreaHeight / totalSets;
-
-    const rowTopInCard = headerOffset + approxRowHeight * setIdx;
-    const rowBottomInCard = headerOffset + approxRowHeight * (setIdx + 1);
-
-    const rowTop = exercisesListYRef.current + exLayout.y + rowTopInCard;
-    const rowBottom = exercisesListYRef.current + exLayout.y + rowBottomInCard;
-    const rowMargin = 12;
-    const neededAboveSheet = Math.ceil(rowBottom - rowTop + rowMargin * 2);
+    const estimatedRowHeight = exLayout && exLayout.height > 0
+      ? Math.max(58, (exLayout.height - 180) / totalSets)
+      : 68;
+    const neededAboveSheet = Math.ceil(estimatedRowHeight + 24);
 
     const minSheetHeight = Math.round(windowHeight * 0.4);
     const availableAboveSheet = scrollViewportHeight - measuredSheetHeight;
@@ -2414,26 +2452,28 @@ export const ActiveSessionScreen: React.FC = () => {
     }
 
     const effectiveAvailable = Math.max(0, scrollViewportHeight - measuredSheetHeight);
-    const visibleTop = currentScrollYRef.current;
-    const visibleBottom = visibleTop + effectiveAvailable;
-    const isFullyVisibleAboveSheet =
-      rowTop - rowMargin >= visibleTop && rowBottom + rowMargin <= visibleBottom;
+    const viewRatio =
+      effectiveAvailable > 0
+        ? Math.min(0.45, Math.max(0.08, (effectiveAvailable * 0.35) / scrollViewportHeight))
+        : 0.15;
 
-    if (!isFullyVisibleAboveSheet) {
-      const rowCenter = (rowTop + rowBottom) / 2;
-      let targetY = Math.max(0, Math.round(rowCenter - effectiveAvailable / 2));
-      if (rowBottom + rowMargin > targetY + effectiveAvailable) {
-        targetY = Math.max(0, Math.round(rowBottom + rowMargin - effectiveAvailable));
+    const timer = setTimeout(() => {
+      try {
+        flashListRef.current?.scrollToIndex({
+          index: exIdx,
+          animated: true,
+          viewPosition: viewRatio,
+        });
+      } catch {
+        const y = exLayout?.y ?? 0;
+        flashListRef.current?.scrollToOffset({
+          offset: Math.max(0, y + setIdx * 58 - 40),
+          animated: true,
+        });
       }
-
-      const timer = setTimeout(() => {
-        scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
-        pendingScrollSetIdRef.current = null;
-      }, 50);
-      return () => clearTimeout(timer);
-    } else {
       pendingScrollSetIdRef.current = null;
-    }
+    }, 50);
+    return () => clearTimeout(timer);
   }, [
     isTechniqueSheetOpen,
     activeTechniqueEntry,
@@ -2456,7 +2496,9 @@ export const ActiveSessionScreen: React.FC = () => {
   const dynamicBottomPadding = useMemo(() => {
     const miniHeight =
       activeTechniqueEntry && techniqueDockMode === 'mini' ? miniDockHeight : 0;
-    const restHeight = !activeTechniqueEntry && restActive ? REST_TIMER_HEIGHT : 0;
+    const restHeight = !activeTechniqueEntry && restActive
+      ? (measuredRestHeight > 0 ? measuredRestHeight + 16 : REST_TIMER_HEIGHT)
+      : 0;
     const sheetExtra = isTechniqueSheetOpen
       ? measuredSheetHeight > 0
         ? measuredSheetHeight
@@ -2464,7 +2506,9 @@ export const ActiveSessionScreen: React.FC = () => {
       : 0;
     const floatingClearance =
       sheetExtra > 0 ? sheetExtra : Math.max(miniHeight, restHeight);
-    return 48 + floatingClearance + insets.bottom;
+    const devToggleClearance = __DEV__ ? 40 : 0;
+    const bottomArea = floatingClearance + devToggleClearance + insets.bottom;
+    return 48 + Math.max(bottomArea, keyboardHeight + devToggleClearance);
   }, [
     activeTechniqueEntry,
     techniqueDockMode,
@@ -2472,99 +2516,191 @@ export const ActiveSessionScreen: React.FC = () => {
     isTechniqueSheetOpen,
     measuredSheetHeight,
     restActive,
+    measuredRestHeight,
+    keyboardHeight,
     insets.bottom,
   ]);
+
+  const ensureFocusedInputVisible = useCallback(
+    (
+      target: { exerciseId: string; setId: string; node: any },
+      kbdHeight: number
+    ) => {
+      const exIdx = exercises.findIndex((e) => e.id === target.exerciseId);
+      if (exIdx < 0) return;
+
+      const miniHeight =
+        activeTechniqueEntry && techniqueDockMode === 'mini' ? miniDockHeight : 0;
+      const restHeight =
+        !activeTechniqueEntry && restActive
+          ? measuredRestHeight > 0
+            ? measuredRestHeight + 16
+            : REST_TIMER_HEIGHT
+          : 0;
+      const devToggleClearance = __DEV__ ? 44 : 0;
+      const bottomArea = Math.max(miniHeight, restHeight) + devToggleClearance + insets.bottom;
+      const effectiveKeyboard =
+        kbdHeight > 0 ? kbdHeight + devToggleClearance : Platform.OS === 'web' ? 0 : 280;
+      const bottomObstruction = Math.max(bottomArea, effectiveKeyboard) + 20;
+      const safeBottomY = windowHeight - bottomObstruction;
+      const safeTopY = insets.top + 68;
+
+      if (target.node && typeof target.node.measureInWindow === 'function') {
+        target.node.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+          if (!Number.isFinite(y) || !Number.isFinite(h)) return;
+          const inputBottom = y + h;
+          if (inputBottom > safeBottomY) {
+            const delta = inputBottom - safeBottomY + 12;
+            flashListRef.current?.scrollToOffset({
+              offset: Math.max(0, currentScrollYRef.current + delta),
+              animated: true,
+            });
+          } else if (y < safeTopY) {
+            const delta = safeTopY - y + 12;
+            flashListRef.current?.scrollToOffset({
+              offset: Math.max(0, currentScrollYRef.current - delta),
+              animated: true,
+            });
+          }
+        });
+      } else {
+        try {
+          flashListRef.current?.scrollToIndex({
+            index: exIdx,
+            animated: true,
+            viewPosition: 0.25,
+          });
+        } catch {}
+      }
+    },
+    [
+      exercises,
+      activeTechniqueEntry,
+      techniqueDockMode,
+      miniDockHeight,
+      restActive,
+      measuredRestHeight,
+      insets.bottom,
+      insets.top,
+      windowHeight,
+    ]
+  );
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const h = Math.round(e.endCoordinates?.height ?? 0);
+      keyboardHeightRef.current = h;
+      setKeyboardHeight(h);
+      if (focusedInputRef.current) {
+        if (focusScrollTimerRef.current) clearTimeout(focusScrollTimerRef.current);
+        focusScrollTimerRef.current = setTimeout(() => {
+          if (focusedInputRef.current) {
+            ensureFocusedInputVisible(focusedInputRef.current, h);
+          }
+        }, 60);
+      }
+    });
+
+    const didShowSub =
+      Platform.OS === 'ios'
+        ? Keyboard.addListener('keyboardDidShow', (e) => {
+            const h = Math.round(e.endCoordinates?.height ?? 0);
+            keyboardHeightRef.current = h;
+            setKeyboardHeight(h);
+            if (focusedInputRef.current) {
+              ensureFocusedInputVisible(focusedInputRef.current, h);
+            }
+          })
+        : null;
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      keyboardHeightRef.current = 0;
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      didShowSub?.remove();
+      hideSub.remove();
+      if (focusScrollTimerRef.current) clearTimeout(focusScrollTimerRef.current);
+    };
+  }, [ensureFocusedInputVisible]);
+
+  const handleFocusSetInput = useCallback(
+    (exerciseId: string, setId: string, node: any) => {
+      const nextTarget = { exerciseId, setId, node };
+      focusedInputRef.current = nextTarget;
+      if (focusScrollTimerRef.current) clearTimeout(focusScrollTimerRef.current);
+      focusScrollTimerRef.current = setTimeout(() => {
+        ensureFocusedInputVisible(nextTarget, keyboardHeightRef.current);
+      }, 90);
+    },
+    [ensureFocusedInputVisible]
+  );
+
+  const exerciseKeyExtractor = useCallback((item: ActiveExerciseItem) => item.id, []);
+
+  const getExerciseItemType = useCallback(
+    (item: ActiveExerciseItem) => {
+      if (expandedMap[item.id] === false) return 'collapsed';
+      const count = item.sets.length;
+      if (count === 0) return 'empty';
+      if (count > 40) return 'virtualized_sets';
+      if (count <= 4) return 'expanded_xs';
+      if (count <= 10) return 'expanded_sm';
+      return 'expanded_md';
+    },
+    [expandedMap]
+  );
+
+  const overrideExerciseItemLayout = useCallback((layout: { span?: number }) => {
+    layout.span = 1;
+  }, []);
+
+  const flashDrawDistance = Math.max(1200, Math.round(windowHeight * 2));
+
+  const flashExtraData = useMemo(
+    () => ({ expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap }),
+    [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap]
+  );
+
+  const listContentContainerStyle = useMemo(
+    () => ({
+      paddingHorizontal: isNarrow ? 10 : 16,
+      paddingTop: 12,
+      paddingBottom: dynamicBottomPadding,
+    }),
+    [isNarrow, dynamicBottomPadding]
+  );
+
+  const displaySessionName = sessionName.trim() || 'Treino sem nome';
+  const getRefExerciseName = useCallback(
+    (refExId: string) => refExerciseNamesMap[refExId],
+    [refExerciseNamesMap]
+  );
 
   // Progressão fina coral
   const progressRatio = exercises.length > 0 ? completedExercisesCount / exercises.length : 0;
 
-  return (
-    <View style={styles.screenRoot}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      {/* 1. BARRA SUPERIOR (ESTILO STITCH) */}
-      <View style={styles.topBar}>
-        {/* Esquerda: Botão de Descanso manual com touch target >= 48dp */}
-        <Pressable
-          onPress={() => {
-            triggerHaptic('light');
-            startRestTimer(defaultRestS || 90);
-          }}
-          style={styles.topToolButton}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel="Iniciar descanso manual"
-        >
-          <Timer size={18} color="#B7ADA3" strokeWidth={2} />
-          <Text style={styles.topToolLabel}>Descanso</Text>
-        </Pressable>
-
-        {/* Direita: Pílula de Tempo + Botão Finalizar Coral com separação segura (16dp) */}
-        <View style={styles.topBarRightControls}>
-          <Pressable
-            onPress={handleTogglePause}
-            style={styles.liveTimerPill}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            accessibilityRole="button"
-            accessibilityLabel={isPaused ? 'Retomar treino' : 'Pausar treino'}
-          >
-            {isPaused ? (
-              <Play size={13} color="#FF7A59" fill="#FF7A59" />
-            ) : (
-              <Pause size={13} color="#F5EFE8" strokeWidth={2.4} />
-            )}
-            <Text style={styles.liveTimerText}>{formattedTimer}</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setFinishModalVisible(true)}
-            style={styles.finishCoralButton}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            accessibilityRole="button"
-            accessibilityLabel="Finalizar treino"
-          >
-            <Text style={styles.finishCoralText}>Finalizar</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <ScrollView
-        ref={scrollViewRef}
-        onLayout={(e) => {
-          const h = Math.round(e.nativeEvent.layout.height);
-          if (h > 0) setScrollViewportHeight(h);
-        }}
-        onScroll={(e) => {
-          currentScrollYRef.current = e.nativeEvent.contentOffset.y;
-        }}
-        scrollEventThrottle={16}
-        onContentSizeChange={() => {
-          if (pendingScrollSetIdRef.current) {
-            setLayoutTick((t) => t + 1);
-          }
-        }}
-        importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
-        accessibilityElementsHidden={isTechniqueSheetOpen}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingBottom: dynamicBottomPadding,
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
+  const listHeaderElement = useMemo(
+    () => (
+      <>
         {/* 2. TÍTULO E NOTAS (ESTILO STITCH) */}
         <View
           style={styles.workoutMetaSection}
-          accessibilityLabel={`${sessionName}, volume atual ${formatWeight(sessionVolumeKg, unit)} ${unit}`}
+          accessibilityLabel={`${displaySessionName}, volume atual ${formatWeightDisplay(sessionVolumeKg, unit)} ${unit}`}
         >
           <Text style={styles.workoutMetaTitle} numberOfLines={2}>
-            {sessionName}
+            {displaySessionName}
           </Text>
 
           <Text style={styles.workoutMetaSubtitle}>
             {groupName
-              ? `${groupName} · ${completedExercisesCount} de ${exercises.length} exercícios`
-              : `${completedExercisesCount} de ${exercises.length} exercícios`}
+              ? `${groupName} · ${completedExercisesCount} de ${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`
+              : `${completedExercisesCount} de ${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`}
           </Text>
 
           {/* Barra de progresso fina coral */}
@@ -2588,7 +2724,9 @@ export const ActiveSessionScreen: React.FC = () => {
             accessibilityRole="button"
             accessibilityLabel="Anotações gerais do treino"
           >
-            <Edit3 size={14} color={sessionNote ? '#B7ADA3' : '#7D746B'} strokeWidth={2} />
+            <View style={styles.addNotesIconWrap}>
+              <Edit3 size={14} color={sessionNote ? '#B7ADA3' : '#7D746B'} strokeWidth={2} />
+            </View>
             <Text
               style={[
                 styles.addNotesText,
@@ -2602,10 +2740,98 @@ export const ActiveSessionScreen: React.FC = () => {
         </View>
 
         <View style={styles.stitchDivider} />
+      </>
+    ),
+    [
+      displaySessionName,
+      sessionVolumeKg,
+      unit,
+      groupName,
+      completedExercisesCount,
+      exercises.length,
+      progressRatio,
+      sessionNote,
+    ]
+  );
 
-        {/* 3. LISTA DE EXERCÍCIOS (ACCORDION: 1 EXPANDIDO POR VEZ) */}
-        {exercises.length === 0 ? (
-          /* Sessão livre avulsa sem exercícios */
+  return (
+    <View style={styles.screenRoot}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      {/* 1. BARRA SUPERIOR (ESTILO STITCH) */}
+      <View style={[styles.topBar, isNarrow && styles.topBarNarrow]}>
+        {/* Esquerda: Botão de Descanso manual com touch target >= 48dp */}
+        <Pressable
+          onPress={() => {
+            triggerHaptic('light');
+            startRestTimer(defaultRestS || 90);
+          }}
+          style={[styles.topToolButton, isNarrow && styles.topToolButtonNarrow]}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Iniciar descanso manual"
+        >
+          <Timer size={18} color="#B7ADA3" strokeWidth={2} />
+          <Text numberOfLines={1} style={styles.topToolLabel}>Descanso</Text>
+        </Pressable>
+
+        {/* Direita: Pílula de Tempo + Botão Finalizar Coral com separação segura */}
+        <View style={[styles.topBarRightControls, isNarrow && styles.topBarRightControlsNarrow]}>
+          <Pressable
+            onPress={handleTogglePause}
+            style={[styles.liveTimerPill, isNarrow && styles.liveTimerPillNarrow]}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={isPaused ? 'Retomar treino' : 'Pausar treino'}
+          >
+            {isPaused ? (
+              <Play size={13} color="#FF7A59" fill="#FF7A59" />
+            ) : (
+              <Pause size={13} color="#F5EFE8" strokeWidth={2.4} />
+            )}
+            <Text numberOfLines={1} style={styles.liveTimerText}>{formattedTimer}</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setFinishModalVisible(true)}
+            style={[styles.finishCoralButton, isNarrow && styles.finishCoralButtonNarrow]}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Finalizar treino"
+          >
+            <Text numberOfLines={1} style={styles.finishCoralText}>Finalizar</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <FlashList
+        ref={flashListRef}
+        data={exercises}
+        keyExtractor={exerciseKeyExtractor}
+        getItemType={getExerciseItemType}
+        overrideItemLayout={overrideExerciseItemLayout}
+        drawDistance={flashDrawDistance}
+        overrideProps={EXERCISE_LIST_OVERRIDE_PROPS}
+        keyboardShouldPersistTaps="handled"
+        extraData={flashExtraData}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0) setScrollViewportHeight(h);
+        }}
+        onScroll={(e) => {
+          currentScrollYRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        onContentSizeChange={() => {
+          if (pendingScrollSetIdRef.current) {
+            setLayoutTick((t) => t + 1);
+          }
+        }}
+        importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={isTechniqueSheetOpen}
+        contentContainerStyle={listContentContainerStyle}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={listHeaderElement}
+        ListEmptyComponent={
           <Card variant="surface" style={styles.emptySessionCard}>
             <Dumbbell size={36} color="#FF7A59" strokeWidth={1.75} style={{ marginBottom: 8 }} />
             <Text variant="headline" style={styles.emptySessionTitle}>
@@ -2628,158 +2854,145 @@ export const ActiveSessionScreen: React.FC = () => {
               style={{ marginTop: 12, height: 48, borderRadius: radii.pill, backgroundColor: '#FF7A59' }}
             />
           </Card>
-        ) : (
-          <View
-            style={styles.exercisesList}
-            onLayout={(e) => {
-              exercisesListYRef.current = e.nativeEvent.layout.y;
-              if (pendingScrollSetIdRef.current) {
-                setLayoutTick((t) => t + 1);
-              }
-            }}
-            importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
-            accessibilityElementsHidden={isTechniqueSheetOpen}
-          >
-            {exercises.map((exercise, exIndex) => {
-              const nextEx = exIndex < exercises.length - 1 ? exercises[exIndex + 1] : null;
-              const prevEx = exIndex > 0 ? exercises[exIndex - 1] : null;
-              const isPaired = Boolean(exercise.supersetId);
-              const isFirstOfPair = isPaired && nextEx?.supersetId === exercise.supersetId;
-              const isSecondOfPair = isPaired && prevEx?.supersetId === exercise.supersetId;
-              const pairPosition = isFirstOfPair ? 'first' : isSecondOfPair ? 'second' : 'none';
-              const pairType = exercise.supersetType || null;
+        }
+        renderItem={({ item: exercise, index: exIndex }) => {
+          const nextEx = exIndex < exercises.length - 1 ? exercises[exIndex + 1] : null;
+          const prevEx = exIndex > 0 ? exercises[exIndex - 1] : null;
+          const isPaired = Boolean(exercise.supersetId);
+          const isFirstOfPair = isPaired && nextEx?.supersetId === exercise.supersetId;
+          const isSecondOfPair = isPaired && prevEx?.supersetId === exercise.supersetId;
+          const pairPosition = isFirstOfPair ? 'first' : isSecondOfPair ? 'second' : 'none';
+          const pairType = exercise.supersetType || null;
 
-              return (
-                <View
-                  key={exercise.id}
-                  onLayout={(e) => {
-                    const { y, height } = e.nativeEvent.layout;
-                    const prev = exerciseLayoutsRef.current[exercise.id];
-                    if (!prev || Math.abs(prev.y - y) > 1 || Math.abs(prev.height - height) > 1) {
-                      exerciseLayoutsRef.current[exercise.id] = { y, height };
-                      if (pendingScrollSetIdRef.current) {
-                        setLayoutTick((t) => t + 1);
-                      }
-                    }
-                  }}
-                  style={[
-                    styles.exerciseBlockContainer,
-                    isFirstOfPair && { marginBottom: -6 },
-                  ]}
-                >
-                  <ExerciseCard
-                    index={exIndex}
-                    exercise={{
-                      id: exercise.id,
-                      exerciseId: exercise.exerciseId,
-                      name: exercise.name,
-                      restS: exercise.restS,
-                      defaultRest: exercise.restS,
-                      defaultRestS: exercise.restS,
-                      note: exercise.note,
-                      supersetId: exercise.supersetId,
-                      supersetType: exercise.supersetType,
-                      sets: exercise.sets.map((s, sIdx) => ({
-                        id: s.id,
-                        weightKg: s.weight,
-                        reps: s.reps,
-                        rpe: s.rpe,
-                        isWarmup: s.isWarmup,
-                        isFailure: s.type === 'failure',
-                        completedAt: s.completedAt,
-                        isPr: s.isPrWeight || s.isPrVolume,
-                        type: s.type,
-                        repsMode: s.repsMode,
-                        minReps: s.minReps,
-                        maxReps: s.maxReps,
-                        effortMode: s.effortMode,
-                        effortValue: s.effortValue,
-                        effortValueMax: s.effortValueMax,
-                        effortRefExerciseId: s.effortRefExerciseId,
-                        rest_s: s.restS,
-                        is_session_only: s.is_session_only,
-                        completed: s.completedAt !== null,
-                        manual_weight: s.manual_weight,
-                        drop_percent: s.drop_percent,
-                        dropPercent: s.drop_percent,
-                        technique_config: s.technique_config,
-                        techniqueConfig: s.techniqueConfig ?? s.technique_config,
-                        sub_reps: s.sub_reps,
-                        subReps: s.subReps ?? s.sub_reps,
-                        previous: exercise.previousSets?.[sIdx]
-                          ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
-                          : null,
-                      })),
-                    }}
-                    mode="active"
-                    unit={unit}
-                    isExpanded={expandedMap[exercise.id] !== false}
-                    onToggleExpand={() => handleToggleExerciseExpand(exercise.id)}
-                    canMoveUp={exIndex > 0}
-                    canMoveDown={exIndex < exercises.length - 1}
-                    onCycleRest={() => handleCycleExerciseRest(exercise)}
-                    onUpdateNote={(exId, note) => handleUpdateExerciseNote(exId, note)}
-                    onOpenAddSet={() => {
-                      setAddSetExerciseId(exercise.id);
-                      setSetTypeSheetVisible(true);
-                    }}
-                    onSwapExercise={() => {
-                      navigation.navigate('AddExercises', {
-                        sessionId,
-                        replaceTargetWorkoutExerciseId: exercise.id,
-                        existingExerciseIds: exercises
-                          .map((e) => e.exerciseId)
-                          .filter((id) => id !== exercise.exerciseId),
-                        fromScreen: 'ActiveSession',
-                      });
-                    }}
-                    onRemoveExercise={() => handleRemoveExerciseById(exercise.id)}
-                    onMoveUp={() => handleMoveExercise(exercise.id, 'up')}
-                    onMoveDown={() => handleMoveExercise(exercise.id, 'down')}
-                    onOpenPlateCalculator={(exId) => {
-                      const ex = exercises.find((e) => e.id === exId);
-                      const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
-                      setPlateExerciseName(ex?.name || 'Exercício com barra');
-                      setPlateInitialWeight(currentSet ? currentSet.weight : 60);
-                      setPlateSheetVisible(true);
-                    }}
-                    onToggleComplete={(exId, setVm) => {
-                      const found = exercise.sets.find((s) => s.id === setVm.id);
-                      if (found) handleToggleSetCheck(exercise, found);
-                    }}
-                    onToggleAllComplete={(exId) => {
-                      handleToggleAllComplete(exId);
-                    }}
-                    onActiveChange={(exId, setId, field, val) => {
-                      handleActiveChange(exId, setId, field, val);
-                    }}
-                    onUpdateSubReps={(_exId, setId, newSub, isComplete) => {
-                      handleUpdateSubReps(setId, newSub, isComplete);
-                    }}
-                    activeDockSetId={activeTechniqueSetId}
-                    onOpenTechniqueDock={(exId, setId) => {
-                      setExpandedMap((prev) =>
-                        prev[exId] === false ? { ...prev, [exId]: true } : prev
-                      );
-                      setActiveTechniqueSetId(setId);
-                      setTechniqueDockMode('sheet');
-                    }}
-                    onHeaderPress={() => {
-                      setSelectedExerciseForAction(exercise);
-                      setActionSheetVisible(true);
-                    }}
-                    onMenuAction={(exId, action, setId) => {
-                      handleMenuAction(exId, action, setId);
-                    }}
-                    isPaired={isPaired}
-                    pairPosition={pairPosition}
-                    pairType={pairType}
-                  />
-                </View>
-              );
-            })}
-
-            {/* BOTÃO PARA ADICIONAR EXERCÍCIO ADICIONAL AO TREINO */}
+          return (
+            <View
+              onLayout={(e) => {
+                const { y, height } = e.nativeEvent.layout;
+                const prev = exerciseLayoutsRef.current[exercise.id];
+                if (!prev || Math.abs(prev.y - y) > 1 || Math.abs(prev.height - height) > 1) {
+                  exerciseLayoutsRef.current[exercise.id] = { y, height };
+                  if (pendingScrollSetIdRef.current) {
+                    setLayoutTick((t) => t + 1);
+                  }
+                }
+              }}
+              style={styles.exerciseBlockContainer}
+            >
+              <ExerciseCard
+                index={exIndex}
+                exercise={{
+                  id: exercise.id,
+                  exerciseId: exercise.exerciseId,
+                  name: exercise.name,
+                  restS: exercise.restS,
+                  defaultRest: exercise.restS,
+                  defaultRestS: exercise.restS,
+                  note: exercise.note,
+                  supersetId: exercise.supersetId,
+                  supersetType: exercise.supersetType,
+                  sets: exercise.sets.map((s, sIdx) => ({
+                    id: s.id,
+                    weightKg: s.weight,
+                    reps: s.reps,
+                    rpe: s.rpe,
+                    isWarmup: s.isWarmup,
+                    isFailure: s.type === 'failure',
+                    completedAt: s.completedAt,
+                    isPr: s.isPrWeight || s.isPrVolume,
+                    type: s.type,
+                    repsMode: s.repsMode,
+                    minReps: s.minReps,
+                    maxReps: s.maxReps,
+                    effortMode: s.effortMode,
+                    effortValue: s.effortValue,
+                    effortValueMax: s.effortValueMax,
+                    effortRefExerciseId: s.effortRefExerciseId,
+                    rest_s: s.restS,
+                    is_session_only: s.is_session_only,
+                    completed: s.completedAt !== null,
+                    manual_weight: s.manual_weight,
+                    drop_percent: s.drop_percent,
+                    dropPercent: s.drop_percent,
+                    technique_config: s.technique_config,
+                    techniqueConfig: s.techniqueConfig ?? s.technique_config,
+                    sub_reps: s.sub_reps,
+                    subReps: s.subReps ?? s.sub_reps,
+                    previous: exercise.previousSets?.[sIdx]
+                      ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
+                      : null,
+                  })),
+                }}
+                mode="active"
+                unit={unit}
+                isExpanded={expandedMap[exercise.id] !== false}
+                onToggleExpand={() => handleToggleExerciseExpand(exercise.id)}
+                canMoveUp={exIndex > 0}
+                canMoveDown={exIndex < exercises.length - 1}
+                onCycleRest={() => handleCycleExerciseRest(exercise)}
+                onUpdateNote={(exId, note) => handleUpdateExerciseNote(exId, note)}
+                onOpenAddSet={() => {
+                  setAddSetExerciseId(exercise.id);
+                  setSetTypeSheetVisible(true);
+                }}
+                onSwapExercise={() => {
+                  navigation.navigate('AddExercises', {
+                    sessionId,
+                    replaceTargetWorkoutExerciseId: exercise.id,
+                    existingExerciseIds: exercises
+                      .map((e) => e.exerciseId)
+                      .filter((id) => id !== exercise.exerciseId),
+                    fromScreen: 'ActiveSession',
+                  });
+                }}
+                onRemoveExercise={() => handleRemoveExerciseById(exercise.id)}
+                onMoveUp={() => handleMoveExercise(exercise.id, 'up')}
+                onMoveDown={() => handleMoveExercise(exercise.id, 'down')}
+                onOpenPlateCalculator={(exId) => {
+                  const ex = exercises.find((e) => e.id === exId);
+                  const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
+                  setPlateExerciseName(ex?.name || 'Exercício com barra');
+                  setPlateInitialWeight(currentSet ? currentSet.weight : 60);
+                  setPlateSheetVisible(true);
+                }}
+                onToggleComplete={(_exId, setVm) => {
+                  const found = exercise.sets.find((s) => s.id === setVm.id);
+                  if (found) handleToggleSetCheck(exercise, found);
+                }}
+                onToggleAllComplete={(exId) => {
+                  handleToggleAllComplete(exId);
+                }}
+                onActiveChange={(exId, setId, field, val) => {
+                  handleActiveChange(exId, setId, field, val);
+                }}
+                onUpdateSubReps={(_exId, setId, newSub, isComplete) => {
+                  handleUpdateSubReps(setId, newSub, isComplete);
+                }}
+                activeDockSetId={activeTechniqueSetId}
+                onOpenTechniqueDock={(exId, setId) => {
+                  setExpandedMap((prev) =>
+                    prev[exId] === false ? { ...prev, [exId]: true } : prev
+                  );
+                  setActiveTechniqueSetId(setId);
+                  setTechniqueDockMode('sheet');
+                }}
+                onFocusSetInput={handleFocusSetInput}
+                refExerciseName={getRefExerciseName}
+                onHeaderPress={() => {
+                  setSelectedExerciseForAction(exercise);
+                  setActionSheetVisible(true);
+                }}
+                onMenuAction={(exId, action, setId) => {
+                  handleMenuAction(exId, action, setId);
+                }}
+                isPaired={isPaired}
+                pairPosition={pairPosition}
+                pairType={pairType}
+              />
+            </View>
+          );
+        }}
+        ListFooterComponent={
+          exercises.length > 0 ? (
             <Pressable
               onPress={() =>
                 navigation.navigate('AddExercises', {
@@ -2800,9 +3013,9 @@ export const ActiveSessionScreen: React.FC = () => {
                 Adicionar exercício
               </Text>
             </Pressable>
-          </View>
-        )}
-      </ScrollView>
+          ) : null
+        }
+      />
       </SafeAreaView>
 
       {/* 4. DOCK HÍBRIDO DA TÉCNICA OU RODAPÉ FIXO DE DESCANSO */}
@@ -2853,8 +3066,9 @@ export const ActiveSessionScreen: React.FC = () => {
             setRestRemaining(0);
             setRestTriggeredBySetId(null);
           }}
-          bottomOffset={Math.max(insets.bottom, 12) + 8}
+          bottomOffset={Math.max(insets.bottom, 12) + (__DEV__ ? 44 : 8)}
           label={restLabel}
+          onHeightChange={setMeasuredRestHeight}
         />
       ) : null}
 
@@ -2929,9 +3143,11 @@ export const ActiveSessionScreen: React.FC = () => {
         visible={finishModalVisible}
         title="Finalizar este treino?"
         description={
-          totalPendingSets > 0
-            ? `${totalPendingSets} ${totalPendingSets === 1 ? 'série não foi feita' : 'séries não foram feitas'}. Deseja concluir a sessão mesmo assim?`
-            : 'Todas as séries planejadas foram concluídas!'
+          exercises.length === 0
+            ? 'Nenhum exercício foi adicionado a esta sessão. Deseja concluir mesmo assim?'
+            : totalPendingSets > 0
+              ? `${totalPendingSets} ${totalPendingSets === 1 ? 'série não foi feita' : 'séries não foram feitas'}. Deseja concluir a sessão mesmo assim?`
+              : 'Todas as séries planejadas foram concluídas!'
         }
         confirmLabel="Concluir treino"
         cancelLabel="Continuar treinando"
@@ -3004,6 +3220,7 @@ export const ActiveSessionScreen: React.FC = () => {
               placeholder="Como foi a sessão de hoje? Ex: Foco em sobrecarga, energia alta..."
               placeholderTextColor="#7D746B"
               multiline
+              maxLength={500}
               autoFocus
             />
             <View style={styles.noteModalActions}>
@@ -3102,6 +3319,7 @@ export const ActiveSessionScreen: React.FC = () => {
               placeholder="Ex: Banco a 30°, pegada pronada..."
               placeholderTextColor="#7D746B"
               multiline
+              maxLength={500}
               autoFocus
             />
             <View style={styles.noteModalActions}>
@@ -3166,33 +3384,50 @@ const styles = StyleSheet.create({
   topToolButton: {
     minHeight: 48,
     minWidth: 48,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 8,
   },
+  topToolButtonNarrow: {
+    paddingHorizontal: 4,
+    gap: 4,
+  },
   topToolLabel: {
     fontSize: 12,
     fontFamily: fontFamilies.outfitSemiBold,
     fontWeight: '600',
     color: '#B7ADA3',
+    flexShrink: 1,
   },
   topBarRightControls: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+    flexShrink: 1,
+  },
+  topBarRightControlsNarrow: {
+    gap: 8,
   },
   liveTimerPill: {
-    height: 44,
-    minWidth: 90,
+    minHeight: 44,
+    minWidth: 78,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     backgroundColor: '#2D2925',
     paddingHorizontal: 14,
+    paddingVertical: 6,
     borderRadius: 22,
+  },
+  liveTimerPillNarrow: {
+    paddingHorizontal: 10,
+    minWidth: 68,
+    gap: 4,
   },
   liveTimerText: {
     fontSize: 13,
@@ -3202,13 +3437,19 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   finishCoralButton: {
-    height: 44,
-    minWidth: 84,
+    minHeight: 44,
+    minWidth: 80,
+    flexShrink: 0,
     backgroundColor: '#FF7A59',
     paddingHorizontal: 16,
+    paddingVertical: 6,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  finishCoralButtonNarrow: {
+    paddingHorizontal: 12,
+    minWidth: 72,
   },
   finishCoralText: {
     fontSize: 13,
@@ -3257,7 +3498,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     marginTop: 2,
   },
+  addNotesIconWrap: {
+    flexShrink: 0,
+  },
   addNotesText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 13,
     color: '#B7ADA3',
   },
@@ -3326,14 +3572,20 @@ const styles = StyleSheet.create({
   },
 
   topBar: {
-    height: 56,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
+    paddingVertical: 6,
+    gap: 8,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.06)',
     backgroundColor: '#1A1715',
+  },
+  topBarNarrow: {
+    paddingHorizontal: 10,
+    gap: 6,
   },
   topBarLeft: {
     flexDirection: 'row',
