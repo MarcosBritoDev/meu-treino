@@ -1,0 +1,2350 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ActiveSessionScreen — Protótipos (Volt Precision Warm)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* =====================================================================
+       PICKER CHROME — Verbatim from PICKER.md (data-position="top")
+       ===================================================================== */
+    .proto-picker {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(10, 10, 10, 0.82);
+      -webkit-backdrop-filter: blur(12px) saturate(1.4);
+      backdrop-filter: blur(12px) saturate(1.4);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+        0 8px 24px rgba(0, 0, 0, 0.24),
+        0 2px 6px rgba(0, 0, 0, 0.12);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .proto-picker-highlight {
+      position: absolute;
+      top: 4px;
+      left: 0;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    /* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+    .proto-picker[data-ready] .proto-picker-highlight {
+      transition:
+        transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+        width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+    }
+
+    .proto-picker-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.55);
+      font: inherit;
+      cursor: pointer;
+      transition:
+        color 150ms ease-out,
+        transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .proto-picker-item:hover {
+        color: rgba(255, 255, 255, 0.85);
+      }
+    }
+
+    .proto-picker-item:active {
+      transform: scale(0.97);
+    }
+
+    .proto-picker-item:focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.4);
+      outline-offset: 2px;
+    }
+
+    .proto-picker-item[data-active] {
+      color: #fff;
+    }
+
+    .proto-picker-divider {
+      width: 1px;
+      height: 16px;
+      margin: 0 4px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .proto-picker-replay {
+      padding: 0 10px;
+      font-size: 14px;
+    }
+
+    .proto-picker[data-position="top"] {
+      bottom: auto;
+      top: 24px;
+    }
+
+    /* =====================================================================
+       VOLT PRECISION WARM — Design Tokens & Stage Harness
+       ===================================================================== */
+    :root {
+      --bg: #1A1715;
+      --surface-dim: #141210;
+      --surface-lowest: #120F0D;
+      --surface-low: #1F1B19;
+      --surface: #23201D;
+      --surface-high: #2D2925;
+      --surface-highest: #38332F;
+      --surface-bright: #3A3531;
+      --border: #3A3531;
+      --text: #F5EFE8;
+      --text-2: #B7ADA3;
+      --text-muted: #7D746B;
+      --primary: #FF7A59;
+      --primary-pressed: #E8654A;
+      --primary-container: #3A251F;
+      --on-primary: #1A1715;
+      --on-primary-container: #FFB4A0;
+      --pr: #FFC46B;
+      --pr-container: #3D2E12;
+      --plum: #E2A3C7;
+      --plum-container: #36212D;
+      --success: #7BC98F;
+      --success-container: #1B2D22;
+      --error: #FF6B6B;
+      --error-container: #4A1F1F;
+
+      --r-sm: 8px;
+      --r-input: 16px;
+      --r-card: 24px;
+      --r-sheet: 28px;
+      --r-pill: 9999px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      min-height: 100%;
+      background: #100E0C;
+      color: var(--text);
+      font-family: var(--font-body);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .harness-canvas {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 76px 16px 28px;
+      background:
+        radial-gradient(circle at 50% 0%, rgba(255, 122, 89, 0.06), transparent 52%),
+        #100E0C;
+    }
+
+    .device-shell {
+      position: relative;
+      width: 390px;
+      max-width: 100%;
+      height: 844px;
+      max-height: calc(100vh - 104px);
+      background: var(--bg);
+      border-radius: 40px;
+      border: 1px solid #2E2925;
+      box-shadow:
+        0 28px 80px rgba(0, 0, 0, 0.65),
+        0 0 0 6px #171412;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    @media (max-width: 440px) {
+      .harness-canvas {
+        padding: 68px 0 0;
+      }
+      .device-shell {
+        width: 100%;
+        height: calc(100vh - 68px);
+        max-height: none;
+        border-radius: 28px 28px 0 0;
+        border-left: 0;
+        border-right: 0;
+        border-bottom: 0;
+        box-shadow: none;
+      }
+    }
+
+    #stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .num {
+      font-family: var(--font-display);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    input {
+      font-family: var(--font-display);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Custom subtle scrollbar inside phone */
+    .scroll-area {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .scroll-area::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Entrance animations (re-triggered on mount & Replay) */
+    @keyframes enterUp {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes popIn {
+      from {
+        opacity: 0;
+        transform: scale(0.95);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    .anim-enter {
+      animation: enterUp 220ms var(--ease-out) both;
+    }
+    .anim-enter-d1 { animation-delay: 30ms; }
+    .anim-enter-d2 { animation-delay: 60ms; }
+    .anim-enter-d3 { animation-delay: 90ms; }
+    .anim-enter-d4 { animation-delay: 120ms; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anim-enter, .anim-enter-d1, .anim-enter-d2, .anim-enter-d3, .anim-enter-d4 {
+        animation: none !important;
+      }
+      * {
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* Status bar inside phone mock */
+    .phone-statusbar {
+      height: 36px;
+      padding: 10px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+      flex-shrink: 0;
+      background: var(--bg);
+    }
+
+    .phone-notch {
+      width: 96px;
+      height: 22px;
+      border-radius: 999px;
+      background: #100E0C;
+      border: 1px solid #23201D;
+    }
+
+    /* Shared interactive toast & modal inside device shell */
+    .app-toast {
+      position: absolute;
+      top: 48px;
+      left: 20px;
+      right: 20px;
+      z-index: 60;
+      background: var(--pr-container);
+      border: 1px solid rgba(255, 196, 107, 0.45);
+      color: var(--pr);
+      border-radius: var(--r-pill);
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px);
+      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+    }
+    .app-toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .app-toast.info {
+      background: var(--surface-high);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 80;
+      background: rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 16px;
+      animation: fadeOverlay 180ms var(--ease-out) both;
+    }
+    @keyframes fadeOverlay {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .modal-sheet {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sheet);
+      padding: 20px;
+      animation: enterUp 220ms var(--ease-out) both;
+    }
+    .modal-title {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .modal-desc {
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--text-2);
+      margin-bottom: 18px;
+    }
+    .modal-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .btn-pill {
+      height: 52px;
+      border-radius: var(--r-pill);
+      font-size: 15px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 140ms var(--ease-out), background-color 140ms ease-out;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+    .btn-primary:hover { background: #ff8a6d; }
+    .btn-primary:active { background: var(--primary-pressed); }
+    .btn-secondary {
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-danger-ghost {
+      background: transparent;
+      color: var(--error);
+      height: 44px;
+    }
+
+    /* =====================================================================
+       SHARED MICRO-PAUSE DOCK (used when Myo-Reps / Cluster activated)
+       ===================================================================== */
+    .tech-sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: flex-end;
+    }
+    .tech-sheet {
+      width: 100%;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+      padding: 12px 20px 24px;
+      animation: enterUp 220ms var(--ease-out) both;
+    }
+    .sheet-handle {
+      width: 40px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--text-muted);
+      margin: 0 auto 14px;
+    }
+    .tech-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 14px 0;
+    }
+    .tech-block-pill {
+      min-width: 54px;
+      height: 48px;
+      padding: 0 12px;
+      border-radius: 14px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .tech-block-pill.done {
+      background: var(--plum-container);
+      border-color: rgba(226, 163, 199, 0.45);
+      color: var(--plum);
+    }
+    .tech-rep-buttons {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .tech-rep-btn {
+      height: 48px;
+      border-radius: var(--r-input);
+      background: var(--surface-highest);
+      border: 1px solid var(--border);
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .tech-rep-btn:hover {
+      border-color: var(--plum);
+    }
+
+    /* =====================================================================
+       VARIANT 1: CADERNO — Refined Stacked Logbook (Lista contínua)
+       ===================================================================== */
+    .v1-topbar {
+      padding: 8px 20px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+    .v1-rest-btn {
+      height: 44px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+    .v1-topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .v1-timer-pill {
+      height: 44px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .v1-timer-pill.paused {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .v1-finish-btn {
+      height: 44px;
+      padding: 0 16px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .v1-progress-track {
+      height: 3px;
+      background: var(--surface-high);
+      width: 100%;
+      flex-shrink: 0;
+    }
+    .v1-progress-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 260ms var(--ease-out);
+    }
+    .v1-jump-strip {
+      display: flex;
+      gap: 8px;
+      padding: 12px 20px 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .v1-jump-strip::-webkit-scrollbar { display: none; }
+    .v1-jump-chip {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 150ms ease-out, border-color 150ms ease-out;
+    }
+    .v1-jump-chip.active {
+      background: var(--primary-container);
+      border-color: rgba(255, 122, 89, 0.55);
+      color: var(--on-primary-container);
+    }
+    .v1-jump-chip.done {
+      background: var(--success-container);
+      border-color: rgba(123, 201, 143, 0.4);
+      color: var(--success);
+    }
+    .v1-header-block {
+      padding: 14px 20px 12px;
+    }
+    .v1-group-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+    .v1-session-title {
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 600;
+      line-height: 28px;
+      margin-bottom: 8px;
+    }
+    .v1-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .v1-card {
+      margin: 0 20px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      padding: 16px;
+    }
+    .v1-card.superset-first {
+      border-left: 3px solid var(--primary);
+      margin-bottom: 6px;
+    }
+    .v1-card.superset-second {
+      border-left: 3px solid var(--primary);
+    }
+    .v1-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .v1-ex-name {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 23px;
+    }
+    .v1-ex-sub {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .v1-badge-pill {
+      padding: 3px 9px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .v1-badge-pill.biset {
+      background: var(--primary-container);
+      border-color: rgba(255, 122, 89, 0.4);
+      color: var(--on-primary-container);
+    }
+    .v1-note-bar {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--surface-low);
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .v1-table-head {
+      display: grid;
+      grid-template-columns: 36px 1fr 72px 60px 44px;
+      gap: 6px;
+      align-items: center;
+      padding: 12px 2px 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .v1-set-row {
+      display: grid;
+      grid-template-columns: 36px 1fr 72px 60px 44px;
+      gap: 6px;
+      align-items: center;
+      padding: 5px 2px;
+      border-radius: 14px;
+      transition: background-color 150ms ease-out;
+    }
+    .v1-set-row.completed {
+      background: rgba(123, 201, 143, 0.08);
+    }
+    .v1-set-badge {
+      width: 32px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--surface-high);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .v1-set-badge.warmup {
+      background: rgba(255, 122, 89, 0.14);
+      color: var(--primary);
+    }
+    .v1-set-badge.drop {
+      background: var(--surface-highest);
+      color: var(--on-primary-container);
+    }
+    .v1-set-badge.tech {
+      background: var(--plum-container);
+      color: var(--plum);
+    }
+    .v1-prev-col {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 16px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .v1-target-sub {
+      display: block;
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .v1-cell-input {
+      width: 100%;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--surface-highest);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-align: center;
+      font-size: 16px;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 140ms ease-out, background-color 140ms ease-out;
+    }
+    .v1-cell-input:focus {
+      border-color: var(--primary);
+      background: #403A35;
+    }
+    .v1-set-row.completed .v1-cell-input {
+      background: rgba(123, 201, 143, 0.12);
+      border-color: rgba(123, 201, 143, 0.25);
+    }
+    .v1-check-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 140ms var(--ease-out);
+    }
+    .v1-check-btn.checked {
+      background: var(--success);
+      border-color: var(--success);
+      color: var(--on-primary);
+    }
+    .v1-pr-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 7px;
+      border-radius: var(--r-pill);
+      background: var(--pr-container);
+      color: var(--pr);
+      font-size: 11px;
+      font-weight: 600;
+      margin-left: 4px;
+    }
+    .v1-add-set-btn {
+      margin-top: 10px;
+      width: 100%;
+      height: 44px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .v1-rest-footer {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 14px;
+      z-index: 40;
+      background: var(--surface-high);
+      border: 1px solid var(--primary);
+      border-radius: 22px;
+      padding: 12px 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      animation: enterUp 220ms var(--ease-out) both;
+    }
+    .v1-rest-bar-track {
+      height: 4px;
+      border-radius: 999px;
+      background: var(--surface-highest);
+      overflow: hidden;
+      margin-top: 10px;
+    }
+    .v1-rest-bar-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 350ms linear;
+    }
+
+    /* =====================================================================
+       VARIANT 2: FOCO — Single-Exercise Focus Stage (Um por vez + Polegar)
+       ===================================================================== */
+    .v2-root {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+    .v2-header {
+      padding: 8px 20px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .v2-session-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: var(--r-pill);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .v2-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--primary);
+    }
+    .v2-live-dot.paused {
+      background: var(--text-muted);
+    }
+    .v2-ex-switcher {
+      padding: 4px 20px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .v2-nav-circle {
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+    .v2-nav-circle:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .v2-ex-title-wrap {
+      flex: 1;
+      text-align: center;
+      min-width: 0;
+    }
+    .v2-ex-counter {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+    .v2-ex-title {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 24px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .v2-stage-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: none;
+    }
+    .v2-stage-body::-webkit-scrollbar { display: none; }
+
+    /* Set sequence dots/pills */
+    .v2-set-rail {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 2px 0;
+      scrollbar-width: none;
+    }
+    .v2-set-rail::-webkit-scrollbar { display: none; }
+    .v2-set-pill {
+      flex: 1;
+      min-width: 68px;
+      height: 52px;
+      padding: 6px 10px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: border-color 150ms ease-out, background-color 150ms ease-out;
+    }
+    .v2-set-pill.active {
+      background: var(--primary-container);
+      border-color: var(--primary);
+    }
+    .v2-set-pill.done {
+      background: var(--success-container);
+      border-color: rgba(123, 201, 143, 0.45);
+    }
+    .v2-set-pill-top {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+    .v2-set-pill.active .v2-set-pill-top { color: var(--on-primary-container); }
+    .v2-set-pill.done .v2-set-pill-top { color: var(--success); }
+    .v2-set-pill-val {
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    /* Hero Stage Card */
+    .v2-hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .v2-hero-card.pr-active {
+      border-color: rgba(255, 196, 107, 0.55);
+    }
+    .v2-hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .v2-target-badge {
+      padding: 5px 11px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .v2-benchmark-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: 16px;
+      background: var(--surface-low);
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .v2-stepper-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .v2-stepper-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-2);
+      padding: 0 4px;
+    }
+    .v2-stepper-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 8px;
+    }
+    .v2-step-btn {
+      width: 56px;
+      height: 56px;
+      border-radius: 18px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .v2-step-btn:hover { background: var(--surface-highest); }
+    .v2-hero-value {
+      flex: 1;
+      text-align: center;
+    }
+    .v2-hero-num {
+      font-family: var(--font-display);
+      font-size: 40px;
+      font-weight: 700;
+      line-height: 44px;
+      color: var(--text);
+    }
+    .v2-hero-unit {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-left: 3px;
+    }
+    .v2-quick-chips {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+    }
+    .v2-mini-chip {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+
+    /* Thumb-zone bottom CTA / Rest Morph */
+    .v2-thumb-dock {
+      padding: 12px 20px 20px;
+      background: linear-gradient(to top, var(--bg) 80%, rgba(26, 23, 21, 0));
+      flex-shrink: 0;
+    }
+    .v2-primary-cta {
+      width: 100%;
+      height: 64px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    .v2-primary-cta.done-state {
+      background: var(--success);
+      color: var(--on-primary);
+    }
+    .v2-rest-morph {
+      background: var(--primary-container);
+      border: 1px solid var(--primary);
+      border-radius: 24px;
+      padding: 14px 16px;
+      animation: popIn 200ms var(--ease-out) both;
+    }
+
+    /* =====================================================================
+       VARIANT 3: LINHA — Superset-First Timeline & Quick-Confirm Stream
+       ===================================================================== */
+    .v3-topbar {
+      padding: 8px 20px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .v3-title-col {
+      min-width: 0;
+      flex: 1;
+      padding-right: 12px;
+    }
+    .v3-title {
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .v3-subtitle {
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .v3-timeline-wrap {
+      padding: 16px 20px 116px;
+      position: relative;
+    }
+    .v3-node {
+      display: flex;
+      gap: 12px;
+      position: relative;
+      padding-bottom: 16px;
+    }
+    .v3-rail-col {
+      width: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .v3-rail-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--surface-high);
+      border: 2px solid var(--text-muted);
+      margin-top: 6px;
+      z-index: 2;
+      flex-shrink: 0;
+    }
+    .v3-rail-dot.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      box-shadow: 0 0 0 4px rgba(255, 122, 89, 0.2);
+    }
+    .v3-rail-dot.done {
+      background: var(--success);
+      border-color: var(--success);
+    }
+    .v3-rail-line {
+      width: 2px;
+      flex: 1;
+      background: var(--border);
+      margin-top: 6px;
+    }
+    .v3-rail-line.biset {
+      background: var(--primary);
+      opacity: 0.65;
+    }
+    .v3-node-body {
+      flex: 1;
+      min-width: 0;
+    }
+    .v3-node-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .v3-node-name {
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .v3-compact-row {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      margin-bottom: 6px;
+      overflow: hidden;
+      transition: border-color 150ms ease-out, background-color 150ms ease-out;
+    }
+    .v3-compact-row.active-target {
+      border-color: rgba(255, 122, 89, 0.55);
+      background: #27221E;
+    }
+    .v3-compact-row.done {
+      background: rgba(27, 45, 34, 0.55);
+      border-color: rgba(123, 201, 143, 0.35);
+    }
+    .v3-row-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 6px 6px 12px;
+      min-height: 56px;
+    }
+    .v3-row-info {
+      flex: 1;
+      min-width: 0;
+      text-align: left;
+      padding: 4px 0;
+    }
+    .v3-row-primary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .v3-row-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface-high);
+      color: var(--text-2);
+    }
+    .v3-row-tag.warmup { background: rgba(255, 122, 89, 0.14); color: var(--primary); }
+    .v3-row-tag.drop { background: var(--surface-highest); color: var(--on-primary-container); }
+    .v3-row-tag.tech { background: var(--plum-container); color: var(--plum); }
+    .v3-row-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .v3-quick-check {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-2);
+      flex-shrink: 0;
+    }
+    .v3-quick-check.done {
+      background: var(--success);
+      border-color: var(--success);
+      color: var(--on-primary);
+    }
+    .v3-inline-drawer {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-low);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: enterUp 180ms var(--ease-out) both;
+    }
+    .v3-drawer-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .v3-mini-stepper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface-highest);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 4px;
+      height: 44px;
+    }
+    .v3-mini-step-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--surface-high);
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    /* Floating Command Dock */
+    .v3-command-dock {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 14px;
+      z-index: 40;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .v3-command-dock.resting {
+      background: var(--primary-container);
+      border-color: var(--primary);
+    }
+    .v3-dock-stats {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-left: 6px;
+    }
+    .v3-stat-block {
+      display: flex;
+      flex-direction: column;
+    }
+    .v3-stat-val {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 20px;
+    }
+    .v3-stat-lbl {
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .v3-dock-action {
+      height: 48px;
+      padding: 0 16px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <!-- PICKER CHROME (exact PICKER.md markup, top-positioned so bottom thumb-zone docks stay unobstructed) -->
+  <nav class="proto-picker" data-position="top" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Caderno</button>
+    <button class="proto-picker-item">Foco</button>
+    <button class="proto-picker-item">Linha</button>
+    <span class="proto-picker-divider" aria-hidden="true"></span>
+    <button class="proto-picker-item proto-picker-replay" aria-label="Replay animation (R)">↻</button>
+  </nav>
+
+  <main class="harness-canvas">
+    <div class="device-shell">
+      <div class="phone-statusbar">
+        <span class="num">15:59</span>
+        <div class="phone-notch" aria-hidden="true"></div>
+        <span class="num">100%</span>
+      </div>
+
+      <div id="stage"></div>
+
+      <div id="appToast" class="app-toast" role="status" aria-live="polite"></div>
+      <div id="modalRoot"></div>
+      <div id="techDockRoot"></div>
+    </div>
+  </main>
+
+  <script>
+    // =========================================================================
+    // REALISTIC WORKOUT DATA (from activeSessionFixtures.ts + Superset pair)
+    // =========================================================================
+    function createInitialSessionState() {
+      return {
+        sessionName: 'Treino A — Peito e Tríceps',
+        groupName: 'Push / Pull / Legs',
+        sessionNote: 'Foco em progressão de carga com controle excêntrico.',
+        elapsedSeconds: 32 * 60 + 14,
+        isPaused: false,
+        restActive: false,
+        restRemaining: 0,
+        restTotal: 90,
+        restLabel: 'Descanso',
+        focusedExerciseIndex: 0,
+        focusedSetId: 's_3',
+        expandedRowId: null,
+        activeTechSetId: null,
+        exercises: [
+          {
+            id: 'ex_1',
+            name: 'Supino reto com barra',
+            muscleGroup: 'Peito',
+            equipment: 'Barra',
+            increment: 2.5,
+            restS: 120,
+            note: 'Banco plano, escápulas retraídas',
+            supersetId: null,
+            supersetTag: null,
+            collapsed: false,
+            prevBestKg: 80,
+            sets: [
+              { id: 's_1', label: 'A', type: 'warmup', weight: 40, reps: 10, target: '8–12', prev: '40 kg × 10', effort: '', completed: true, isPr: false },
+              { id: 's_2', label: '1', type: 'normal', weight: 82.5, reps: 8, target: '8–10', prev: '80 kg × 8', effort: 'RPE 8', completed: true, isPr: true },
+              { id: 's_3', label: '2', type: 'normal', weight: 82.5, reps: 8, target: '8–10', prev: '80 kg × 8', effort: 'RIR 2', completed: false, isPr: false },
+              { id: 's_4', label: 'D', type: 'drop', weight: 65, reps: 12, target: 'Máx', prev: '62,5 kg × 11', effort: 'Drop -20%', completed: false, isPr: false },
+            ],
+          },
+          {
+            id: 'ex_2',
+            name: 'Crossover no cabo',
+            muscleGroup: 'Peito',
+            equipment: 'Cabo',
+            increment: 2.5,
+            restS: 60,
+            note: null,
+            supersetId: null,
+            supersetTag: null,
+            collapsed: false,
+            prevBestKg: 20,
+            sets: [
+              { id: 's_5', label: '1', type: 'normal', weight: 20, reps: 14, target: '12–15', prev: '20 kg × 12', effort: '', completed: false, isPr: false },
+              { id: 's_6', label: 'MYO', type: 'myo_reps', weight: 20, reps: 16, target: '12–20 +4', prev: '18 kg × 15', effort: '15s pausa', completed: false, isPr: false, subReps: [] },
+            ],
+          },
+          {
+            id: 'ex_3',
+            name: 'Tríceps corda na polia',
+            muscleGroup: 'Tríceps',
+            equipment: 'Cabo',
+            increment: 2.5,
+            restS: 45,
+            note: 'Cotovelos fixos junto ao tronco',
+            supersetId: 'pair_1',
+            supersetTag: 'Bi-set A1',
+            collapsed: false,
+            prevBestKg: 30,
+            sets: [
+              { id: 's_7', label: '1', type: 'normal', weight: 30, reps: 12, target: '10–12', prev: '27,5 kg × 12', effort: 'RIR 1', completed: false, isPr: false },
+              { id: 's_8', label: '2', type: 'normal', weight: 30, reps: 12, target: '10–12', prev: '27,5 kg × 11', effort: 'RIR 1', completed: false, isPr: false },
+            ],
+          },
+          {
+            id: 'ex_4',
+            name: 'Rosca direta barra W',
+            muscleGroup: 'Bíceps',
+            equipment: 'Barra W',
+            increment: 2.5,
+            restS: 75,
+            note: null,
+            supersetId: 'pair_1',
+            supersetTag: 'Bi-set A2',
+            collapsed: false,
+            prevBestKg: 32.5,
+            sets: [
+              { id: 's_9', label: '1', type: 'normal', weight: 32.5, reps: 10, target: '10–12', prev: '30 kg × 10', effort: 'RIR 1', completed: false, isPr: false },
+              { id: 's_10', label: '2', type: 'normal', weight: 32.5, reps: 10, target: '10–12', prev: '30 kg × 9', effort: 'RIR 0', completed: false, isPr: false },
+            ],
+          },
+        ],
+      };
+    }
+
+    let state = createInitialSessionState();
+    let activeVariantIndex = 0;
+    let finishModalOpen = false;
+    let toastTimer = null;
+
+    // Formatting helpers
+    function fmtKg(n) {
+      const rounded = Math.round(n * 10) / 10;
+      return String(rounded).replace('.', ',');
+    }
+    function fmtClock(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+    function getTotals() {
+      let total = 0, done = 0, volume = 0, prs = 0;
+      state.exercises.forEach((ex) => {
+        ex.sets.forEach((st) => {
+          total += 1;
+          if (st.completed) {
+            done += 1;
+            if (st.type !== 'warmup') volume += st.weight * st.reps;
+            if (st.isPr) prs += 1;
+          }
+        });
+      });
+      return { total, done, volume: Math.round(volume), prs };
+    }
+    function findExAndSet(setId) {
+      for (let i = 0; i < state.exercises.length; i++) {
+        const ex = state.exercises[i];
+        const st = ex.sets.find((s) => s.id === setId);
+        if (st) return { ex, exIndex: i, st };
+      }
+      return null;
+    }
+
+    function showToast(msg, kind = 'pr') {
+      const el = document.getElementById('appToast');
+      if (!el) return;
+      el.className = `app-toast show ${kind === 'info' ? 'info' : ''}`;
+      el.innerHTML = kind === 'pr'
+        ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg><span>${msg}</span>`
+        : `<span>${msg}</span>`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove('show');
+      }, 2600);
+    }
+
+    // Shared State Mutations
+    function togglePause() {
+      state.isPaused = !state.isPaused;
+      renderCurrent();
+    }
+
+    function startRest(seconds, label = 'Descanso') {
+      state.restActive = true;
+      state.restTotal = seconds;
+      state.restRemaining = seconds;
+      state.restLabel = label;
+      renderCurrent();
+    }
+
+    function adjustRest(delta) {
+      state.restRemaining = Math.max(5, state.restRemaining + delta);
+      if (state.restRemaining > state.restTotal) state.restTotal = state.restRemaining;
+      renderCurrent();
+    }
+
+    function skipRest() {
+      state.restActive = false;
+      state.restRemaining = 0;
+      renderCurrent();
+    }
+
+    function toggleSetComplete(setId, advanceFocus = false) {
+      const hit = findExAndSet(setId);
+      if (!hit) return;
+      const { ex, exIndex, st } = hit;
+
+      // Micro-pause set opens interactive technique dock if not yet completed
+      if (st.type === 'myo_reps' && !st.completed && (!st.subReps || st.subReps.length === 0)) {
+        state.activeTechSetId = st.id;
+        renderTechDock();
+        return;
+      }
+
+      st.completed = !st.completed;
+      if (st.completed) {
+        if (st.type !== 'warmup' && st.weight > ex.prevBestKg) {
+          st.isPr = true;
+          showToast(`Novo PR em ${ex.name}: ${fmtKg(st.weight)} kg!`, 'pr');
+        } else {
+          st.isPr = false;
+        }
+        // Start rest timer (if first of superset pair, short transition; else exercise rest)
+        const isFirstPair = ex.supersetTag && ex.supersetTag.includes('A1');
+        startRest(isFirstPair ? 20 : ex.restS, isFirstPair ? 'Trocar para A2' : `Descanso · ${ex.name}`);
+
+        if (advanceFocus) {
+          const nextInEx = ex.sets.find((s) => !s.completed);
+          if (nextInEx) {
+            state.focusedSetId = nextInEx.id;
+          } else {
+            const nextExIdx = state.exercises.findIndex((e, idx) => idx > exIndex && e.sets.some((s) => !s.completed));
+            if (nextExIdx >= 0) {
+              state.focusedExerciseIndex = nextExIdx;
+              state.focusedSetId = state.exercises[nextExIdx].sets.find((s) => !s.completed).id;
+            }
+          }
+        }
+      } else {
+        st.isPr = false;
+      }
+      renderCurrent();
+    }
+
+    function updateSetField(setId, field, value) {
+      const hit = findExAndSet(setId);
+      if (!hit) return;
+      const num = parseFloat(String(value).replace(',', '.'));
+      if (Number.isNaN(num)) return;
+      hit.st[field] = Math.max(0, num);
+      if (hit.st.completed && hit.st.type !== 'warmup') {
+        hit.st.isPr = hit.st.weight > hit.ex.prevBestKg;
+      }
+      renderCurrent(false);
+    }
+
+    function stepSetField(setId, field, delta) {
+      const hit = findExAndSet(setId);
+      if (!hit) return;
+      const next = Math.max(0, Math.round((hit.st[field] + delta) * 10) / 10);
+      hit.st[field] = next;
+      if (hit.st.completed && hit.st.type !== 'warmup') {
+        hit.st.isPr = hit.st.weight > hit.ex.prevBestKg;
+      }
+      renderCurrent(false);
+    }
+
+    function addSetToExercise(exId) {
+      const ex = state.exercises.find((e) => e.id === exId);
+      if (!ex) return;
+      const last = ex.sets[ex.sets.length - 1];
+      const workingCount = ex.sets.filter((s) => s.type === 'normal').length + 1;
+      const newSet = {
+        id: 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        label: String(workingCount),
+        type: 'normal',
+        weight: last ? last.weight : 20,
+        reps: last ? last.reps : 10,
+        target: last ? last.target : '8–12',
+        prev: '—',
+        effort: '',
+        completed: false,
+        isPr: false,
+      };
+      ex.sets.push(newSet);
+      state.focusedSetId = newSet.id;
+      showToast(`Série adicionada em ${ex.name}`, 'info');
+      renderCurrent();
+    }
+
+    // Background 1s clock for session elapsed & rest countdown
+    setInterval(() => {
+      let needsRender = false;
+      if (!state.isPaused) {
+        state.elapsedSeconds += 1;
+        needsRender = true;
+      }
+      if (state.restActive) {
+        state.restRemaining -= 1;
+        if (state.restRemaining <= 0) {
+          state.restActive = false;
+          state.restRemaining = 0;
+          showToast('Descanso concluído — hora da próxima série!', 'info');
+        }
+        needsRender = true;
+      }
+      if (needsRender) updateLiveTimersOnly();
+    }, 1000);
+
+    function updateLiveTimersOnly() {
+      document.querySelectorAll('[data-live-session-clock]').forEach((el) => {
+        el.textContent = fmtClock(state.elapsedSeconds);
+      });
+      document.querySelectorAll('[data-live-rest-clock]').forEach((el) => {
+        el.textContent = fmtClock(state.restRemaining);
+      });
+      document.querySelectorAll('[data-live-rest-bar]').forEach((el) => {
+        const pct = state.restTotal > 0 ? Math.min(100, Math.max(0, ((state.restTotal - state.restRemaining) / state.restTotal) * 100)) : 0;
+        el.style.width = pct + '%';
+      });
+    }
+
+    // =========================================================================
+    // SVG ICONS (Lucide-matched crisp strokes)
+    // =========================================================================
+    const ICON = {
+      timer: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg>`,
+      pause: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+      play: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
+      check: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      plus: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+      chevLeft: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+      chevRight: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+      chevDown: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+      trophy: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>`,
+      zap: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+    };
+
+    // =========================================================================
+    // VARIANT 1: CADERNO (Refined Stacked Logbook + Jump Chips)
+    // =========================================================================
+    function renderCaderno(animate = true) {
+      const totals = getTotals();
+      const pct = totals.total > 0 ? Math.round((totals.done / totals.total) * 100) : 0;
+      const animCls = animate ? 'anim-enter' : '';
+
+      const jumpChips = state.exercises.map((ex, i) => {
+        const exDone = ex.sets.filter((s) => s.completed).length;
+        const isDone = exDone === ex.sets.length;
+        const isFirstOpen = !isDone && state.exercises.slice(0, i).every((e) => e.sets.every((s) => s.completed));
+        return `
+          <button class="v1-jump-chip ${isDone ? 'done' : isFirstOpen ? 'active' : ''}" onclick="scrollToExercise('${ex.id}')">
+            <span>${ex.name.split(' ')[0]}</span>
+            <span class="num">${exDone}/${ex.sets.length}</span>
+          </button>
+        `;
+      }).join('');
+
+      const cardsHtml = state.exercises.map((ex, exIdx) => {
+        const exDone = ex.sets.filter((s) => s.completed).length;
+        const nextEx = state.exercises[exIdx + 1];
+        const prevEx = state.exercises[exIdx - 1];
+        const isFirstPair = ex.supersetId && nextEx && nextEx.supersetId === ex.supersetId;
+        const isSecondPair = ex.supersetId && prevEx && prevEx.supersetId === ex.supersetId;
+        const pairCls = isFirstPair ? 'superset-first' : isSecondPair ? 'superset-second' : '';
+
+        const rowsHtml = ex.sets.map((st) => {
+          const badgeCls = st.type === 'warmup' ? 'warmup' : st.type === 'drop' ? 'drop' : st.type === 'myo_reps' ? 'tech' : '';
+          const prHtml = st.isPr ? `<span class="v1-pr-chip">${ICON.trophy} PR</span>` : '';
+          const subRepsNote = st.type === 'myo_reps' && st.subReps && st.subReps.length > 0
+            ? `<span class="v1-target-sub" style="color:var(--plum)">${st.subReps.join(' + ')} reps</span>`
+            : `<span class="v1-target-sub">Meta ${st.target}${st.effort ? ' · ' + st.effort : ''}</span>`;
+
+          return `
+            <div class="v1-set-row ${st.completed ? 'completed' : ''}">
+              <button class="v1-set-badge ${badgeCls}" title="Tipo da série" onclick="if('${st.type}'==='myo_reps'){openTechDock('${st.id}')}">${st.label}</button>
+              <div class="v1-prev-col">
+                <span>${st.prev}${prHtml}</span>
+                ${subRepsNote}
+              </div>
+              <input class="v1-cell-input" type="text" inputmode="decimal" value="${fmtKg(st.weight)}"
+                onchange="updateSetField('${st.id}', 'weight', this.value)" aria-label="Carga em kg" />
+              <input class="v1-cell-input" type="text" inputmode="numeric" value="${st.reps}"
+                onchange="updateSetField('${st.id}', 'reps', this.value)" aria-label="Repetições" />
+              <button class="v1-check-btn ${st.completed ? 'checked' : ''}" onclick="toggleSetComplete('${st.id}', false)" aria-label="Concluir série">
+                ${st.type === 'myo_reps' && !st.completed && (!st.subReps || st.subReps.length === 0) ? ICON.zap : ICON.check}
+              </button>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <section id="card-${ex.id}" class="v1-card ${pairCls} ${animCls} anim-enter-d${Math.min(4, exIdx + 1)}">
+            <div class="v1-card-head">
+              <div style="min-width:0">
+                <div class="v1-ex-name">${ex.name}</div>
+                <div class="v1-ex-sub">
+                  ${ex.supersetTag ? `<span class="v1-badge-pill biset">${ex.supersetTag}</span>` : ''}
+                  <span class="v1-badge-pill">${ICON.timer} ${ex.restS}s</span>
+                  <span class="num">${exDone}/${ex.sets.length} séries</span>
+                </div>
+              </div>
+              <button class="v1-badge-pill" style="height:36px" onclick="toggleCollapse('${ex.id}')">
+                ${ex.collapsed ? 'Abrir' : 'Recolher'}
+              </button>
+            </div>
+            ${ex.note && !ex.collapsed ? `<div class="v1-note-bar">${ex.note}</div>` : ''}
+            ${!ex.collapsed ? `
+              <div class="v1-table-head">
+                <span>Série</span>
+                <span>Anterior</span>
+                <span style="text-align:center">kg</span>
+                <span style="text-align:center">Reps</span>
+                <span style="text-align:center">Ok</span>
+              </div>
+              ${rowsHtml}
+              <button class="v1-add-set-btn" onclick="addSetToExercise('${ex.id}')">
+                ${ICON.plus} Adicionar série
+              </button>
+            ` : ''}
+          </section>
+        `;
+      }).join('');
+
+      const restPct = state.restTotal > 0 ? Math.min(100, Math.max(0, ((state.restTotal - state.restRemaining) / state.restTotal) * 100)) : 0;
+
+      return `
+        <div class="v1-topbar">
+          <button class="v1-rest-btn" onclick="startRest(90, 'Descanso manual')">
+            ${ICON.timer}
+            <span>Descanso</span>
+          </button>
+          <div class="v1-topbar-right">
+            <button class="v1-timer-pill ${state.isPaused ? 'paused' : ''}" onclick="togglePause()">
+              ${state.isPaused ? ICON.play : ICON.pause}
+              <span class="num" data-live-session-clock>${fmtClock(state.elapsedSeconds)}</span>
+            </button>
+            <button class="v1-finish-btn" onclick="openFinishModal()">Finalizar</button>
+          </div>
+        </div>
+        <div class="v1-progress-track"><div class="v1-progress-fill" style="width:${pct}%"></div></div>
+        <div class="v1-jump-strip">${jumpChips}</div>
+
+        <div class="scroll-area" id="v1ScrollArea" style="padding-bottom:${state.restActive ? '126px' : '28px'}">
+          <div class="v1-header-block ${animCls}">
+            <div class="v1-group-label">${state.groupName}</div>
+            <h1 class="v1-session-title">${state.sessionName}</h1>
+            <div class="v1-meta-row">
+              <span class="num">${totals.done}/${totals.total} séries</span>
+              <span>·</span>
+              <span class="num">${totals.volume.toLocaleString('pt-BR')} kg vol.</span>
+              ${totals.prs > 0 ? `<span>·</span><span style="color:var(--pr)" class="num">${totals.prs} PR</span>` : ''}
+            </div>
+          </div>
+          ${cardsHtml}
+        </div>
+
+        ${state.restActive ? `
+          <div class="v1-rest-footer">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <div style="min-width:0">
+                <div style="font-size:11px;color:var(--on-primary-container);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${state.restLabel}</div>
+                <div class="num" style="font-size:26px;font-weight:700;line-height:30px" data-live-rest-clock>${fmtClock(state.restRemaining)}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button class="v2-mini-chip num" onclick="adjustRest(-15)">−15s</button>
+                <button class="v2-mini-chip num" onclick="adjustRest(30)">+30s</button>
+                <button class="v2-mini-chip" style="background:var(--primary);color:var(--on-primary);border-color:var(--primary);font-weight:600" onclick="skipRest()">Pular</button>
+              </div>
+            </div>
+            <div class="v1-rest-bar-track"><div class="v1-rest-bar-fill" data-live-rest-bar style="width:${restPct}%"></div></div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    // =========================================================================
+    // VARIANT 2: FOCO (Single-Exercise Stage + Thumb-Zone Steppers)
+    // =========================================================================
+    function renderFoco(animate = true) {
+      const ex = state.exercises[state.focusedExerciseIndex] || state.exercises[0];
+      let activeSet = ex.sets.find((s) => s.id === state.focusedSetId);
+      if (!activeSet) {
+        activeSet = ex.sets.find((s) => !s.completed) || ex.sets[0];
+        state.focusedSetId = activeSet.id;
+      }
+      const setIdx = ex.sets.findIndex((s) => s.id === activeSet.id);
+      const totals = getTotals();
+      const animCls = animate ? 'anim-enter' : '';
+      const isPotentialPr = activeSet.type !== 'warmup' && activeSet.weight > ex.prevBestKg;
+
+      // Determine next set preview for rest morph
+      const nextPending = ex.sets.find((s) => !s.completed);
+      const nextPreviewText = nextPending
+        ? `A seguir: Série ${nextPending.label} · ${fmtKg(nextPending.weight)} kg × ${nextPending.reps}`
+        : `Exercício concluído · Avance para o próximo`;
+
+      const setRailHtml = ex.sets.map((st, idx) => {
+        const isCurrent = st.id === activeSet.id;
+        return `
+          <button class="v2-set-pill ${isCurrent ? 'active' : st.completed ? 'done' : ''}" onclick="selectFocusedSet('${st.id}')">
+            <span class="v2-set-pill-top">${st.type === 'warmup' ? 'Aquec.' : st.type === 'drop' ? 'Drop' : st.type === 'myo_reps' ? 'Myo' : `Série ${idx + 1}`}</span>
+            <span class="v2-set-pill-val num">${fmtKg(st.weight)}×${st.reps}</span>
+          </button>
+        `;
+      }).join('');
+
+      const restPct = state.restTotal > 0 ? Math.min(100, Math.max(0, ((state.restTotal - state.restRemaining) / state.restTotal) * 100)) : 0;
+
+      return `
+        <div class="v2-root">
+          <div class="v2-header">
+            <button class="v2-session-pill" onclick="togglePause()">
+              <span class="v2-live-dot ${state.isPaused ? 'paused' : ''}"></span>
+              <span class="num" data-live-session-clock>${fmtClock(state.elapsedSeconds)}</span>
+              <span>·</span>
+              <span class="num">${totals.done}/${totals.total}</span>
+            </button>
+            <button class="v1-finish-btn" onclick="openFinishModal()">Finalizar</button>
+          </div>
+
+          <div class="v2-ex-switcher ${animCls}">
+            <button class="v2-nav-circle" ${state.focusedExerciseIndex === 0 ? 'disabled' : ''} onclick="switchExercise(-1)" aria-label="Exercício anterior">
+              ${ICON.chevLeft}
+            </button>
+            <div class="v2-ex-title-wrap">
+              <div class="v2-ex-counter">Exercício ${state.focusedExerciseIndex + 1} de ${state.exercises.length}${ex.supersetTag ? ' · ' + ex.supersetTag : ''}</div>
+              <div class="v2-ex-title">${ex.name}</div>
+            </div>
+            <button class="v2-nav-circle" ${state.focusedExerciseIndex === state.exercises.length - 1 ? 'disabled' : ''} onclick="switchExercise(1)" aria-label="Próximo exercício">
+              ${ICON.chevRight}
+            </button>
+          </div>
+
+          <div class="v2-stage-body">
+            <div class="v2-set-rail ${animCls} anim-enter-d1">
+              ${setRailHtml}
+              <button class="v2-set-pill" style="min-width:52px;flex:0 0 auto" onclick="addSetToExercise('${ex.id}')" aria-label="Adicionar série">
+                ${ICON.plus}
+              </button>
+            </div>
+
+            <div class="v2-hero-card ${isPotentialPr ? 'pr-active' : ''} ${animCls} anim-enter-d2">
+              <div class="v2-hero-top">
+                <span class="v2-target-badge">
+                  ${activeSet.type === 'warmup' ? 'Aquecimento' : activeSet.type === 'drop' ? 'Drop set (-20%)' : activeSet.type === 'myo_reps' ? 'Myo-Reps (micro-pausa)' : `Série ${setIdx + 1} de ${ex.sets.length}`}
+                </span>
+                ${isPotentialPr
+                  ? `<span class="v1-pr-chip" style="padding:4px 10px;font-size:12px">${ICON.trophy} Acima do recorde</span>`
+                  : `<span class="v2-target-badge">Meta ${activeSet.target}${activeSet.effort ? ' · ' + activeSet.effort : ''}</span>`
+                }
+              </div>
+
+              <div class="v2-benchmark-strip">
+                <span>Sessão anterior</span>
+                <strong class="num" style="color:var(--text)">${activeSet.prev}</strong>
+              </div>
+
+              <div class="v2-stepper-block">
+                <div class="v2-stepper-label">
+                  <span>Carga</span>
+                  <span>Incremento ${fmtKg(ex.increment)} kg</span>
+                </div>
+                <div class="v2-stepper-row">
+                  <button class="v2-step-btn" onclick="stepSetField('${activeSet.id}', 'weight', -${ex.increment})" aria-label="Diminuir carga">−</button>
+                  <div class="v2-hero-value">
+                    <span class="v2-hero-num num">${fmtKg(activeSet.weight)}</span>
+                    <span class="v2-hero-unit">kg</span>
+                  </div>
+                  <button class="v2-step-btn" onclick="stepSetField('${activeSet.id}', 'weight', ${ex.increment})" aria-label="Aumentar carga">+</button>
+                </div>
+                <div class="v2-quick-chips">
+                  <button class="v2-mini-chip num" onclick="stepSetField('${activeSet.id}', 'weight', -5)">−5 kg</button>
+                  <button class="v2-mini-chip num" onclick="stepSetField('${activeSet.id}', 'weight', 5)">+5 kg</button>
+                  <button class="v2-mini-chip num" onclick="copyPrevWeight('${ex.id}', '${activeSet.id}')">= Anterior</button>
+                </div>
+              </div>
+
+              <div class="v2-stepper-block">
+                <div class="v2-stepper-label">
+                  <span>Repetições</span>
+                  <span>Alvo ${activeSet.target}</span>
+                </div>
+                <div class="v2-stepper-row">
+                  <button class="v2-step-btn" onclick="stepSetField('${activeSet.id}', 'reps', -1)" aria-label="Diminuir repetições">−</button>
+                  <div class="v2-hero-value">
+                    <span class="v2-hero-num num">${activeSet.reps}</span>
+                    <span class="v2-hero-unit">reps</span>
+                  </div>
+                  <button class="v2-step-btn" onclick="stepSetField('${activeSet.id}', 'reps', 1)" aria-label="Aumentar repetições">+</button>
+                </div>
+              </div>
+
+              ${activeSet.type === 'myo_reps' ? `
+                <button class="v1-add-set-btn" style="background:var(--plum-container);border-color:rgba(226,163,199,0.4);color:var(--plum)" onclick="openTechDock('${activeSet.id}')">
+                  ${ICON.zap} ${activeSet.subReps && activeSet.subReps.length ? 'Blocos: ' + activeSet.subReps.join(' + ') : 'Abrir guia de Myo-Reps'}
+                </button>
+              ` : ''}
+            </div>
+
+            ${ex.note ? `<div class="v1-note-bar" style="margin:0">${ex.note}</div>` : ''}
+          </div>
+
+          <div class="v2-thumb-dock">
+            ${state.restActive ? `
+              <div class="v2-rest-morph">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+                  <div>
+                    <div style="font-size:12px;color:var(--on-primary-container)">Descansando · ${ex.restS}s</div>
+                    <div class="num" style="font-size:30px;font-weight:700;line-height:34px" data-live-rest-clock>${fmtClock(state.restRemaining)}</div>
+                  </div>
+                  <div style="display:flex;gap:6px">
+                    <button class="v2-mini-chip num" onclick="adjustRest(-15)">−15s</button>
+                    <button class="v2-mini-chip num" onclick="adjustRest(30)">+30s</button>
+                    <button class="v2-mini-chip" style="background:var(--primary);color:var(--on-primary);border-color:var(--primary);font-weight:600" onclick="skipRest()">Pronto</button>
+                  </div>
+                </div>
+                <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">${nextPreviewText}</div>
+                <div class="v1-rest-bar-track" style="margin-top:0"><div class="v1-rest-bar-fill" data-live-rest-bar style="width:${restPct}%"></div></div>
+              </div>
+            ` : `
+              <button class="v2-primary-cta ${activeSet.completed ? 'done-state' : ''}" onclick="toggleSetComplete('${activeSet.id}', true)">
+                ${ICON.check}
+                <span>${activeSet.completed ? 'Série concluída (tocar para desfazer)' : `Concluir série ${activeSet.label}`}</span>
+              </button>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // VARIANT 3: LINHA (Superset-First Timeline & Quick-Confirm Stream)
+    // =========================================================================
+    function renderLinha(animate = true) {
+      const totals = getTotals();
+      const animCls = animate ? 'anim-enter' : '';
+
+      // Find first uncompleted set across whole workout to highlight as active target
+      let firstPendingId = null;
+      for (const ex of state.exercises) {
+        const p = ex.sets.find((s) => !s.completed);
+        if (p) { firstPendingId = p.id; break; }
+      }
+
+      const nodesHtml = state.exercises.map((ex, idx) => {
+        const doneCount = ex.sets.filter((s) => s.completed).length;
+        const allDone = doneCount === ex.sets.length;
+        const hasActive = ex.sets.some((s) => s.id === firstPendingId);
+        const nextEx = state.exercises[idx + 1];
+        const isSupersetBridge = ex.supersetId && nextEx && nextEx.supersetId === ex.supersetId;
+
+        const rowsHtml = ex.sets.map((st) => {
+          const isExpanded = state.expandedRowId === st.id;
+          const isNextTarget = st.id === firstPendingId;
+          const tagCls = st.type === 'warmup' ? 'warmup' : st.type === 'drop' ? 'drop' : st.type === 'myo_reps' ? 'tech' : '';
+          const tagLabel = st.type === 'warmup' ? 'Aquec.' : st.type === 'drop' ? 'Drop' : st.type === 'myo_reps' ? 'Myo-Reps' : `Série ${st.label}`;
+
+          return `
+            <div class="v3-compact-row ${isNextTarget ? 'active-target' : ''} ${st.completed ? 'done' : ''}">
+              <div class="v3-row-main">
+                <button class="v3-row-info" onclick="toggleExpandedRow('${st.id}')">
+                  <div class="v3-row-primary">
+                    <span class="v3-row-tag ${tagCls}">${tagLabel}</span>
+                    <span class="num">${fmtKg(st.weight)} kg × ${st.reps}</span>
+                    ${st.isPr ? `<span class="v1-pr-chip">${ICON.trophy} PR</span>` : ''}
+                  </div>
+                  <div class="v3-row-meta">
+                    ${st.prev !== '—' ? `Ant: ${st.prev}` : 'Série extra'}${st.effort ? ` · ${st.effort}` : ''} · Tocar para ajustar
+                  </div>
+                </button>
+                <button class="v3-quick-check ${st.completed ? 'done' : ''}" onclick="toggleSetComplete('${st.id}', false)" aria-label="Confirmar série">
+                  ${st.type === 'myo_reps' && !st.completed && (!st.subReps || st.subReps.length === 0) ? ICON.zap : ICON.check}
+                </button>
+              </div>
+              ${isExpanded ? `
+                <div class="v3-inline-drawer">
+                  <div class="v3-drawer-pair">
+                    <div class="v3-mini-stepper">
+                      <button class="v3-mini-step-btn" onclick="stepSetField('${st.id}', 'weight', -${ex.increment})">−</button>
+                      <span class="num" style="font-size:15px;font-weight:600">${fmtKg(st.weight)} kg</span>
+                      <button class="v3-mini-step-btn" onclick="stepSetField('${st.id}', 'weight', ${ex.increment})">+</button>
+                    </div>
+                    <div class="v3-mini-stepper">
+                      <button class="v3-mini-step-btn" onclick="stepSetField('${st.id}', 'reps', -1)">−</button>
+                      <span class="num" style="font-size:15px;font-weight:600">${st.reps} reps</span>
+                      <button class="v3-mini-step-btn" onclick="stepSetField('${st.id}', 'reps', 1)">+</button>
+                    </div>
+                  </div>
+                  ${st.type === 'myo_reps' ? `
+                    <button class="v1-add-set-btn" style="margin-top:0;background:var(--plum-container);border-color:rgba(226,163,199,0.4);color:var(--plum)" onclick="openTechDock('${st.id}')">
+                      ${ICON.zap} Registrar blocos de Myo-Reps
+                    </button>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="v3-node ${animCls} anim-enter-d${Math.min(4, idx + 1)}">
+            <div class="v3-rail-col">
+              <div class="v3-rail-dot ${allDone ? 'done' : hasActive ? 'active' : ''}"></div>
+              ${idx < state.exercises.length - 1 ? `<div class="v3-rail-line ${isSupersetBridge ? 'biset' : ''}"></div>` : ''}
+            </div>
+            <div class="v3-node-body">
+              <div class="v3-node-head">
+                <div>
+                  <div class="v3-node-name">${ex.name}</div>
+                  <div style="font-size:12px;color:var(--text-2)">
+                    ${ex.supersetTag ? `<span style="color:var(--on-primary-container);font-weight:600">${ex.supersetTag}</span> · ` : ''}
+                    <span class="num">${doneCount}/${ex.sets.length}</span> · Descanso ${ex.restS}s
+                  </div>
+                </div>
+                <button class="v1-badge-pill" style="height:34px" onclick="addSetToExercise('${ex.id}')">${ICON.plus} Série</button>
+              </div>
+              ${rowsHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="v3-topbar">
+          <div class="v3-title-col">
+            <div class="v3-title">${state.sessionName}</div>
+            <div class="v3-subtitle num">${totals.done}/${totals.total} séries concluídas</div>
+          </div>
+          <button class="v1-finish-btn" onclick="openFinishModal()">Finalizar</button>
+        </div>
+
+        <div class="scroll-area">
+          <div class="v3-timeline-wrap">
+            ${nodesHtml}
+          </div>
+        </div>
+
+        <div class="v3-command-dock ${state.restActive ? 'resting' : ''}">
+          ${state.restActive ? `
+            <div class="v3-dock-stats">
+              <div class="v3-stat-block">
+                <span class="v3-stat-val num" style="font-size:22px" data-live-rest-clock>${fmtClock(state.restRemaining)}</span>
+                <span class="v3-stat-lbl" style="color:var(--on-primary-container)">${state.restLabel}</span>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button class="v2-mini-chip num" onclick="adjustRest(-15)">−15s</button>
+              <button class="v2-mini-chip num" onclick="adjustRest(30)">+30s</button>
+              <button class="v3-dock-action" onclick="skipRest()">Pular</button>
+            </div>
+          ` : `
+            <div class="v3-dock-stats">
+              <button class="v3-stat-block" style="text-align:left" onclick="togglePause()">
+                <span class="v3-stat-val num" style="color:${state.isPaused ? 'var(--primary)' : 'var(--text)'}" data-live-session-clock>${fmtClock(state.elapsedSeconds)}</span>
+                <span class="v3-stat-lbl">${state.isPaused ? 'Pausado' : 'Tempo ativo'}</span>
+              </button>
+              <div class="v3-stat-block">
+                <span class="v3-stat-val num">${totals.volume.toLocaleString('pt-BR')} kg</span>
+                <span class="v3-stat-lbl">Volume</span>
+              </div>
+              ${totals.prs > 0 ? `
+                <div class="v3-stat-block">
+                  <span class="v3-stat-val num" style="color:var(--pr)">${totals.prs} PR</span>
+                  <span class="v3-stat-lbl">Recordes</span>
+                </div>
+              ` : ''}
+            </div>
+            <button class="v3-dock-action" onclick="startRest(90, 'Descanso manual')">
+              ${ICON.timer} <span>90s</span>
+            </button>
+          `}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // INTERACTION HANDLERS & OVERLAYS (Finish modal + Myo-Reps dock)
+    // =========================================================================
+    function scrollToExercise(exId) {
+      const target = document.getElementById('card-' + exId);
+      const area = document.getElementById('v1ScrollArea');
+      if (target && area) {
+        area.scrollTo({ top: target.offsetTop - 8, behavior: 'smooth' });
+      }
+    }
+    function toggleCollapse(exId) {
+      const ex = state.exercises.find((e) => e.id === exId);
+      if (ex) ex.collapsed = !ex.collapsed;
+      renderCurrent(false);
+    }
+    function selectFocusedSet(setId) {
+      state.focusedSetId = setId;
+      renderCurrent(false);
+    }
+    function switchExercise(delta) {
+      const next = Math.max(0, Math.min(state.exercises.length - 1, state.focusedExerciseIndex + delta));
+      state.focusedExerciseIndex = next;
+      const ex = state.exercises[next];
+      const pending = ex.sets.find((s) => !s.completed) || ex.sets[0];
+      state.focusedSetId = pending ? pending.id : null;
+      renderCurrent(true);
+    }
+    function copyPrevWeight(exId, setId) {
+      const hit = findExAndSet(setId);
+      if (!hit) return;
+      const match = hit.st.prev.match(/([\d.,]+)/);
+      if (match) {
+        hit.st.weight = parseFloat(match[1].replace(',', '.'));
+        renderCurrent(false);
+      }
+    }
+    function toggleExpandedRow(setId) {
+      state.expandedRowId = state.expandedRowId === setId ? null : setId;
+      renderCurrent(false);
+    }
+
+    function openFinishModal() {
+      finishModalOpen = true;
+      renderModal();
+    }
+    function closeFinishModal() {
+      finishModalOpen = false;
+      renderModal();
+    }
+    function confirmFinishWorkout() {
+      finishModalOpen = false;
+      renderModal();
+      const totals = getTotals();
+      showToast(`Treino salvo! ${totals.done} séries · ${totals.volume.toLocaleString('pt-BR')} kg`, 'info');
+    }
+    function resetDemoData() {
+      finishModalOpen = false;
+      state = createInitialSessionState();
+      renderModal();
+      renderTechDock();
+      renderCurrent(true);
+      showToast('Sessão restaurada para o início', 'info');
+    }
+
+    function renderModal() {
+      const root = document.getElementById('modalRoot');
+      if (!finishModalOpen) { root.innerHTML = ''; return; }
+      const totals = getTotals();
+      const pending = totals.total - totals.done;
+      root.innerHTML = `
+        <div class="modal-overlay" onclick="if(event.target===this)closeFinishModal()">
+          <div class="modal-sheet">
+            <h2 class="modal-title">Finalizar este treino?</h2>
+            <p class="modal-desc">
+              ${pending > 0
+                ? `${pending} ${pending === 1 ? 'série ainda não foi concluída' : 'séries ainda não foram concluídas'}. Você registrou ${totals.done} séries (${totals.volume.toLocaleString('pt-BR')} kg).`
+                : `Todas as ${totals.total} séries foram concluídas! Excelente sessão.`}
+            </p>
+            <div class="modal-actions">
+              <button class="btn-pill btn-primary" onclick="confirmFinishWorkout()">Concluir treino</button>
+              <button class="btn-pill btn-secondary" onclick="closeFinishModal()">Continuar treinando</button>
+              <button class="btn-pill btn-danger-ghost" onclick="resetDemoData()">Reiniciar demonstração</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openTechDock(setId) {
+      state.activeTechSetId = setId;
+      renderTechDock();
+    }
+    function closeTechDock() {
+      state.activeTechSetId = null;
+      renderTechDock();
+    }
+    function addTechSubRep(val) {
+      const hit = findExAndSet(state.activeTechSetId);
+      if (!hit) return;
+      if (!hit.st.subReps) hit.st.subReps = [];
+      hit.st.subReps.push(val);
+      hit.st.reps = hit.st.subReps.reduce((a, b) => a + b, 0);
+      renderTechDock();
+      renderCurrent(false);
+    }
+    function finishTechDock() {
+      const hit = findExAndSet(state.activeTechSetId);
+      if (hit) {
+        if (!hit.st.subReps || hit.st.subReps.length === 0) hit.st.subReps = [14, 4, 4];
+        hit.st.reps = hit.st.subReps.reduce((a, b) => a + b, 0);
+        hit.st.completed = true;
+        startRest(hit.ex.restS, `Descanso · ${hit.ex.name}`);
+      }
+      state.activeTechSetId = null;
+      renderTechDock();
+      renderCurrent(false);
+    }
+
+    function renderTechDock() {
+      const root = document.getElementById('techDockRoot');
+      if (!state.activeTechSetId) { root.innerHTML = ''; return; }
+      const hit = findExAndSet(state.activeTechSetId);
+      if (!hit) { root.innerHTML = ''; return; }
+      const sub = hit.st.subReps || [];
+      const total = sub.reduce((a, b) => a + b, 0);
+      const isActivation = sub.length === 0;
+
+      root.innerHTML = `
+        <div class="tech-sheet-backdrop" onclick="if(event.target===this)closeTechDock()">
+          <div class="tech-sheet">
+            <div class="sheet-handle"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div>
+                <div style="font-size:12px;color:var(--plum);font-weight:600">Myo-Reps · ${hit.ex.name}</div>
+                <div style="font-family:var(--font-display);font-size:20px;font-weight:600">${fmtKg(hit.st.weight)} kg · <span class="num">${total}</span> reps totais</div>
+              </div>
+              <button class="v1-badge-pill" style="height:36px" onclick="closeTechDock()">Fechar</button>
+            </div>
+            <div class="tech-chip-row">
+              ${sub.length === 0
+                ? `<span style="font-size:13px;color:var(--text-2)">1º passo: registre a série de ativação (12–20 reps).</span>`
+                : sub.map((r, i) => `
+                    <div class="tech-block-pill done">
+                      <span style="font-size:10px">${i === 0 ? 'Ativ.' : 'Mini ' + i}</span>
+                      <span class="num" style="font-size:16px;font-weight:700">${r}</span>
+                    </div>
+                  `).join('')
+              }
+            </div>
+            <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">
+              ${isActivation ? 'Toque nas reps de ativação:' : 'Pausa 15s concluída — toque nas reps da mini-série:'}
+            </div>
+            <div class="tech-rep-buttons">
+              ${(isActivation ? [12, 14, 15, 16, 18] : [2, 3, 4, 5, 6]).map((n) => `
+                <button class="tech-rep-btn" onclick="addTechSubRep(${n})">${n}</button>
+              `).join('')}
+            </div>
+            <button class="btn-pill btn-primary" style="width:100%" onclick="finishTechDock()">Concluir Myo-Reps</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // PICKER HARNESS WIRING (PICKER.md contract)
+    // =========================================================================
+    const variants = [renderCaderno, renderFoco, renderLinha];
+    const stage = document.getElementById('stage');
+    const picker = document.querySelector('.proto-picker');
+    const highlight = picker.querySelector('.proto-picker-highlight');
+    const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+    const replay = picker.querySelector('.proto-picker-replay');
+    let current = 0;
+
+    function moveHighlight() {
+      const el = items[current];
+      highlight.style.width = el.offsetWidth + 'px';
+      highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+    }
+
+    function renderCurrent(animate = false) {
+      stage.innerHTML = variants[current](animate);
+    }
+
+    function mount(i) {
+      stage.innerHTML = '';
+      // Clear first, render next frame, so entrance animations re-run.
+      requestAnimationFrame(() => {
+        stage.innerHTML = variants[i](true);
+      });
+    }
+
+    function setActive(i) {
+      if (i < 0 || i >= variants.length) return;
+      current = i;
+      activeVariantIndex = i;
+      items.forEach((el, j) => {
+        el.toggleAttribute('data-active', j === i);
+        if (j === i) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      });
+      moveHighlight();
+      const url = new URL(location);
+      url.searchParams.set('v', i + 1);
+      history.replaceState(null, '', url);
+      mount(i);
+    }
+
+    items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+    replay?.addEventListener('click', () => mount(current));
+    window.addEventListener('resize', moveHighlight);
+
+    document.addEventListener('keydown', (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= variants.length) setActive(num - 1);
+      else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+      else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+      else if (e.key === 'r' || e.key === 'R') mount(current);
+    });
+
+    const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+    setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+    // Enable the slide only after first paint, so load doesn't animate.
+    requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+  </script>
+</body>
+</html>

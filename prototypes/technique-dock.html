@@ -1,0 +1,1724 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TechniqueDock — Protótipos (Volt Precision Warm)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* =====================================================================
+       PICKER CHROME — Verbatim from PICKER.md (data-position="top")
+       ===================================================================== */
+    .proto-picker {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(10, 10, 10, 0.82);
+      -webkit-backdrop-filter: blur(12px) saturate(1.4);
+      backdrop-filter: blur(12px) saturate(1.4);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+        0 8px 24px rgba(0, 0, 0, 0.24),
+        0 2px 6px rgba(0, 0, 0, 0.12);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .proto-picker-highlight {
+      position: absolute;
+      top: 4px;
+      left: 0;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    /* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+    .proto-picker[data-ready] .proto-picker-highlight {
+      transition:
+        transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+        width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+    }
+
+    .proto-picker-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.55);
+      font: inherit;
+      cursor: pointer;
+      transition:
+        color 150ms ease-out,
+        transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .proto-picker-item:hover {
+        color: rgba(255, 255, 255, 0.85);
+      }
+    }
+
+    .proto-picker-item:active {
+      transform: scale(0.97);
+    }
+
+    .proto-picker-item:focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.4);
+      outline-offset: 2px;
+    }
+
+    .proto-picker-item[data-active] {
+      color: #fff;
+    }
+
+    .proto-picker-divider {
+      width: 1px;
+      height: 16px;
+      margin: 0 4px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .proto-picker-replay {
+      padding: 0 10px;
+      font-size: 14px;
+    }
+
+    .proto-picker[data-position="top"] {
+      bottom: auto;
+      top: 24px;
+    }
+
+    /* =====================================================================
+       VOLT PRECISION WARM — Tokens & Phone Harness
+       ===================================================================== */
+    :root {
+      --bg: #1A1715;
+      --surface-dim: #141210;
+      --surface-lowest: #120F0D;
+      --surface-low: #1F1B19;
+      --surface: #23201D;
+      --surface-high: #2D2925;
+      --surface-highest: #38332F;
+      --border: #3A3531;
+      --text: #F5EFE8;
+      --text-2: #B7ADA3;
+      --text-muted: #7D746B;
+      --primary: #FF7A59;
+      --primary-pressed: #E8654A;
+      --primary-container: #3A251F;
+      --on-primary: #1A1715;
+      --on-primary-container: #FFB4A0;
+      --plum: #E2A3C7;
+      --plum-container: #36212D;
+      --success: #7BC98F;
+      --success-container: #1B2D22;
+      --error: #FF6B6B;
+      --error-container: #4A1F1F;
+
+      --r-sm: 8px;
+      --r-input: 16px;
+      --r-card: 24px;
+      --r-sheet: 28px;
+      --r-pill: 9999px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      min-height: 100%;
+      background: #100E0C;
+      color: var(--text);
+      font-family: var(--font-body);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .harness-canvas {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 76px 16px 28px;
+      background:
+        radial-gradient(circle at 50% 0%, rgba(255, 122, 89, 0.06), transparent 52%),
+        #100E0C;
+    }
+
+    .device-shell {
+      position: relative;
+      width: 390px;
+      max-width: 100%;
+      height: 844px;
+      max-height: calc(100vh - 104px);
+      background: var(--bg);
+      border-radius: 40px;
+      border: 1px solid #2E2925;
+      box-shadow:
+        0 28px 80px rgba(0, 0, 0, 0.65),
+        0 0 0 6px #171412;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    @media (max-width: 440px) {
+      .harness-canvas { padding: 68px 0 0; }
+      .device-shell {
+        width: 100%;
+        height: calc(100vh - 68px);
+        max-height: none;
+        border-radius: 28px 28px 0 0;
+        border-left: 0;
+        border-right: 0;
+        border-bottom: 0;
+        box-shadow: none;
+      }
+    }
+
+    .phone-statusbar {
+      height: 36px;
+      padding: 10px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+      flex-shrink: 0;
+      background: var(--bg);
+      z-index: 5;
+    }
+
+    .phone-notch {
+      width: 96px;
+      height: 22px;
+      border-radius: 999px;
+      background: #100E0C;
+      border: 1px solid #23201D;
+    }
+
+    #stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .num {
+      font-family: var(--font-display);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+    button:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.4; cursor: default; transform: none; }
+
+    @keyframes enterUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes enterSheet {
+      from { opacity: 0; transform: translateY(28px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* =====================================================================
+       SURROUNDING ACTIVE SESSION CONTEXT (Background behind TechniqueDock)
+       ===================================================================== */
+    .session-backdrop {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .session-backdrop::-webkit-scrollbar { display: none; }
+
+    .ctx-topbar {
+      padding: 8px 20px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+    }
+    .ctx-pill {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ctx-finish {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    /* Technique switcher inside the surrounding session for testing CL/MR/MYO/RP */
+    .tech-preset-strip {
+      display: flex;
+      gap: 6px;
+      padding: 12px 20px 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .tech-preset-strip::-webkit-scrollbar { display: none; }
+    .preset-chip {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+      white-space: nowrap;
+      transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+    }
+    .preset-chip.active {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: var(--on-primary-container);
+    }
+    .preset-chip.plum.active {
+      background: var(--plum-container);
+      border-color: var(--plum);
+      color: var(--plum);
+    }
+
+    .ctx-card {
+      margin: 10px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      padding: 16px;
+    }
+    .ctx-ex-title {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .ctx-ex-meta {
+      font-size: 12px;
+      color: var(--text-2);
+      margin-bottom: 12px;
+    }
+    .ctx-row {
+      display: grid;
+      grid-template-columns: 44px 1fr 56px 56px 40px;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 8px;
+      border-radius: 14px;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+    .ctx-row.done {
+      background: rgba(123, 201, 143, 0.08);
+      color: var(--text-2);
+    }
+    .ctx-row.active-tech {
+      background: var(--surface-high);
+      border: 1px solid var(--primary);
+    }
+    .ctx-row.active-tech.plum {
+      border-color: var(--plum);
+    }
+    .ctx-badge {
+      height: 30px;
+      border-radius: 9px;
+      background: var(--surface-highest);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ctx-badge.coral { background: var(--primary-container); color: var(--primary); }
+    .ctx-badge.plum { background: var(--plum-container); color: var(--plum); }
+    .ctx-val-box {
+      height: 34px;
+      border-radius: 10px;
+      background: var(--surface-highest);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .ctx-open-dock-btn {
+      width: 100%;
+      margin-top: 6px;
+      height: 44px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    /* Shared Technique Badges & Toast */
+    .tech-badge {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--r-pill);
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .tech-badge.coral { background: var(--primary-container); color: var(--primary); border: 1px solid rgba(255, 122, 89, 0.35); }
+    .tech-badge.plum { background: var(--plum-container); color: var(--plum); border: 1px solid rgba(226, 163, 199, 0.35); }
+
+    .dock-toast {
+      position: absolute;
+      top: 48px;
+      left: 20px;
+      right: 20px;
+      z-index: 90;
+      background: var(--success-container);
+      border: 1px solid rgba(123, 201, 143, 0.45);
+      color: var(--success);
+      border-radius: var(--r-pill);
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px);
+      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+    }
+    .dock-toast.show { opacity: 1; transform: translateY(0); }
+
+    /* =====================================================================
+       VARIANT 1: FOLHA — Sheet + Quick-Tap Rep Matrix + Mini-Dock
+       ===================================================================== */
+    .v1-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.62);
+      display: flex;
+      align-items: flex-end;
+    }
+    .v1-backdrop.anim-in { animation: fadeIn 180ms var(--ease-out) both; }
+    .v1-sheet {
+      width: 100%;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+      padding: 10px 20px 22px;
+      max-height: 76%;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .v1-backdrop.anim-in .v1-sheet { animation: enterSheet 240ms var(--ease-out) both; }
+    .v1-handle {
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--text-muted);
+      margin: 0 auto 2px;
+    }
+    .v1-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .v1-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .v1-title {
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 600;
+    }
+    .v1-icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-2);
+    }
+    .v1-blocks-strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 2px 0;
+      scrollbar-width: none;
+    }
+    .v1-blocks-strip::-webkit-scrollbar { display: none; }
+    .v1-block-cell {
+      flex: 1;
+      min-width: 56px;
+      height: 54px;
+      border-radius: 14px;
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      transition: border-color 150ms ease-out, background-color 150ms ease-out;
+    }
+    .v1-block-cell.done {
+      background: var(--success-container);
+      border-color: rgba(123, 201, 143, 0.45);
+      color: var(--success);
+    }
+    .v1-block-cell.current {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: var(--text);
+    }
+    .v1-block-cell.current.plum {
+      background: var(--plum-container);
+      border-color: var(--plum);
+    }
+    .v1-matrix-wrap {
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .v1-matrix-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .v1-quick-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+    .v1-rep-chip {
+      height: 48px;
+      border-radius: 14px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text);
+      transition: background-color 120ms ease-out, border-color 120ms ease-out;
+    }
+    .v1-rep-chip.selected {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--on-primary);
+    }
+    .v1-rep-chip.selected.plum {
+      background: var(--plum);
+      border-color: var(--plum);
+      color: var(--on-primary);
+    }
+    .v1-rep-chip.warn-selected {
+      background: var(--error-container);
+      border-color: var(--error);
+      color: var(--error);
+    }
+    .v1-fine-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .v1-fine-stepper {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      border-radius: var(--r-pill);
+      padding: 4px;
+      height: 52px;
+    }
+    .v1-fine-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: var(--surface-highest);
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .v1-cta-btn {
+      flex: 1;
+      height: 52px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .v1-cta-btn.plum { background: var(--plum); }
+    .v1-cta-btn.danger { background: var(--error); }
+    .v1-cta-btn.success { background: var(--success); }
+
+    .v1-mini-bar {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 16px;
+      z-index: 35;
+      height: 68px;
+      padding: 0 14px;
+      border-radius: 22px;
+      background: var(--surface-high);
+      border: 1px solid var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    }
+    .v1-mini-bar.anim-in { animation: enterUp 200ms var(--ease-out) both; }
+    .v1-mini-bar.plum { border-color: var(--plum); }
+
+    /* =====================================================================
+       VARIANT 2: PALCO — Full-Focus Ring & Auto-Cadence Stage
+       ===================================================================== */
+    .v2-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      padding: 10px 20px 20px;
+    }
+    .v2-overlay.anim-in { animation: enterUp 220ms var(--ease-out) both; }
+    .v2-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .v2-hf-toggle {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: var(--r-pill);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .v2-hf-toggle.on {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: var(--on-primary-container);
+    }
+    .v2-hf-toggle.on.plum {
+      background: var(--plum-container);
+      border-color: var(--plum);
+      color: var(--plum);
+    }
+    .v2-arc-rail {
+      display: flex;
+      gap: 6px;
+      margin: 16px 0 6px;
+    }
+    .v2-arc-seg {
+      flex: 1;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-high);
+      transition: background-color 180ms ease-out;
+    }
+    .v2-arc-seg.done { background: var(--success); }
+    .v2-arc-seg.current { background: var(--primary); }
+    .v2-arc-seg.current.plum { background: var(--plum); }
+
+    .v2-center-stage {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+    .v2-ring-wrap {
+      position: relative;
+      width: 224px;
+      height: 224px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .v2-ring-svg {
+      position: absolute;
+      inset: 0;
+      transform: rotate(-90deg);
+    }
+    .v2-ring-center {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      z-index: 2;
+    }
+    .v2-ring-phase {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+    .v2-ring-big {
+      font-family: var(--font-display);
+      font-size: 56px;
+      font-weight: 700;
+      line-height: 60px;
+    }
+    .v2-ring-sub {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .v2-rep-nudge {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .v2-nudge-btn {
+      width: 52px;
+      height: 52px;
+      border-radius: 999px;
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 600;
+    }
+    .v2-bottom-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .v2-hero-btn {
+      width: 100%;
+      height: 64px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .v2-hero-btn.plum { background: var(--plum); }
+    .v2-hero-btn.rest {
+      background: var(--surface-high);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    /* =====================================================================
+       VARIANT 3: FAIXA — Non-Blocking Floating Console (Zero-Modal)
+       ===================================================================== */
+    .v3-dock {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      z-index: 35;
+      background: var(--surface-high);
+      border: 1px solid var(--primary);
+      border-radius: 26px;
+      padding: 14px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .v3-dock.anim-in { animation: enterUp 220ms var(--ease-out) both; }
+    .v3-dock.plum { border-color: var(--plum); }
+
+    .v3-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .v3-dots-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .v3-dots-strip::-webkit-scrollbar { display: none; }
+    .v3-chip-dot {
+      height: 30px;
+      min-width: 34px;
+      padding: 0 8px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .v3-chip-dot.done {
+      background: var(--success-container);
+      border-color: rgba(123, 201, 143, 0.45);
+      color: var(--success);
+    }
+    .v3-chip-dot.current {
+      background: var(--primary-container);
+      border-color: var(--primary);
+      color: var(--on-primary-container);
+    }
+    .v3-chip-dot.current.plum {
+      background: var(--plum-container);
+      border-color: var(--plum);
+      color: var(--plum);
+    }
+    .v3-console-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 56px;
+    }
+    .v3-stepper {
+      display: flex;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-pill);
+      padding: 4px;
+      height: 56px;
+      gap: 4px;
+    }
+    .v3-step-circle {
+      width: 46px;
+      height: 46px;
+      border-radius: 999px;
+      background: var(--surface-highest);
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .v3-step-val {
+      min-width: 44px;
+      text-align: center;
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .v3-action-pill {
+      flex: 1;
+      height: 56px;
+      border-radius: var(--r-pill);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 14px;
+    }
+    .v3-action-pill.plum { background: var(--plum); }
+    .v3-action-pill.danger { background: var(--error); }
+    .v3-rest-inline {
+      flex: 1;
+      height: 56px;
+      border-radius: var(--r-pill);
+      background: var(--primary-container);
+      border: 1px solid var(--primary);
+      padding: 0 6px 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .v3-rest-inline.plum {
+      background: var(--plum-container);
+      border-color: var(--plum);
+    }
+    .v3-skip-mini {
+      height: 44px;
+      padding: 0 14px;
+      border-radius: var(--r-pill);
+      background: var(--surface-high);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .warn-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--error-container);
+      color: var(--error);
+      font-size: 12px;
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+  <!-- PICKER CHROME (exact PICKER.md markup, top-positioned so bottom docks stay unobstructed) -->
+  <nav class="proto-picker" data-position="top" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Folha</button>
+    <button class="proto-picker-item">Palco</button>
+    <button class="proto-picker-item">Faixa</button>
+    <span class="proto-picker-divider" aria-hidden="true"></span>
+    <button class="proto-picker-item proto-picker-replay" aria-label="Replay animation (R)">↻</button>
+  </nav>
+
+  <main class="harness-canvas">
+    <div class="device-shell">
+      <div class="phone-statusbar">
+        <span class="num">18:04</span>
+        <div class="phone-notch" aria-hidden="true"></div>
+        <span class="num">100%</span>
+      </div>
+
+      <div id="stage"></div>
+      <div id="dockToast" class="dock-toast" role="status" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 4 REAL MICRO-PAUSE TECHNIQUES FROM techniqueMath.ts
+    // =========================================================================
+    const TECH_PRESETS = {
+      cluster: {
+        key: 'cluster',
+        badge: 'CL',
+        name: 'Cluster Set',
+        accent: 'coral',
+        exerciseName: 'Agachamento livre com barra',
+        weightKg: 120,
+        isFixed: true,
+        blocks: 4,
+        targetReps: 2,
+        intraRestS: 15,
+        canHandsFree: true,
+        workS: 6,
+        subReps: [2], // 1st block done for realistic mid-set preview
+      },
+      muscle_round: {
+        key: 'muscle_round',
+        badge: 'MR',
+        name: 'Muscle-Round',
+        accent: 'plum',
+        exerciseName: 'Leg press 45°',
+        weightKg: 220,
+        isFixed: true,
+        blocks: 6,
+        targetReps: 4,
+        intraRestS: 10,
+        canHandsFree: true,
+        workS: 10,
+        subReps: [4, 4],
+      },
+      myo_reps: {
+        key: 'myo_reps',
+        badge: 'MYO',
+        name: 'Myo-Reps',
+        accent: 'coral',
+        exerciseName: 'Elevação lateral com halteres',
+        weightKg: 12,
+        isFixed: false,
+        maxBlocks: 6,
+        activationRange: [12, 20],
+        miniMin: 4,
+        intraRestS: 15,
+        canHandsFree: false,
+        subReps: [15], // activation already done
+      },
+      rest_pause: {
+        key: 'rest_pause',
+        badge: 'RP',
+        name: 'Rest-Pause',
+        accent: 'coral',
+        exerciseName: 'Puxada frontal pegada aberta',
+        weightKg: 70,
+        isFixed: false,
+        maxBlocks: 5,
+        intraRestS: 15,
+        canHandsFree: false,
+        subReps: [9],
+      },
+    };
+
+    let state = {
+      presetKey: 'muscle_round',
+      subReps: [...TECH_PRESETS.muscle_round.subReps],
+      stepperVal: TECH_PRESETS.muscle_round.targetReps,
+      isResting: false,
+      restRemaining: 0,
+      restTotal: 10,
+      isCompleted: false,
+      minimized: false,
+      handsFree: false,
+      hfPhase: 'prep', // 'prep' | 'work' | 'rest'
+      hfRemaining: 3,
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('dockToast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+    }
+
+    function getPreset() {
+      return TECH_PRESETS[state.presetKey];
+    }
+
+    function defaultRepsForNextBlock(p, count) {
+      if (p.isFixed) return p.targetReps;
+      if (p.key === 'myo_reps') return count === 0 ? 15 : p.miniMin;
+      return count === 0 ? 8 : 3;
+    }
+
+    function selectPreset(key) {
+      const p = TECH_PRESETS[key];
+      state.presetKey = key;
+      state.subReps = [...p.subReps];
+      state.stepperVal = defaultRepsForNextBlock(p, state.subReps.length);
+      state.isResting = false;
+      state.restRemaining = 0;
+      state.restTotal = p.intraRestS;
+      state.isCompleted = false;
+      state.minimized = false;
+      state.handsFree = false;
+      renderCurrent(false);
+    }
+
+    function isMyoBelowMin() {
+      const p = getPreset();
+      return p.key === 'myo_reps' && state.subReps.length >= 1 && state.stepperVal < p.miniMin;
+    }
+
+    function isLastBlock() {
+      const p = getPreset();
+      if (p.isFixed) return state.subReps.length + 1 >= p.blocks;
+      if (p.key === 'myo_reps') return state.subReps.length + 1 >= p.maxBlocks;
+      return false;
+    }
+
+    function completeBlock(repsOverride) {
+      const p = getPreset();
+      const val = repsOverride !== undefined ? repsOverride : state.stepperVal;
+      state.subReps.push(val);
+
+      const stopByMyo = p.key === 'myo_reps' && state.subReps.length >= 2 && (val < p.miniMin || state.subReps.length >= p.maxBlocks);
+      const stopByFixed = p.isFixed && state.subReps.length >= p.blocks;
+
+      if (stopByMyo || stopByFixed) {
+        state.isResting = false;
+        state.isCompleted = true;
+        state.handsFree = false;
+        const sum = state.subReps.reduce((a, b) => a + b, 0);
+        showToast(`${p.name} concluído · ${sum} reps (${state.subReps.join('+')})`);
+      } else {
+        state.isResting = true;
+        state.restTotal = p.intraRestS;
+        state.restRemaining = p.intraRestS;
+        state.stepperVal = defaultRepsForNextBlock(p, state.subReps.length);
+      }
+      renderCurrent(false);
+    }
+
+    function undoBlock() {
+      if (state.subReps.length === 0) return;
+      const removed = state.subReps.pop();
+      state.isCompleted = false;
+      state.isResting = false;
+      state.stepperVal = removed;
+      renderCurrent(false);
+    }
+
+    function resetTech() {
+      const p = getPreset();
+      state.subReps = [];
+      state.isCompleted = false;
+      state.isResting = false;
+      state.handsFree = false;
+      state.stepperVal = defaultRepsForNextBlock(p, 0);
+      showToast('Série resetada');
+      renderCurrent(false);
+    }
+
+    function finishNow() {
+      state.isResting = false;
+      state.isCompleted = true;
+      state.handsFree = false;
+      const sum = state.subReps.reduce((a, b) => a + b, 0);
+      showToast(`Série salva com ${sum} reps`);
+      renderCurrent(false);
+    }
+
+    function skipRest() {
+      state.isResting = false;
+      state.restRemaining = 0;
+      renderCurrent(false);
+    }
+
+    function toggleMinimize() {
+      state.minimized = !state.minimized;
+      renderCurrent(false);
+    }
+
+    function toggleHandsFree() {
+      const p = getPreset();
+      if (!p.canHandsFree) return;
+      state.handsFree = !state.handsFree;
+      if (state.handsFree) {
+        state.isResting = false;
+        state.hfPhase = 'prep';
+        state.hfRemaining = 3;
+      }
+      renderCurrent(false);
+    }
+
+    // 1-second timer driving both manual intra-rest and Palco's hands-free loop
+    setInterval(() => {
+      let changed = false;
+      const p = getPreset();
+
+      if (state.isResting) {
+        state.restRemaining -= 1;
+        if (state.restRemaining <= 0) {
+          state.isResting = false;
+          state.restRemaining = 0;
+          showToast('Pausa encerrada — próximo bloco');
+        }
+        changed = true;
+      }
+
+      if (state.handsFree && !state.isCompleted) {
+        state.hfRemaining -= 1;
+        if (state.hfRemaining <= 0) {
+          if (state.hfPhase === 'prep') {
+            state.hfPhase = 'work';
+            state.hfRemaining = p.workS || 8;
+          } else if (state.hfPhase === 'work') {
+            state.subReps.push(p.targetReps);
+            if (p.isFixed && state.subReps.length >= p.blocks) {
+              state.handsFree = false;
+              state.isCompleted = true;
+              showToast(`${p.name} concluído automaticamente!`);
+            } else {
+              state.hfPhase = 'rest';
+              state.hfRemaining = p.intraRestS;
+            }
+          } else if (state.hfPhase === 'rest') {
+            state.hfPhase = 'work';
+            state.hfRemaining = p.workS || 8;
+          }
+        }
+        changed = true;
+      }
+
+      if (changed) renderCurrent(false);
+    }, 1000);
+
+    // =========================================================================
+    // SURROUNDING CONTEXT: ActiveSessionScreen behind TechniqueDock
+    // =========================================================================
+    function renderContextBackground() {
+      const p = getPreset();
+      const totalReps = state.subReps.reduce((a, b) => a + b, 0);
+      const isPlum = p.accent === 'plum';
+
+      return `
+        <div class="session-backdrop">
+          <div class="ctx-topbar">
+            <span class="ctx-pill num">24:18 · Em andamento</span>
+            <span class="ctx-finish">Finalizar</span>
+          </div>
+
+          <div class="tech-preset-strip" aria-label="Testar técnica">
+            ${Object.values(TECH_PRESETS).map((item) => `
+              <button
+                class="preset-chip ${item.accent === 'plum' ? 'plum' : ''} ${state.presetKey === item.key ? 'active' : ''}"
+                onclick="selectPreset('${item.key}')"
+              >
+                ${item.badge} · ${item.name}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="ctx-card">
+            <div class="ctx-ex-title">${p.exerciseName}</div>
+            <div class="ctx-ex-meta">${p.name} · Descanso final 120s</div>
+
+            <div class="ctx-row done">
+              <span class="ctx-badge">A</span>
+              <span>Aquecimento · 60 kg × 10</span>
+              <span class="ctx-val-box">60</span>
+              <span class="ctx-val-box">10</span>
+              <span style="text-align:center;color:var(--success)">✓</span>
+            </div>
+
+            <div class="ctx-row done">
+              <span class="ctx-badge">1</span>
+              <span>Anterior: ${p.weightKg - 5} kg × 8</span>
+              <span class="ctx-val-box">${p.weightKg}</span>
+              <span class="ctx-val-box">8</span>
+              <span style="text-align:center;color:var(--success)">✓</span>
+            </div>
+
+            <div class="ctx-row active-tech ${isPlum ? 'plum' : ''}">
+              <span class="ctx-badge ${isPlum ? 'plum' : 'coral'}">${p.badge}</span>
+              <span style="font-size:12px;color:${isPlum ? 'var(--plum)' : 'var(--on-primary-container)'}">
+                ${state.subReps.length > 0 ? state.subReps.join(' + ') : 'Pronto para iniciar'}
+              </span>
+              <span class="ctx-val-box">${p.weightKg}</span>
+              <span class="ctx-val-box">${totalReps}</span>
+              <span style="text-align:center">${state.isCompleted ? '✓' : '⚡'}</span>
+            </div>
+
+            ${state.minimized || state.isCompleted ? `
+              <button class="ctx-open-dock-btn" onclick="state.minimized=false;state.isCompleted=false;renderCurrent(true)">
+                Reabrir painel ${p.name}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // VARIANT 1: FOLHA (Bottom Sheet + Quick-Tap Rep Matrix + Mini-Dock)
+    // =========================================================================
+    function renderFolha(animate = false) {
+      const p = getPreset();
+      const isPlum = p.accent === 'plum';
+      const totalDone = state.subReps.reduce((a, b) => a + b, 0);
+      const totalProjected = state.isCompleted || state.isResting ? totalDone : totalDone + state.stepperVal;
+      const animCls = animate ? 'anim-in' : '';
+
+      if (state.minimized) {
+        return renderContextBackground() + `
+          <div class="v1-mini-bar ${isPlum ? 'plum' : ''} ${animCls}">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              <span class="tech-badge ${p.accent}">${p.badge}</span>
+              <div style="min-width:0">
+                <div class="num" style="font-size:14px;font-weight:700">
+                  ${state.isResting ? `Pausa · ${String(state.restRemaining).padStart(2, '0')}s` : `Bloco ${state.subReps.length + 1} · ${totalDone} reps`}
+                </div>
+                <div style="font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                  ${p.exerciseName} · ${state.subReps.join('+') || p.weightKg + ' kg'}
+                </div>
+              </div>
+            </div>
+            <button class="preset-chip ${isPlum ? 'plum' : ''} active" style="height:40px" onclick="toggleMinimize()">Expandir</button>
+          </div>
+        `;
+      }
+
+      const blockCount = p.isFixed ? p.blocks : Math.max(state.subReps.length + (state.isCompleted ? 0 : 1), 3);
+      const blocksHtml = Array.from({ length: blockCount }).map((_, idx) => {
+        const doneVal = state.subReps[idx];
+        const isCurrent = !state.isCompleted && idx === state.subReps.length;
+        const cls = doneVal !== undefined ? 'done' : isCurrent ? `current ${isPlum ? 'plum' : ''}` : '';
+        return `
+          <div class="v1-block-cell ${cls}">
+            <span style="font-size:10px;opacity:0.8">B${idx + 1}</span>
+            <span class="num" style="font-size:17px;font-weight:700">
+              ${doneVal !== undefined ? doneVal : isCurrent ? state.stepperVal : (p.targetReps || '—')}
+            </span>
+          </div>
+        `;
+      }).join('');
+
+      // Quick-tap matrix values adapt to fixed vs activation vs mini-set
+      const quickOptions = p.key === 'myo_reps' && state.subReps.length === 0
+        ? [12, 14, 15, 16, 18]
+        : p.key === 'rest_pause' && state.subReps.length === 0
+          ? [6, 8, 9, 10, 12]
+          : p.isFixed
+            ? [Math.max(1, p.targetReps - 2), Math.max(1, p.targetReps - 1), p.targetReps, p.targetReps + 1, p.targetReps + 2]
+            : [2, 3, 4, 5, 6];
+
+      const belowMin = isMyoBelowMin();
+
+      return renderContextBackground() + `
+        <div class="v1-backdrop ${animCls}" onclick="if(event.target===this)toggleMinimize()">
+          <div class="v1-sheet">
+            <div class="v1-handle"></div>
+            <div class="v1-head">
+              <div class="v1-head-left">
+                <span class="tech-badge ${p.accent}">${p.badge}</span>
+                <span class="v1-title">${p.name}</span>
+              </div>
+              <div style="display:flex;gap:6px">
+                ${state.subReps.length > 0 ? `<button class="v1-icon-btn" onclick="undoBlock()" title="Desfazer bloco">↶</button>` : ''}
+                <button class="v1-icon-btn" onclick="resetTech()" title="Resetar série">↺</button>
+                <button class="v1-icon-btn" onclick="toggleMinimize()" title="Minimizar">⌄</button>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--text-2)">
+              <span>${p.exerciseName} · <strong class="num" style="color:var(--text)">${p.weightKg} kg</strong></span>
+              <span class="num" style="color:var(--text)">Total: ${totalProjected} reps</span>
+            </div>
+
+            <div class="v1-blocks-strip">${blocksHtml}</div>
+
+            ${state.isCompleted ? `
+              <div style="display:flex;gap:10px;align-items:center">
+                <div style="flex:1;font-size:13px;color:var(--success)">Concluída · ${totalDone} reps (${state.subReps.join('+')})</div>
+                <button class="v1-cta-btn success" style="flex:0 0 130px" onclick="resetTech()">Refazer</button>
+              </div>
+            ` : state.isResting ? `
+              <div class="v1-matrix-wrap" style="align-items:center;text-align:center;padding:16px">
+                <div style="font-size:12px;color:var(--text-2)">Pausa intra-série · próximo bloco B${state.subReps.length + 1}</div>
+                <div class="num" style="font-size:44px;font-weight:700;line-height:48px;color:${isPlum ? 'var(--plum)' : 'var(--primary)'}">
+                  ${String(state.restRemaining).padStart(2, '0')}s
+                </div>
+                <div style="display:flex;gap:8px;width:100%;margin-top:4px">
+                  ${!p.isFixed ? `<button class="v1-cta-btn" style="background:var(--surface-high);color:var(--text);border:1px solid var(--border)" onclick="finishNow()">Encerrar</button>` : ''}
+                  <button class="v1-cta-btn ${isPlum ? 'plum' : ''}" onclick="skipRest()">Pular pausa</button>
+                </div>
+              </div>
+            ` : `
+              <div class="v1-matrix-wrap">
+                <div class="v1-matrix-top">
+                  <span>Toque direto nas reps do bloco ${state.subReps.length + 1}:</span>
+                  <span class="num">Pausa ${p.intraRestS}s</span>
+                </div>
+                <div class="v1-quick-grid">
+                  ${quickOptions.map((n) => {
+                    const isSel = state.stepperVal === n;
+                    const selCls = isSel ? (p.key === 'myo_reps' && state.subReps.length >= 1 && n < p.miniMin ? 'warn-selected' : `selected ${isPlum ? 'plum' : ''}`) : '';
+                    return `<button class="v1-rep-chip ${selCls}" onclick="state.stepperVal=${n};renderCurrent(false)">${n}</button>`;
+                  }).join('')}
+                </div>
+                ${belowMin ? `<div class="warn-strip">Abaixo do mínimo (${p.miniMin} reps) — encerrará a série</div>` : ''}
+                <div class="v1-fine-row">
+                  <div class="v1-fine-stepper">
+                    <button class="v1-fine-btn" onclick="state.stepperVal=Math.max(0,state.stepperVal-1);renderCurrent(false)">−</button>
+                    <span class="num" style="min-width:34px;text-align:center;font-size:18px;font-weight:700">${state.stepperVal}</span>
+                    <button class="v1-fine-btn" onclick="state.stepperVal=state.stepperVal+1;renderCurrent(false)">+</button>
+                  </div>
+                  <button class="v1-cta-btn ${belowMin ? 'danger' : isLastBlock() ? 'success' : isPlum ? 'plum' : ''}" onclick="completeBlock()">
+                    ${belowMin ? 'Encerrar série' : isLastBlock() ? 'Concluir série' : `Feito · Pausar ${p.intraRestS}s`}
+                  </button>
+                </div>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // VARIANT 2: PALCO (Full-Focus Ring & Auto-Cadence Stage)
+    // =========================================================================
+    function advanceHandsFreeBlock() {
+      const p = getPreset();
+      if (state.hfPhase === 'work') {
+        state.subReps.push(p.targetReps);
+        if (p.isFixed && state.subReps.length >= p.blocks) {
+          state.handsFree = false;
+          state.isCompleted = true;
+          showToast(`${p.name} concluído · ${state.subReps.reduce((a, b) => a + b, 0)} reps`);
+        } else {
+          state.hfPhase = 'rest';
+          state.hfRemaining = p.intraRestS;
+        }
+      } else {
+        state.hfPhase = 'work';
+        state.hfRemaining = p.workS || 8;
+      }
+      renderCurrent(false);
+    }
+
+    function renderPalco(animate = false) {
+      const p = getPreset();
+      const isPlum = p.accent === 'plum';
+      const accentColor = isPlum ? 'var(--plum)' : 'var(--primary)';
+      const totalDone = state.subReps.reduce((a, b) => a + b, 0);
+      const animCls = animate ? 'anim-in' : '';
+
+      if (state.minimized) {
+        return renderFolha(animate); // reuse minimized context view cleanly
+      }
+
+      const segTotal = p.isFixed ? p.blocks : Math.max(state.subReps.length + 1, 4);
+      const segmentsHtml = Array.from({ length: segTotal }).map((_, i) => {
+        const cls = i < state.subReps.length ? 'done' : (!state.isCompleted && i === state.subReps.length) ? `current ${isPlum ? 'plum' : ''}` : '';
+        return `<div class="v2-arc-seg ${cls}"></div>`;
+      }).join('');
+
+      // Ring progress calculation
+      const radius = 96;
+      const circumference = 2 * Math.PI * radius;
+      let progress = 1;
+      let ringColor = accentColor;
+      let bigNumber = state.stepperVal;
+      let phaseLabel = `Bloco ${state.subReps.length + 1}${p.isFixed ? ' de ' + p.blocks : ''}`;
+      let subLabel = p.isFixed ? `Meta ${p.targetReps} reps` : (p.key === 'myo_reps' && state.subReps.length === 0 ? 'Ativação' : 'Até falha técnica');
+
+      if (state.isCompleted) {
+        progress = 1;
+        ringColor = 'var(--success)';
+        bigNumber = totalDone;
+        phaseLabel = 'Série concluída';
+        subLabel = `${state.subReps.join(' + ')} reps`;
+      } else if (state.handsFree) {
+        if (state.hfPhase === 'prep') {
+          progress = state.hfRemaining / 3;
+          bigNumber = state.hfRemaining + 's';
+          phaseLabel = 'Prepare-se';
+          subLabel = `Bloco ${state.subReps.length + 1} · ${p.targetReps} reps`;
+        } else if (state.hfPhase === 'work') {
+          progress = state.hfRemaining / (p.workS || 8);
+          bigNumber = state.hfRemaining + 's';
+          phaseLabel = `Execute ${p.targetReps} reps`;
+          subLabel = 'Toque abaixo para adiantar';
+        } else {
+          progress = state.hfRemaining / p.intraRestS;
+          ringColor = 'var(--text)';
+          bigNumber = state.hfRemaining + 's';
+          phaseLabel = 'Pausa curta';
+          subLabel = `Próximo: Bloco ${state.subReps.length + 1}`;
+        }
+      } else if (state.isResting) {
+        progress = state.restTotal > 0 ? state.restRemaining / state.restTotal : 0;
+        bigNumber = state.restRemaining + 's';
+        phaseLabel = 'Respire · Pausa intra-série';
+        subLabel = `Próximo: Bloco ${state.subReps.length + 1}`;
+      } else {
+        const target = p.isFixed ? p.blocks : (p.maxBlocks || 5);
+        progress = Math.min(1, (state.subReps.length + 0.25) / target);
+      }
+
+      const dashOffset = circumference * (1 - Math.max(0, Math.min(1, progress)));
+      const belowMin = isMyoBelowMin();
+
+      return `
+        <div class="v2-overlay ${animCls}">
+          <div class="v2-top">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="tech-badge ${p.accent}">${p.badge}</span>
+              <span style="font-family:var(--font-display);font-size:17px;font-weight:600">${p.name}</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              ${p.canHandsFree ? `
+                <button class="v2-hf-toggle ${state.handsFree ? 'on' : ''} ${isPlum ? 'plum' : ''}" onclick="toggleHandsFree()">
+                  <span>${state.handsFree ? 'Mãos livres: on' : 'Mãos livres'}</span>
+                </button>
+              ` : ''}
+              <button class="v1-icon-btn" onclick="toggleMinimize()" title="Ver treino">✕</button>
+            </div>
+          </div>
+
+          <div style="margin-top:8px;font-size:13px;color:var(--text-2);display:flex;justify-content:space-between">
+            <span>${p.exerciseName} · ${p.weightKg} kg</span>
+            <span class="num">${totalDone} reps feitas</span>
+          </div>
+
+          <div class="v2-arc-rail">${segmentsHtml}</div>
+
+          <div class="v2-center-stage">
+            <div class="v2-ring-wrap">
+              <svg class="v2-ring-svg" width="224" height="224" viewBox="0 0 224 224">
+                <circle cx="112" cy="112" r="${radius}" fill="none" stroke="var(--surface-high)" stroke-width="10" />
+                <circle cx="112" cy="112" r="${radius}" fill="none" stroke="${ringColor}" stroke-width="10"
+                  stroke-linecap="round"
+                  stroke-dasharray="${circumference}"
+                  stroke-dashoffset="${dashOffset}"
+                  style="transition: stroke-dashoffset 260ms var(--ease-out), stroke 200ms ease-out;" />
+              </svg>
+              <div class="v2-ring-center">
+                <span class="v2-ring-phase">${phaseLabel}</span>
+                <span class="v2-ring-big num">${bigNumber}</span>
+                <span class="v2-ring-sub">${subLabel}</span>
+              </div>
+            </div>
+
+            ${!state.isResting && !state.handsFree && !state.isCompleted ? `
+              <div class="v2-rep-nudge">
+                <button class="v2-nudge-btn" onclick="state.stepperVal=Math.max(0,state.stepperVal-1);renderCurrent(false)">−</button>
+                <span style="font-size:13px;color:var(--text-2);min-width:92px;text-align:center">Ajustar reps</span>
+                <button class="v2-nudge-btn" onclick="state.stepperVal=state.stepperVal+1;renderCurrent(false)">+</button>
+              </div>
+              ${belowMin ? `<div class="warn-strip">Abaixo de ${p.miniMin} reps — encerrará o Myo-Reps</div>` : ''}
+            ` : `
+              <div style="font-size:13px;color:var(--text-2)">
+                ${state.subReps.length > 0 ? `Blocos: <strong class="num" style="color:var(--text)">${state.subReps.join(' + ')}</strong>` : 'Pronto para o 1º bloco'}
+              </div>
+            `}
+          </div>
+
+          <div class="v2-bottom-bar">
+            ${state.isCompleted ? `
+              <button class="v2-hero-btn" style="background:var(--success)" onclick="resetTech()">Refazer técnica</button>
+            ` : state.handsFree ? `
+              <button class="v2-hero-btn ${isPlum ? 'plum' : ''}" onclick="advanceHandsFreeBlock()">
+                ${state.hfPhase === 'work' ? 'Terminei este bloco' : 'Ir para execução agora'}
+              </button>
+            ` : state.isResting ? `
+              <button class="v2-hero-btn rest" onclick="skipRest()">Pular pausa (${state.restRemaining}s)</button>
+            ` : `
+              <button class="v2-hero-btn ${belowMin ? 'danger' : isPlum ? 'plum' : ''}" style="${belowMin ? 'background:var(--error)' : ''}" onclick="completeBlock()">
+                ${belowMin ? 'Registrar e encerrar' : isLastBlock() ? 'Concluir último bloco' : `Feito · Pausar ${p.intraRestS}s`}
+              </button>
+            `}
+
+            <div style="display:flex;justify-content:center;gap:16px">
+              ${state.subReps.length > 0 && !state.isCompleted ? `<button style="font-size:13px;color:var(--text-2);padding:6px 10px" onclick="undoBlock()">Desfazer último</button>` : ''}
+              ${!p.isFixed && state.subReps.length >= 1 && !state.isCompleted ? `<button style="font-size:13px;color:var(--success);padding:6px 10px" onclick="finishNow()">Encerrar série agora</button>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // VARIANT 3: FAIXA (Non-Blocking Floating Console, Zero Modal)
+    // =========================================================================
+    function renderFaixa(animate = false) {
+      const p = getPreset();
+      const isPlum = p.accent === 'plum';
+      const totalDone = state.subReps.reduce((a, b) => a + b, 0);
+      const animCls = animate ? 'anim-in' : '';
+
+      const dotCount = p.isFixed ? p.blocks : Math.max(state.subReps.length + (state.isCompleted ? 0 : 1), 3);
+      const dotsHtml = Array.from({ length: dotCount }).map((_, idx) => {
+        const doneVal = state.subReps[idx];
+        const isCurr = !state.isCompleted && idx === state.subReps.length;
+        const cls = doneVal !== undefined ? 'done' : isCurr ? `current ${isPlum ? 'plum' : ''}` : '';
+        return `<span class="v3-chip-dot ${cls}">${doneVal !== undefined ? '✓' + doneVal : isCurr ? state.stepperVal : (p.targetReps || '·')}</span>`;
+      }).join('');
+
+      const belowMin = isMyoBelowMin();
+
+      return renderContextBackground() + `
+        <div class="v3-dock ${isPlum ? 'plum' : ''} ${animCls}">
+          <div class="v3-head">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              <span class="tech-badge ${p.accent}">${p.badge}</span>
+              <div style="min-width:0">
+                <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.name} · <span class="num">${totalDone}</span> reps</div>
+                <div style="font-size:11px;color:var(--text-2)">Treino visível acima · sem bloqueio</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px">
+              ${state.subReps.length > 0 ? `<button class="v1-icon-btn" style="width:34px;height:34px" onclick="undoBlock()" title="Desfazer">↶</button>` : ''}
+              <button class="v1-icon-btn" style="width:34px;height:34px" onclick="resetTech()" title="Resetar">↺</button>
+            </div>
+          </div>
+
+          <div class="v3-dots-strip">${dotsHtml}</div>
+
+          ${belowMin && !state.isResting && !state.isCompleted ? `<div class="warn-strip">Abaixo de ${p.miniMin} reps — encerrará a série</div>` : ''}
+
+          <div class="v3-console-row">
+            ${state.isCompleted ? `
+              <button class="v3-action-pill" style="background:var(--success)" onclick="resetTech()">
+                Concluída (${totalDone} reps) · Refazer
+              </button>
+            ` : state.isResting ? `
+              <div class="v3-rest-inline ${isPlum ? 'plum' : ''}">
+                <div>
+                  <div style="font-size:11px;color:${isPlum ? 'var(--plum)' : 'var(--on-primary-container)'}">Pausa curta</div>
+                  <div class="num" style="font-size:22px;font-weight:700;line-height:24px">${String(state.restRemaining).padStart(2, '0')}s</div>
+                </div>
+                <div style="display:flex;gap:6px">
+                  ${!p.isFixed ? `<button class="v3-skip-mini" onclick="finishNow()">Encerrar</button>` : ''}
+                  <button class="v3-skip-mini" style="background:${isPlum ? 'var(--plum)' : 'var(--primary)'};color:var(--on-primary)" onclick="skipRest()">Pular</button>
+                </div>
+              </div>
+            ` : `
+              <div class="v3-stepper">
+                <button class="v3-step-circle" onclick="state.stepperVal=Math.max(0,state.stepperVal-1);renderCurrent(false)">−</button>
+                <span class="v3-step-val num">${state.stepperVal}</span>
+                <button class="v3-step-circle" onclick="state.stepperVal=state.stepperVal+1;renderCurrent(false)">+</button>
+              </div>
+              <button class="v3-action-pill ${belowMin ? 'danger' : isPlum ? 'plum' : ''}" onclick="completeBlock()">
+                ${belowMin ? 'Encerrar' : isLastBlock() ? 'Concluir' : `Feito · ${p.intraRestS}s`}
+              </button>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // PICKER HARNESS WIRING (PICKER.md contract)
+    // =========================================================================
+    const variants = [renderFolha, renderPalco, renderFaixa];
+    const stage = document.getElementById('stage');
+    const picker = document.querySelector('.proto-picker');
+    const highlight = picker.querySelector('.proto-picker-highlight');
+    const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+    const replay = picker.querySelector('.proto-picker-replay');
+    let current = 0;
+
+    function moveHighlight() {
+      const el = items[current];
+      highlight.style.width = el.offsetWidth + 'px';
+      highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+    }
+
+    function renderCurrent(animate = false) {
+      stage.innerHTML = variants[current](animate);
+    }
+
+    function mount(i) {
+      stage.innerHTML = '';
+      // Clear first, render next frame, so entrance animations re-run.
+      requestAnimationFrame(() => {
+        stage.innerHTML = variants[i](true);
+      });
+    }
+
+    function setActive(i) {
+      if (i < 0 || i >= variants.length) return;
+      current = i;
+      items.forEach((el, j) => {
+        el.toggleAttribute('data-active', j === i);
+        if (j === i) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      });
+      moveHighlight();
+      const url = new URL(location);
+      url.searchParams.set('v', i + 1);
+      history.replaceState(null, '', url);
+      mount(i);
+    }
+
+    items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+    replay?.addEventListener('click', () => mount(current));
+    window.addEventListener('resize', moveHighlight);
+
+    document.addEventListener('keydown', (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= variants.length) setActive(num - 1);
+      else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+      else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+      else if (e.key === 'r' || e.key === 'R') mount(current);
+    });
+
+    const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+    setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+    // Enable the slide only after first paint, so load doesn't animate.
+    requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+  </script>
+</body>
+</html>
