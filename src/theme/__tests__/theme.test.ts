@@ -39,26 +39,26 @@ function contrastRatio(hexA: string, hexB: string): number {
 
 describe('Tokens de Design — Volt Precision Warm', () => {
   describe('Cores e Contraste', () => {
-    it('deve possuir as cores exatas do tema Warm Dark (seção em prosa do DESIGN.md)', () => {
-      expect(darkColors.background).toBe('#1A1715');
-      expect(darkColors.surfaceContainer).toBe('#23201D');
-      expect(darkColors.surfaceContainerHigh).toBe('#2D2925');
-      expect(darkColors.surfaceContainerHighest).toBe('#38332F');
-      expect(darkColors.outlineVariant).toBe('#3A3531');
-      expect(darkColors.primary).toBe('#FF7A59');
-      expect(darkColors.onPrimary).toBe('#1A1715');
-      expect(darkColors.accentPressed).toBe('#E8654A');
-      expect(darkColors.primaryContainer).toBe('#3A251F');
-      expect(darkColors.pr).toBe('#FFC46B');
-      expect(darkColors.onSurface).toBe('#F5EFE8');
-      expect(darkColors.onSurfaceVariant).toBe('#B7ADA3');
-      expect(darkColors.textMuted).toBe('#9A9086');
-      expect(darkColors.surfaceContainerActive).toBe('#362E29');
-      expect(darkColors.surfaceDisabled).toBe('#2A2623');
+    it('deve possuir as cores exatas do tema Warm Dark (Calm Warm Dark, sem halation)', () => {
+      expect(darkColors.background).toBe('#1C1A18');
+      expect(darkColors.surfaceContainer).toBe('#25221F');
+      expect(darkColors.surfaceContainerHigh).toBe('#2E2A26');
+      expect(darkColors.surfaceContainerHighest).toBe('#38332E');
+      expect(darkColors.outlineVariant).toBe('#38332E');
+      expect(darkColors.primary).toBe('#EE8568');
+      expect(darkColors.onPrimary).toBe('#1C1A18');
+      expect(darkColors.accentPressed).toBe('#DC7256');
+      expect(darkColors.primaryContainer).toBe('#33241F');
+      expect(darkColors.pr).toBe('#E8BC72');
+      expect(darkColors.onSurface).toBe('#E7E0D8');
+      expect(darkColors.onSurfaceVariant).toBe('#B3A99F');
+      expect(darkColors.textMuted).toBe('#948B82');
+      expect(darkColors.surfaceContainerActive).toBe('#37312B');
+      expect(darkColors.surfaceDisabled).toBe('#2B2724');
       expect(darkColors.onSurfaceDisabled).toBe('#787068');
-      expect(darkColors.success).toBe('#7BC98F');
-      expect(darkColors.error).toBe('#F4606A');
-      expect(darkColors.overlay).toBe('rgba(18, 15, 13, 0.70)');
+      expect(darkColors.success).toBe('#7EC090');
+      expect(darkColors.error).toBe('#E66E76');
+      expect(darkColors.overlay).toBe('rgba(21, 19, 17, 0.70)');
     });
 
     it('deve possuir as cores exatas do tema Warm Light (creme/areia quente, sem branco puro)', () => {

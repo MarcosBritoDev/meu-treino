@@ -28,7 +28,7 @@ describe('Ação Rápida: Marcar/Desmarcar Todas as Séries (Modo Ativo)', () =>
       };
     };
 
-    it('quando há séries pendentes, exibe o ícone em colors.onSurfaceVariant (#B7ADA3) e label "Concluir todas as séries"', () => {
+    it('quando há séries pendentes, exibe o ícone em colors.onSurfaceVariant e label "Concluir todas as séries"', () => {
       const sets = [
         { completedAt: 1700000000000 },
         { completedAt: null },
@@ -37,11 +37,11 @@ describe('Ação Rápida: Marcar/Desmarcar Todas as Séries (Modo Ativo)', () =>
 
       expect(state.allCompleted).toBe(false);
       expect(state.disabled).toBe(false);
-      expect(state.iconColor).toBe('#B7ADA3');
+      expect(state.iconColor).toBe(colors.onSurfaceVariant);
       expect(state.accessibilityLabel).toBe('Concluir todas as séries');
     });
 
-    it('quando todas as séries estão concluídas, destaca em coral colors.primary (#FF7A59) e label "Desmarcar todas as séries"', () => {
+    it('quando todas as séries estão concluídas, destaca em coral colors.primary e label "Desmarcar todas as séries"', () => {
       const sets = [
         { completedAt: 1700000000000 },
         { completedAt: 1700000005000 },
@@ -50,7 +50,7 @@ describe('Ação Rápida: Marcar/Desmarcar Todas as Séries (Modo Ativo)', () =>
 
       expect(state.allCompleted).toBe(true);
       expect(state.disabled).toBe(false);
-      expect(state.iconColor).toBe('#FF7A59');
+      expect(state.iconColor).toBe(colors.primary);
       expect(state.accessibilityLabel).toBe('Desmarcar todas as séries');
     });
 
@@ -60,7 +60,7 @@ describe('Ação Rápida: Marcar/Desmarcar Todas as Séries (Modo Ativo)', () =>
 
       expect(state.allCompleted).toBe(false);
       expect(state.disabled).toBe(true);
-      expect(state.iconColor).toBe('#B7ADA3');
+      expect(state.iconColor).toBe(colors.onSurfaceVariant);
       expect(state.accessibilityLabel).toBe('Concluir todas as séries');
     });
 

@@ -93,67 +93,67 @@ export interface ThemeDefinition {
 }
 
 // ---------------------------------------------------------------------------
-// Warm Dark (tema original)
+// Warm Dark (Calm Warm Dark — baixo cansaço visual, sem halation)
 // ---------------------------------------------------------------------------
 
 export const darkColors: ThemeColors = {
   // Fundos & Superfícies
-  background: '#1A1715',             // Grafite quente, nunca preto puro
-  surfaceDim: '#141210',
-  surfaceBright: '#3A3531',
-  surfaceContainerLowest: '#120F0D',
-  surfaceContainerLow: '#1F1B19',
-  surfaceContainer: '#23201D',        // Cartão nível 1
-  surfaceContainerHigh: '#2D2925',    // Cartão nível 2 / botão secundário
-  surfaceContainerHighest: '#38332F', // Campos de texto / inputs
+  background: '#1C1A18',             // Grafite quente suave, nunca preto puro
+  surfaceDim: '#171513',
+  surfaceBright: '#3B3631',
+  surfaceContainerLowest: '#151311',
+  surfaceContainerLow: '#211E1C',
+  surfaceContainer: '#25221F',        // Cartão nível 1
+  surfaceContainerHigh: '#2E2A26',    // Cartão nível 2 / botão secundário
+  surfaceContainerHighest: '#38332E', // Campos de texto / inputs
 
-  // Textos
-  onSurface: '#F5EFE8',               // Texto primário (~15.6:1 sobre #1A1715)
-  onSurfaceVariant: '#B7ADA3',        // Texto secundário (~8.1:1 sobre #1A1715)
-  textMuted: '#9A9086',               // Texto mudo / placeholders (~5.7:1 no fundo, ~5.2:1 em cartões)
+  // Textos (zona anti-halation: ~12-13.3:1 no primário, AAA no secundário, AA no mudo)
+  onSurface: '#E7E0D8',               // Texto primário (~13.3:1 sobre #1C1A18)
+  onSurfaceVariant: '#B3A99F',        // Texto secundário (~7.5:1 sobre #1C1A18)
+  textMuted: '#948B82',               // Texto mudo / placeholders (~5.2:1 no fundo, ~4.7:1 em cartões)
 
   // Bordas & Divisores
-  outline: '#7D746B',
-  outlineVariant: '#3A3531',          // Borda sutil de 1px
+  outline: '#7C736B',
+  outlineVariant: '#38332E',          // Borda sutil de 1px
 
-  // Primária (Coral quente)
-  primary: '#FF7A59',                 // Ações primárias, aba ativa, chips selecionados
-  onPrimary: '#1A1715',               // Texto escuro sobre coral
-  primaryContainer: '#3A251F',        // Tint coral suave (timer de descanso, destaques)
-  onPrimaryContainer: '#FFB4A0',
-  accentPressed: '#E8654A',           // Estado pressionado da primária
-  primaryText: '#FF7A59',             // ~6.95:1 sobre #1A1715
+  // Primária (Coral acetinado — sem vibração sRGB em fundo escuro)
+  primary: '#EE8568',                 // Ações primárias, aba ativa, chips selecionados
+  onPrimary: '#1C1A18',               // Texto escuro sobre coral (~6.8:1)
+  primaryContainer: '#33241F',        // Tint coral ambiente (timer de descanso, destaques)
+  onPrimaryContainer: '#F4B8A6',
+  accentPressed: '#DC7256',           // Estado pressionado da primária
+  primaryText: '#EE8568',             // ~6.8:1 sobre #1C1A18
 
   // Âmbar (EXCLUSIVO para Personal Record / Recorde pessoal e troféu)
-  pr: '#FFC46B',
-  onPr: '#1A1715',
-  prContainer: '#3D2E12',
-  onPrContainer: '#FFD699',
-  prText: '#FFC46B',
+  pr: '#E8BC72',
+  onPr: '#1C1A18',
+  prContainer: '#332A19',
+  onPrContainer: '#F2D29B',
+  prText: '#E8BC72',
 
   // Técnica secundária (Muscle-Round — rosa-ameixa quente, distinto do âmbar de PR)
-  techniquePlum: '#E2A3C7',
-  techniquePlumContainer: '#36212D',
-  onTechniquePlumContainer: '#F0C2DC',
+  techniquePlum: '#D8A3C0',
+  techniquePlumContainer: '#31222B',
+  onTechniquePlumContainer: '#EBC4DA',
 
   // Superfícies de estado ativo e desabilitado
-  surfaceContainerActive: '#362E29',
-  surfaceDisabled: '#2A2623',
+  surfaceContainerActive: '#37312B',
+  surfaceDisabled: '#2B2724',
   onSurfaceDisabled: '#787068',
 
   // Status
-  success: '#7BC98F',                 // Verde suave
-  onSuccess: '#1A1715',
-  successContainer: '#1B2D22',        // Tint verde suave para blocos concluídos
-  onSuccessContainer: '#A6E3B6',
-  successText: '#7BC98F',
-  error: '#F4606A',                   // Carmesim-rosado suave (distinto do coral primário)
-  onError: '#1A1715',
-  errorContainer: '#4A1F1F',
-  onErrorContainer: '#FFB4B4',
+  success: '#7EC090',                 // Verde suave harmonizado
+  onSuccess: '#1C1A18',
+  successContainer: '#1E2B22',        // Tint verde ambiente para blocos concluídos
+  onSuccessContainer: '#A9D9B6',
+  successText: '#7EC090',
+  error: '#E66E76',                   // Carmesim-rosado suave (distinto do coral primário)
+  onError: '#1C1A18',
+  errorContainer: '#3A2224',
+  onErrorContainer: '#F2B6BA',
 
-  // Sobreposição (Modais e BottomSheets — grafite quente, sem preto puro)
-  overlay: 'rgba(18, 15, 13, 0.70)',
+  // Sobreposição (Modais e BottomSheets — base #151311, sem preto puro)
+  overlay: 'rgba(21, 19, 17, 0.70)',
   transparent: 'transparent',
 };
 
