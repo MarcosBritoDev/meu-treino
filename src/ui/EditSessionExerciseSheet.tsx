@@ -17,7 +17,8 @@ import {
   Dumbbell,
   ChevronsUpDown,
 } from 'lucide-react-native';
-import { colors, radii, fontFamilies } from '../theme';
+import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { BottomSheet } from './BottomSheet';
 import { ConfirmModal } from './ConfirmModal';
@@ -59,6 +60,8 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
   onSave,
   onRemove,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [targetSets, setTargetSets] = useState(initialTargetSets);
   const [repMin, setRepMin] = useState(initialRepMin);
   const [repMax, setRepMax] = useState(initialRepMax);
@@ -188,7 +191,7 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
 
             {/* Faixa informativa */}
             <View style={styles.infoRow}>
-              <Info size={14} color={colors.primary} strokeWidth={2.2} />
+              <Info size={14} color={colors.primaryText} strokeWidth={2.2} />
               <Text variant="bodySmall" style={styles.infoText}>
                 Alterações não afetam a ficha original
               </Text>
@@ -358,7 +361,7 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <View style={styles.restHeaderLeft}>
-                <Timer size={18} color={colors.primary} strokeWidth={2.2} />
+                <Timer size={18} color={colors.primaryText} strokeWidth={2.2} />
                 <Text variant="bodyMedium" style={styles.sectionTitle}>
                   Tempo de descanso
                 </Text>
@@ -388,7 +391,7 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
                     {isSelected && (
                       <Check
                         size={15}
-                        color={colors.background}
+                        color={colors.onPrimary}
                         strokeWidth={2.6}
                       />
                     )}
@@ -457,7 +460,7 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
             >
               <CheckCircle
                 size={20}
-                color={colors.background}
+                color={colors.onPrimary}
                 strokeWidth={2.4}
               />
               <Text variant="bodyLarge" style={styles.saveButtonText}>
@@ -504,7 +507,8 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
   );
 };
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -521,7 +525,7 @@ const styles = StyleSheet.create({
   },
   tagBadge: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255, 122, 89, 0.14)',
+    backgroundColor: withAlpha(colors.primary, 0.14),
     borderRadius: radii.pill,
     paddingHorizontal: 10,
     paddingVertical: 3,
@@ -529,7 +533,7 @@ const styles = StyleSheet.create({
   tagText: {
     fontSize: 11,
     fontWeight: '700',
-    color: colors.primary,
+    color: colors.primaryText,
     letterSpacing: 0.3,
   },
   titleText: {
@@ -615,7 +619,7 @@ const styles = StyleSheet.create({
     opacity: 0.35,
   },
   hypertrophyChip: {
-    backgroundColor: '#4D463E',
+    backgroundColor: colors.surfaceContainerHighest,
     borderRadius: radii.pill,
     paddingHorizontal: 10,
     paddingVertical: 3,
@@ -623,7 +627,7 @@ const styles = StyleSheet.create({
   hypertrophyChipText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#BEB3A9',
+    color: colors.onSurfaceVariant,
   },
   repsGrid: {
     flexDirection: 'row',
@@ -673,7 +677,7 @@ const styles = StyleSheet.create({
   restAutoBadge: {
     fontSize: 12,
     fontWeight: '700',
-    color: colors.primary,
+    color: colors.primaryText,
   },
   restChipsGroup: {
     flexDirection: 'row',
@@ -698,7 +702,7 @@ const styles = StyleSheet.create({
     color: colors.onSurface,
   },
   restChipTextSelected: {
-    color: colors.background,
+    color: colors.onPrimary,
   },
   incrementCard: {
     flexDirection: 'row',
@@ -734,7 +738,7 @@ const styles = StyleSheet.create({
   incrementValueHighlight: {
     fontSize: 14,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.primary,
+    color: colors.primaryText,
   },
   incrementUnitText: {
     fontSize: 13,
@@ -761,7 +765,7 @@ const styles = StyleSheet.create({
   saveButtonText: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.background,
+    color: colors.onPrimary,
   },
   removeButton: {
     paddingVertical: 12,

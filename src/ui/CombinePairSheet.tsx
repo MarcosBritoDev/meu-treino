@@ -3,7 +3,9 @@ import { View, StyleSheet, Pressable } from 'react-native';
 import { Layers, Flame, Unlink } from 'lucide-react-native';
 import { BottomSheet } from './BottomSheet';
 import { Text } from './Text';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { triggerHaptic } from './haptics';
 import { suggestPairType, SupersetType } from '../domain';
 
@@ -26,6 +28,9 @@ export const CombinePairSheet: React.FC<CombinePairSheetProps> = ({
   onUnlink,
   onClose,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
   if (!visible || !exerciseA || !exerciseB) return null;
 
   const suggestedType = suggestPairType(
@@ -34,6 +39,10 @@ export const CombinePairSheet: React.FC<CombinePairSheetProps> = ({
   );
 
   const isAlreadyPaired = Boolean(currentType);
+
+  // Bi-set usa o par pêssego (container da primária); SuperSet usa o coral puro.
+  const biAccent = colors.onPrimaryContainer;
+  const biTint = colors.primaryContainer;
 
   const handleSelect = (type: SupersetType) => {
     triggerHaptic('medium');
@@ -80,24 +89,24 @@ export const CombinePairSheet: React.FC<CombinePairSheetProps> = ({
         >
           <View style={styles.optionHeader}>
             <View style={styles.optionTitleRow}>
-              <View style={[styles.iconWrap, { backgroundColor: '#2E2820' }]}>
-                <Flame size={18} color="#D8B480" strokeWidth={2} />
+              <View style={[styles.iconWrap, { backgroundColor: biTint }]}>
+                <Flame size={18} color={biAccent} strokeWidth={2} />
               </View>
-              <Text variant="headline" style={[styles.optionTitle, { color: '#D8B480' }]}>
+              <Text variant="headline" style={[styles.optionTitle, { color: biAccent }]}>
                 Bi-set
               </Text>
             </View>
 
             <View style={styles.badgesRow}>
               {suggestedType === 'biset' && (
-                <View style={[styles.tagBadge, { backgroundColor: '#3A2E20' }]}>
-                  <Text style={[styles.tagBadgeText, { color: '#D8B480' }]}>
+                <View style={[styles.tagBadge, { backgroundColor: biTint }]}>
+                  <Text style={[styles.tagBadgeText, { color: biAccent }]}>
                     Sugerido (mesmo músculo)
                   </Text>
                 </View>
               )}
               {currentType === 'biset' && (
-                <View style={[styles.tagBadge, { backgroundColor: '#2D2925' }]}>
+                <View style={[styles.tagBadge, { backgroundColor: colors.surfaceContainerHigh }]}>
                   <Text style={[styles.tagBadgeText, { color: colors.onSurface }]}>
                     Atual
                   </Text>
@@ -125,24 +134,24 @@ export const CombinePairSheet: React.FC<CombinePairSheetProps> = ({
         >
           <View style={styles.optionHeader}>
             <View style={styles.optionTitleRow}>
-              <View style={[styles.iconWrap, { backgroundColor: '#3A251F' }]}>
+              <View style={[styles.iconWrap, { backgroundColor: colors.primaryContainer }]}>
                 <Layers size={18} color={colors.primary} strokeWidth={2} />
               </View>
-              <Text variant="headline" style={[styles.optionTitle, { color: colors.primary }]}>
+              <Text variant="headline" style={[styles.optionTitle, { color: colors.primaryText }]}>
                 SuperSet
               </Text>
             </View>
 
             <View style={styles.badgesRow}>
               {suggestedType === 'superset' && (
-                <View style={[styles.tagBadge, { backgroundColor: '#3A251F' }]}>
-                  <Text style={[styles.tagBadgeText, { color: colors.primary }]}>
+                <View style={[styles.tagBadge, { backgroundColor: colors.primaryContainer }]}>
+                  <Text style={[styles.tagBadgeText, { color: colors.primaryText }]}>
                     Sugerido (músculos opostos)
                   </Text>
                 </View>
               )}
               {currentType === 'superset' && (
-                <View style={[styles.tagBadge, { backgroundColor: '#2D2925' }]}>
+                <View style={[styles.tagBadge, { backgroundColor: colors.surfaceContainerHigh }]}>
                   <Text style={[styles.tagBadgeText, { color: colors.onSurface }]}>
                     Atual
                   </Text>
@@ -178,7 +187,7 @@ export const CombinePairSheet: React.FC<CombinePairSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     gap: spacing.md,
     paddingTop: spacing.xs,
@@ -210,20 +219,20 @@ const styles = StyleSheet.create({
     borderColor: colors.outlineVariant,
   },
   optionCardSuggestedBi: {
-    borderColor: '#D8B480',
-    backgroundColor: '#23201D',
+    borderColor: colors.onPrimaryContainer,
+    backgroundColor: colors.surfaceContainer,
   },
   optionCardActiveBi: {
-    borderColor: '#D8B480',
-    backgroundColor: '#26211C',
+    borderColor: colors.onPrimaryContainer,
+    backgroundColor: colors.surfaceContainerActive,
   },
   optionCardSuggestedSuper: {
     borderColor: colors.primary,
-    backgroundColor: '#23201D',
+    backgroundColor: colors.surfaceContainer,
   },
   optionCardActiveSuper: {
     borderColor: colors.primary,
-    backgroundColor: '#261F1D',
+    backgroundColor: colors.surfaceContainerActive,
   },
   optionCardPressed: {
     opacity: 0.85,
@@ -278,7 +287,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     minHeight: 48,
     borderRadius: radii.pill,
-    backgroundColor: 'transparent',
+    backgroundColor: colors.transparent,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
     marginTop: spacing.xs,

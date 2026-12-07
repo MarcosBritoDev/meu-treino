@@ -51,7 +51,9 @@ import {
   Edit3,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, fontFamilies } from '../theme';
+import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { getSessionTokens } from '../ui/session/tokens';
 import { Text } from '../ui/Text';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -179,6 +181,8 @@ interface ActiveExerciseItem {
 export const ActiveSessionScreen: React.FC = () => {
   // Mantém a tela acesa durante todo o treino em andamento
   useKeepAwake();
+  const { colors, themeId } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
@@ -2918,8 +2922,8 @@ export const ActiveSessionScreen: React.FC = () => {
   const flashDrawDistance = Math.max(1200, Math.round(windowHeight * 2));
 
   const flashExtraData = useMemo(
-    () => ({ expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap }),
-    [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap]
+    () => ({ expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId }),
+    [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId]
   );
 
   const listContentContainerStyle = useMemo(
@@ -2978,13 +2982,16 @@ export const ActiveSessionScreen: React.FC = () => {
     );
   }, [isPaused, pausedProgressSV]);
 
+  const pausedBorderIdle = withAlpha(colors.primary, 0);
+  const pausedBorderActive = withAlpha(colors.primary, 0.35);
+
   const pausedPillAnimatedStyle = useAnimatedStyle(() => ({
     borderColor: interpolateColor(
       pausedProgressSV.get(),
       [0, 1],
-      ['rgba(255, 122, 89, 0)', 'rgba(255, 122, 89, 0.35)']
+      [pausedBorderIdle, pausedBorderActive]
     ),
-  }));
+  }), [pausedBorderIdle, pausedBorderActive]);
 
   const pausedTimerTextAnimatedStyle = useAnimatedStyle(() => ({
     opacity: 1 - pausedProgressSV.get() * 0.28,
@@ -3034,12 +3041,16 @@ export const ActiveSessionScreen: React.FC = () => {
                   pressed
                     ? reducedMotion
                       ? pressStyles.pressedOpacityOnly
-                      : pressStyles.rowPressedHighlight
+                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
                     : pressStyles.rowIdle,
                 ]}
               >
                 <View style={styles.addNotesIconWrap}>
-                  <Edit3 size={14} color={sessionNote ? '#B7ADA3' : '#7D746B'} strokeWidth={2} />
+                  <Edit3
+                    size={14}
+                    color={sessionNote ? colors.onSurfaceVariant : colors.textMuted}
+                    strokeWidth={2}
+                  />
                 </View>
                 <Text
                   style={[
@@ -3068,6 +3079,8 @@ export const ActiveSessionScreen: React.FC = () => {
       progressBarAnimatedStyle,
       sessionNote,
       reducedMotion,
+      styles,
+      colors,
     ]
   );
 
@@ -3100,7 +3113,7 @@ export const ActiveSessionScreen: React.FC = () => {
                   : pressStyles.idle,
               ]}
             >
-              <Timer size={18} color="#B7ADA3" strokeWidth={2} />
+              <Timer size={18} color={colors.onSurfaceVariant} strokeWidth={2} />
               <Text numberOfLines={1} style={styles.topToolLabel}>Descanso</Text>
             </Animated.View>
           )}
@@ -3134,9 +3147,9 @@ export const ActiveSessionScreen: React.FC = () => {
                   ]}
                 >
                   {isPaused ? (
-                    <Play size={13} color="#FF7A59" fill="#FF7A59" />
+                    <Play size={13} color={colors.primaryText} fill={colors.primaryText} />
                   ) : (
-                    <Pause size={13} color="#F5EFE8" strokeWidth={2.4} />
+                    <Pause size={13} color={colors.onSurface} strokeWidth={2.4} />
                   )}
                   <Animated.View style={pausedTimerTextAnimatedStyle}>
                     <Text numberOfLines={1} style={styles.liveTimerText}>
@@ -3205,7 +3218,7 @@ export const ActiveSessionScreen: React.FC = () => {
         ListHeaderComponent={listHeaderElement}
         ListEmptyComponent={
           <Card variant="surface" style={styles.emptySessionCard}>
-            <Dumbbell size={36} color="#FF7A59" strokeWidth={1.75} style={{ marginBottom: 8 }} />
+            <Dumbbell size={36} color={colors.primaryText} strokeWidth={1.75} style={{ marginBottom: 8 }} />
             <Text variant="headline" style={styles.emptySessionTitle}>
               Nenhum exercício adicionado
             </Text>
@@ -3215,7 +3228,7 @@ export const ActiveSessionScreen: React.FC = () => {
             <Button
               title="Adicionar exercício"
               variant="primary"
-              icon={<Plus size={20} color="#000000" strokeWidth={2.4} />}
+              icon={<Plus size={20} color={colors.onPrimary} strokeWidth={2.4} />}
               onPress={() =>
                 navigation.navigate('AddExercises', {
                   sessionId,
@@ -3223,7 +3236,7 @@ export const ActiveSessionScreen: React.FC = () => {
                   fromScreen: 'ActiveSession',
                 })
               }
-              style={{ marginTop: 12, height: 48, borderRadius: radii.pill, backgroundColor: '#FF7A59' }}
+              style={{ marginTop: 12, height: 48, borderRadius: radii.pill, backgroundColor: colors.primary }}
             />
           </Card>
         }
@@ -3395,7 +3408,7 @@ export const ActiveSessionScreen: React.FC = () => {
                       : pressStyles.idle,
                   ]}
                 >
-                  <Plus size={18} color="#FF7A59" strokeWidth={2.4} />
+                  <Plus size={18} color={colors.primaryText} strokeWidth={2.4} />
                   <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
                     Adicionar exercício
                   </Text>
@@ -3667,6 +3680,8 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   onSave,
   reducedMotion,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [mounted, setMounted] = useState(visible);
   const wasVisibleRef = useRef(false);
 
@@ -3776,7 +3791,7 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             value={value}
             onChangeText={onChangeText}
             placeholder={placeholder}
-            placeholderTextColor="#7D746B"
+            placeholderTextColor={colors.textMuted}
             multiline
             maxLength={500}
             autoFocus
@@ -3820,6 +3835,8 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
   onToggleWarmup,
   onDeleteSet,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [mounted, setMounted] = useState(visible);
   const wasVisibleRef = useRef(false);
   const lastSetSnapshotRef = useRef<{ index: number; isWarmup: boolean }>({
@@ -3976,11 +3993,11 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
                   pressed
                     ? reducedMotion
                       ? pressStyles.pressedOpacityOnly
-                      : pressStyles.rowPressedHighlight
+                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
                     : pressStyles.rowIdle,
                 ]}
               >
-                <Flame size={20} color="#FF7A59" strokeWidth={2} />
+                <Flame size={20} color={colors.primaryText} strokeWidth={2} />
                 <Text variant="bodyLarge" style={styles.menuOptionText}>
                   {displaySnapshot.isWarmup
                     ? 'Desmarcar aquecimento'
@@ -4006,7 +4023,7 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
                   pressed
                     ? reducedMotion
                       ? pressStyles.pressedOpacityOnly
-                      : pressStyles.rowPressedHighlight
+                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
                     : pressStyles.rowIdle,
                 ]}
               >
@@ -4062,7 +4079,6 @@ const pressStyles = css.create({
   rowPressedHighlight: {
     opacity: 0.9,
     transform: [{ scale: 0.985 }],
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
   },
   pressedOpacityOnly: {
     opacity: 0.82,
@@ -4070,35 +4086,40 @@ const pressStyles = css.create({
   },
 });
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) => {
+  const T = getSessionTokens(colors);
+  return {
+  rowPressedHighlightBg: {
+    backgroundColor: withAlpha(colors.onSurface, 0.06),
+  },
   screenRoot: {
     flex: 1,
-    backgroundColor: '#1A1715',
+    backgroundColor: T.bg,
   },
   safeArea: {
     flex: 1,
-    backgroundColor: '#1A1715',
+    backgroundColor: T.bg,
   },
   stitchTopBar: {
     height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     paddingHorizontal: 16,
-    backgroundColor: '#1A1715',
+    backgroundColor: T.bg,
   },
   topBarLeftButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 18,
   },
   topToolButton: {
     minHeight: 48,
     minWidth: 48,
     flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     gap: 6,
     paddingHorizontal: 8,
   },
@@ -4109,13 +4130,13 @@ const styles = StyleSheet.create({
   topToolLabel: {
     fontSize: 12,
     fontFamily: fontFamilies.outfitSemiBold,
-    fontWeight: '600',
-    color: '#B7ADA3',
+    fontWeight: '600' as const,
+    color: T.subtext,
     flexShrink: 1,
   },
   topBarRightControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 16,
     flexShrink: 1,
   },
@@ -4126,13 +4147,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     minWidth: 78,
     flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     gap: 6,
-    backgroundColor: '#2D2925',
+    backgroundColor: T.timerBg,
     borderWidth: 1,
-    borderColor: 'rgba(255, 122, 89, 0)',
+    borderColor: withAlpha(colors.primary, 0),
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 22,
@@ -4145,20 +4166,20 @@ const styles = StyleSheet.create({
   liveTimerText: {
     fontSize: 13,
     fontFamily: fontFamilies.outfitSemiBold,
-    fontWeight: '600',
-    color: '#F5EFE8',
-    fontVariant: ['tabular-nums'],
+    fontWeight: '600' as const,
+    color: T.text,
+    fontVariant: ['tabular-nums' as const],
   },
   finishCoralButton: {
     minHeight: 44,
     minWidth: 80,
     flexShrink: 0,
-    backgroundColor: '#FF7A59',
+    backgroundColor: T.primary,
     paddingHorizontal: 16,
     paddingVertical: 6,
     borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   finishCoralButtonNarrow: {
     paddingHorizontal: 12,
@@ -4167,8 +4188,8 @@ const styles = StyleSheet.create({
   finishCoralText: {
     fontSize: 13,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: '#1A1715',
+    fontWeight: '700' as const,
+    color: T.onPrimary,
   },
 
   // 2. Título e Notas
@@ -4180,39 +4201,39 @@ const styles = StyleSheet.create({
   workoutMetaTitle: {
     fontSize: 24,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontWeight: '700' as const,
+    color: T.text,
     letterSpacing: -0.3,
   },
   workoutMetaSubtitle: {
     fontSize: 13,
     fontFamily: fontFamilies.outfitSemiBold,
-    color: '#B7ADA3',
+    color: T.subtext,
     marginTop: 2,
   },
   progressBarTrack: {
-    position: 'relative',
+    position: 'relative' as const,
     height: 3,
-    backgroundColor: '#2D2925',
+    backgroundColor: T.card2,
     borderRadius: 2,
-    overflow: 'hidden',
+    overflow: 'hidden' as const,
     marginTop: 6,
     marginBottom: 4,
-    width: '100%',
+    width: '100%' as const,
   },
   progressBarFill: {
-    position: 'absolute',
+    position: 'absolute' as const,
     left: 0,
     top: 0,
     bottom: 0,
-    width: '100%',
-    backgroundColor: '#FF7A59',
+    width: '100%' as const,
+    backgroundColor: T.primary,
     borderRadius: 2,
     transformOrigin: 'left',
   },
   addNotesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 6,
     paddingVertical: 8,
     paddingHorizontal: 6,
@@ -4227,67 +4248,67 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     fontSize: 13,
-    color: '#B7ADA3',
+    color: T.subtext,
   },
   addNotesPlaceholder: {
-    color: '#7D746B',
+    color: T.muted,
   },
   stitchDivider: {
     height: 1,
-    backgroundColor: '#23201D',
+    backgroundColor: T.border,
     marginVertical: 12,
   },
 
   // 3. Blocos de Exercício
   exerciseBlockContainer: {
-    width: '100%',
+    width: '100%' as const,
   },
   expandedBlock: {
     gap: 10,
   },
   stitchExerciseHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     paddingVertical: 4,
     paddingHorizontal: 2,
   },
   stitchExerciseTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
     flex: 1,
   },
   stitchExerciseIndex: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontWeight: '700' as const,
+    color: T.text,
   },
   stitchExerciseNameBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 4,
     flex: 1,
   },
   stitchExerciseNameText: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: '#FF7A59',
+    fontWeight: '700' as const,
+    color: colors.primaryText,
   },
   exerciseTimerBtn: {
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#23201D',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: T.card,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   stitchCollapsedBlock: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     paddingVertical: 6,
     paddingHorizontal: 2,
     opacity: 0.95,
@@ -4295,30 +4316,30 @@ const styles = StyleSheet.create({
 
   topBar: {
     minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     paddingHorizontal: 16,
     paddingVertical: 6,
     gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
-    backgroundColor: '#1A1715',
+    borderBottomColor: withAlpha(colors.onSurface, 0.06),
+    backgroundColor: T.bg,
   },
   topBarNarrow: {
     paddingHorizontal: 10,
     gap: 6,
   },
   topBarLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
   },
   timerChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 6,
-    backgroundColor: colors.surfaceContainer,
+    backgroundColor: T.card,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radii.pill,
@@ -4326,32 +4347,32 @@ const styles = StyleSheet.create({
   timerText: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.onSurface,
-    fontWeight: '700',
+    color: T.text,
+    fontWeight: '700' as const,
   },
   pauseButton: {
     width: 36,
     height: 36,
     borderRadius: radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   finishHeaderButton: {
     height: 38,
     paddingHorizontal: 18,
     borderRadius: radii.pill,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
+    backgroundColor: T.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    shadowColor: colors.onPrimary,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 4,
     elevation: 3,
   },
   finishHeaderText: {
-    color: colors.onPrimary,
-    fontWeight: '700',
+    color: T.onPrimary,
+    fontWeight: '700' as const,
     fontSize: 14,
   },
   scrollContent: {
@@ -4362,17 +4383,16 @@ const styles = StyleSheet.create({
   emptySessionCard: {
     padding: 24,
     borderRadius: 20,
-    alignItems: 'center',
-    textAlign: 'center',
+    alignItems: 'center' as const,
   },
   emptySessionTitle: {
     fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
+    fontWeight: '700' as const,
+    textAlign: 'center' as const,
     marginBottom: 4,
   },
   emptySessionSubtitle: {
-    textAlign: 'center',
+    textAlign: 'center' as const,
     marginBottom: 8,
   },
   exercisesList: {
@@ -4385,13 +4405,13 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#3A3531',
-    backgroundColor: colors.surfaceContainer,
+    borderColor: T.border,
+    backgroundColor: T.card,
   },
   expandedHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'flex-start' as const,
+    justifyContent: 'space-between' as const,
   },
   expandedHeaderLeft: {
     flex: 1,
@@ -4399,102 +4419,102 @@ const styles = StyleSheet.create({
     paddingRight: 8,
   },
   expandedHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 4,
   },
   exerciseNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
-    flexWrap: 'wrap',
+    flexWrap: 'wrap' as const,
   },
   exerciseTitleCoral: {
     fontSize: 20,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: '#FF7A59',
+    fontWeight: '700' as const,
+    color: colors.primaryText,
   },
   exerciseSubtitleText: {
     fontSize: 13,
-    color: '#B7ADA3',
+    color: T.subtext,
   },
   notePressable: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 6,
     marginTop: 2,
   },
   noteContentText: {
     fontSize: 13,
-    color: '#B7ADA3',
+    color: T.subtext,
   },
   notePlaceholderText: {
-    color: '#7D746B',
-    fontStyle: 'italic',
+    color: T.muted,
+    fontStyle: 'italic' as const,
   },
   restLinePressable: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 6,
     marginTop: 2,
   },
   restLineText: {
     fontSize: 13,
-    color: '#B7ADA3',
+    color: T.subtext,
   },
   calcIconButton: {
     width: 32,
     height: 32,
     borderRadius: radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceContainerHigh,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: T.card2,
   },
   menuButton: {
     width: 44,
     height: 44,
     borderRadius: radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
 
   /* TABELA DE SÉRIES: Série 44, Anterior flex, kg 64, Reps 64, Check 48 */
   tableHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     paddingHorizontal: 4,
     paddingVertical: 6,
   },
   colHeaderSerie: {
     width: 44,
     fontSize: 12,
-    color: '#7D746B',
-    textAlign: 'left',
+    color: T.headerText,
+    textAlign: 'left' as const,
   },
   colHeaderAnterior: {
     flex: 1,
     fontSize: 12,
-    color: '#7D746B',
-    textAlign: 'left',
+    color: T.headerText,
+    textAlign: 'left' as const,
   },
   colHeaderKg: {
     width: 64,
     fontSize: 12,
-    color: '#7D746B',
-    textAlign: 'center',
+    color: T.headerText,
+    textAlign: 'center' as const,
   },
   colHeaderReps: {
     width: 64,
     fontSize: 12,
-    color: '#7D746B',
-    textAlign: 'center',
+    color: T.headerText,
+    textAlign: 'center' as const,
   },
   colHeaderCheck: {
     width: 48,
     fontSize: 12,
-    color: '#7D746B',
-    textAlign: 'center',
+    color: T.headerText,
+    textAlign: 'center' as const,
   },
 
   setsTable: {
@@ -4505,37 +4525,37 @@ const styles = StyleSheet.create({
   },
   setRow: {
     height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     borderRadius: 10,
     paddingHorizontal: 4,
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: colors.transparent,
   },
   setRowDone: {
-    backgroundColor: 'rgba(123, 201, 143, 0.14)',
+    backgroundColor: withAlpha(colors.success, 0.14),
   },
   setRowCurrent: {
     borderWidth: 1,
-    borderColor: '#FF7A59',
+    borderColor: T.primary,
   },
   colSerie: {
     width: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'flex-start' as const,
     height: 52,
   },
   serieIndexText: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.onSurface,
+    color: T.text,
   },
   warmupText: {
-    color: '#B7ADA3',
+    color: T.subtext,
   },
   doneSerieText: {
-    color: '#7BC98F',
+    color: colors.successText,
   },
   prTrophyIcon: {
     marginLeft: 3,
@@ -4543,141 +4563,141 @@ const styles = StyleSheet.create({
   colAnterior: {
     flex: 1,
     height: 52,
-    justifyContent: 'center',
+    justifyContent: 'center' as const,
     paddingRight: 4,
   },
   previousLogText: {
     fontSize: 13,
-    color: '#7D746B',
+    color: T.muted,
   },
   colKg: {
     width: 64,
     height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   colReps: {
     width: 64,
     height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   pureNumberText: {
     fontSize: 20,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.onSurface,
-    textAlign: 'center',
+    color: T.text,
+    textAlign: 'center' as const,
   },
   currentNumberText: {
-    color: colors.primary,
+    color: colors.primaryText,
   },
   colCheck: {
     width: 48,
     height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   checkTouchArea: {
     width: 48,
     height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   checkCircle: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   checkCircleDone: {
-    backgroundColor: '#7BC98F',
+    backgroundColor: T.success,
   },
   checkCircleCurrent: {
     borderWidth: 2,
-    borderColor: '#FF7A59',
-    backgroundColor: 'transparent',
+    borderColor: T.primary,
+    backgroundColor: colors.transparent,
   },
   checkCirclePending: {
     borderWidth: 2,
-    borderColor: '#3A3531',
-    backgroundColor: 'transparent',
+    borderColor: T.border,
+    backgroundColor: colors.transparent,
   },
 
   /* RPE STRIP */
   rpeStripContainer: {
     marginTop: 4,
     marginBottom: 4,
-    backgroundColor: '#1C1917',
+    backgroundColor: colors.surfaceContainerLow,
     borderRadius: 10,
     padding: 8,
     gap: 6,
   },
   rpeStripLabel: {
     fontSize: 11,
-    color: '#B7ADA3',
-    fontWeight: '600',
+    color: T.subtext,
+    fontWeight: '600' as const,
   },
   rpeStripScroll: {
-    flexDirection: 'row',
+    flexDirection: 'row' as const,
     gap: 8,
-    alignItems: 'center',
+    alignItems: 'center' as const,
   },
   rpeChipButton: {
     height: 36,
     paddingHorizontal: 12,
     borderRadius: radii.pill,
-    backgroundColor: '#2D2925',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: T.card2,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   rpeChipButtonSelected: {
-    backgroundColor: '#FF7A59',
+    backgroundColor: T.primary,
   },
   rpeChipBtnText: {
     fontSize: 13,
     fontFamily: fontFamilies.outfitBold,
-    color: '#EDE0D5',
+    color: T.text,
   },
   rpeChipBtnTextSelected: {
-    color: '#1A1715',
+    color: T.onPrimary,
   },
 
   /* ADICIONAR SÉRIE BUTTON */
   addSetButton: {
-    width: '100%',
+    width: '100%' as const,
     height: 48,
     borderRadius: 16,
-    backgroundColor: '#2D2925',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: T.card2,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     gap: 8,
     marginTop: 8,
   },
   addSetText: {
     fontSize: 14,
     fontFamily: fontFamilies.outfitSemiBold,
-    color: '#EDE0D5',
+    color: T.text,
   },
 
   /* COLLAPSED CARD */
   collapsedCard: {
-    backgroundColor: colors.surfaceContainer,
+    backgroundColor: T.card,
     borderRadius: 18,
     padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     borderWidth: 1,
-    borderColor: '#352F28',
+    borderColor: T.border,
   },
   collapsedCardComplete: {
-    borderColor: 'rgba(255, 122, 89, 0.3)',
+    borderColor: withAlpha(colors.primary, 0.3),
   },
   collapsedLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 12,
     flex: 1,
     paddingRight: 8,
@@ -4686,17 +4706,17 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#352F28',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: T.card2,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   collapsedIndexCircleComplete: {
-    backgroundColor: colors.primary,
+    backgroundColor: T.primary,
   },
   collapsedIndexText: {
     fontSize: 13,
-    fontWeight: '700',
-    color: colors.onSurfaceVariant,
+    fontWeight: '700' as const,
+    color: T.subtext,
   },
   collapsedInfo: {
     flex: 1,
@@ -4705,236 +4725,237 @@ const styles = StyleSheet.create({
   collapsedNameText: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: colors.onSurface,
+    fontWeight: '700' as const,
+    color: T.text,
   },
   collapsedRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
   },
   completeCheckBadge: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: T.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   addExerciseFooterButton: {
     height: 48,
     borderRadius: radii.pill,
-    backgroundColor: '#23201D',
+    backgroundColor: T.card,
     borderWidth: 1,
-    borderColor: '#38332F',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: T.border,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     gap: 8,
     marginTop: 12,
   },
   addExerciseFooterText: {
     fontSize: 14,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: '#FF7A59',
+    fontWeight: '700' as const,
+    color: colors.primaryText,
   },
 
   /* FIXED REST BOTTOM BAR */
   restFloatingFooter: {
-    position: 'absolute',
+    position: 'absolute' as const,
     bottom: 16,
     left: 16,
     right: 16,
     zIndex: 50,
   },
   restCard: {
-    backgroundColor: '#3A251F',
+    backgroundColor: colors.primaryContainer,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255, 122, 89, 0.6)',
+    borderColor: withAlpha(colors.primary, 0.6),
     padding: 14,
     gap: 10,
-    shadowColor: '#000',
+    shadowColor: colors.onPrimary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 10,
     elevation: 8,
   },
   restTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
   },
   restAdjustButton: {
     height: 38,
     paddingHorizontal: 14,
     borderRadius: 100,
     borderWidth: 1,
-    borderColor: 'rgba(255, 122, 89, 0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: withAlpha(colors.primary, 0.5),
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   restAdjustText: {
     fontSize: 13,
     fontFamily: fontFamilies.outfitSemiBold,
-    color: colors.primary,
+    color: colors.primaryText,
   },
   restCountdownTextOutfit: {
     fontSize: 28,
     fontFamily: fontFamilies.outfitBold,
-    color: '#EDE0D5',
+    color: T.text,
   },
   restRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
   },
   restSkipPill: {
     height: 38,
     paddingHorizontal: 18,
     borderRadius: 100,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: T.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   restSkipPillText: {
     fontSize: 13,
     fontFamily: fontFamilies.outfitBold,
-    color: '#1A1715',
+    color: T.onPrimary,
   },
   restProgressBarTrack: {
     height: 4,
-    width: '100%',
-    backgroundColor: '#23201D',
+    width: '100%' as const,
+    backgroundColor: T.card,
     borderRadius: 2,
-    overflow: 'hidden',
+    overflow: 'hidden' as const,
   },
   restProgressBarFill: {
-    height: '100%',
-    backgroundColor: colors.primary,
+    height: '100%' as const,
+    backgroundColor: T.primary,
     borderRadius: 2,
   },
 
   /* SET ACTION MODAL */
   modalBackdropOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: colors.overlay,
   },
   menuOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-end' as const,
   },
   menuSheet: {
-    backgroundColor: colors.surfaceContainer,
+    backgroundColor: T.card,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
     gap: 12,
     borderWidth: 1,
     borderBottomWidth: 0,
-    borderColor: colors.outlineVariant,
+    borderColor: T.border,
   },
   menuTitle: {
     fontSize: 18,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.onSurface,
+    color: T.text,
     marginBottom: 6,
   },
   menuOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 14,
     paddingVertical: 14,
     paddingHorizontal: 10,
     marginHorizontal: -10,
     borderRadius: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    borderBottomColor: withAlpha(colors.onSurface, 0.05),
   },
   menuOptionText: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitSemiBold,
-    color: colors.onSurface,
+    color: T.text,
   },
 
   /* NOTE MODAL */
   noteModalKeyboardWrap: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: 'center' as const,
+    alignItems: 'center' as const,
     padding: 24,
   },
   noteModalContent: {
-    width: '100%',
+    width: '100%' as const,
     maxWidth: 340,
-    backgroundColor: colors.surfaceContainer,
+    backgroundColor: T.card,
     borderRadius: 20,
     padding: 20,
     gap: 16,
     borderWidth: 1,
-    borderColor: colors.outlineVariant,
+    borderColor: T.border,
   },
   noteModalTitle: {
     fontSize: 18,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.onSurface,
+    color: T.text,
   },
   noteModalInput: {
     minHeight: 80,
-    backgroundColor: colors.background,
+    backgroundColor: T.bg,
     borderRadius: 12,
     padding: 12,
-    color: colors.onSurface,
+    color: T.text,
     fontSize: 14,
-    textAlignVertical: 'top',
+    textAlignVertical: 'top' as const,
     borderWidth: 1,
-    borderColor: colors.outlineVariant,
+    borderColor: T.border,
   },
   noteModalActions: {
-    flexDirection: 'row',
+    flexDirection: 'row' as const,
     gap: 12,
   },
 
   /* MODAL NUMÉRICO POPUP */
   numberModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: colors.overlay,
+    justifyContent: 'center' as const,
+    alignItems: 'center' as const,
     padding: 24,
   },
   numberModalContent: {
-    width: '100%',
+    width: '100%' as const,
     maxWidth: 320,
-    backgroundColor: colors.surfaceContainer,
+    backgroundColor: T.card,
     borderRadius: 20,
     padding: 20,
     gap: 16,
     borderWidth: 1,
-    borderColor: colors.outlineVariant,
+    borderColor: T.border,
   },
   numberModalTitle: {
     fontSize: 18,
-    fontWeight: '700',
-    color: colors.onSurface,
-    textAlign: 'center',
+    fontWeight: '700' as const,
+    color: T.text,
+    textAlign: 'center' as const,
   },
   numberModalInput: {
     height: 52,
-    backgroundColor: colors.background,
+    backgroundColor: T.bg,
     borderRadius: radii.input,
     paddingHorizontal: 16,
     fontSize: 22,
     fontFamily: fontFamilies.outfitBold,
-    fontWeight: '700',
-    color: colors.onSurface,
-    textAlign: 'center',
+    fontWeight: '700' as const,
+    color: T.text,
+    textAlign: 'center' as const,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: T.primary,
   },
   numberModalActions: {
-    flexDirection: 'row',
+    flexDirection: 'row' as const,
     gap: 10,
   },
-});
+  };
+};

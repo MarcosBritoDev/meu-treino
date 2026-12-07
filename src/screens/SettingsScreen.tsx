@@ -10,7 +10,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   ScreenHeader,
   Card,
@@ -23,6 +24,7 @@ import {
   triggerHaptic,
 } from '../ui';
 import { useSettingsStore, WorkoutLogMode } from '../store/useSettingsStore';
+import type { ThemePreference } from '../theme/colors';
 import {
   Zap,
   FolderArchive,
@@ -38,6 +40,8 @@ const APP_VERSION = '1.0.0';
 const APP_BUILD = '1';
 
 export const SettingsScreen: React.FC = () => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {
     userName,
@@ -52,6 +56,8 @@ export const SettingsScreen: React.FC = () => {
     setRestAlert,
     workoutLogMode,
     setWorkoutLogMode,
+    themeMode,
+    setThemeMode,
     resetOnboarding,
   } = useSettingsStore();
 
@@ -93,6 +99,11 @@ export const SettingsScreen: React.FC = () => {
     setWorkoutLogMode(newMode);
   };
 
+  const handleThemeModeChange = (mode: ThemePreference) => {
+    if (mode === themeMode) return;
+    setThemeMode(mode);
+  };
+
   const handleResetCalibration = async () => {
     triggerHaptic('medium');
     await resetOnboarding();
@@ -118,7 +129,7 @@ export const SettingsScreen: React.FC = () => {
           <View style={styles.statusTopRow}>
             <View style={styles.statusTitleLeft}>
               <View style={styles.statusIconCircle}>
-                <Zap size={22} color={colors.primary} fill={colors.primary} />
+                <Zap size={22} color={colors.primaryText} fill={colors.primaryText} />
               </View>
               <View>
                 <Text variant="headline" style={styles.statusTitle}>
@@ -162,6 +173,36 @@ export const SettingsScreen: React.FC = () => {
                 maxLength={30}
                 showCounter
                 helperText="Usado para saudações na aba Início. Se vazio, exibe 'Atleta'."
+              />
+            </View>
+          </Card>
+        </View>
+
+        {/* Seção: Aparência */}
+        <View style={styles.sectionContainer}>
+          <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
+            Aparência
+          </Text>
+
+          <Card variant="surface" style={styles.groupedCard}>
+            <View style={styles.settingRowStacked}>
+              <View style={styles.stackedInfo}>
+                <Text variant="bodyLarge" style={styles.rowTitle}>
+                  Tema
+                </Text>
+                <Text variant="bodySmall" color="secondary">
+                  Sistema acompanha o modo claro/escuro do aparelho.
+                </Text>
+              </View>
+
+              <SegmentedControl<ThemePreference>
+                options={[
+                  { label: 'Escuro', value: 'warm-dark', accessibilityLabel: 'Tema escuro' },
+                  { label: 'Claro', value: 'warm-light', accessibilityLabel: 'Tema claro' },
+                  { label: 'Sistema', value: 'system', accessibilityLabel: 'Seguir tema do sistema' },
+                ]}
+                value={themeMode}
+                onChange={handleThemeModeChange}
               />
             </View>
           </Card>
@@ -291,7 +332,7 @@ export const SettingsScreen: React.FC = () => {
 
           {/* Legenda explicativa de cálculo de carga */}
           <View style={styles.infoNoteBox}>
-            <Info size={16} color={colors.primary} strokeWidth={1.75} style={styles.infoIcon} />
+            <Info size={16} color={colors.primaryText} strokeWidth={1.75} style={styles.infoIcon} />
             <Text variant="bodySmall" color="secondary" style={styles.infoNoteText}>
               Carga total = soma de carga × repetições, sem aquecimento; em halteres conta o par.
             </Text>
@@ -320,7 +361,7 @@ export const SettingsScreen: React.FC = () => {
             >
               <View style={styles.linkLeft}>
                 <View style={styles.linkIconCircle}>
-                  <FolderArchive size={20} color={colors.primary} strokeWidth={1.75} />
+                  <FolderArchive size={20} color={colors.primaryText} strokeWidth={1.75} />
                 </View>
                 <View style={styles.linkTexts}>
                   <Text variant="bodyLarge" style={styles.rowTitle}>
@@ -346,7 +387,7 @@ export const SettingsScreen: React.FC = () => {
           {/* Bloco de Marca e Versão */}
           <Card variant="surface" style={styles.brandCard}>
             <View style={styles.brandLogoCircle}>
-              <Zap size={24} color={colors.primary} fill={colors.primary} />
+              <Zap size={24} color={colors.primaryText} fill={colors.primaryText} />
             </View>
             <View>
               <Text variant="headline" style={styles.brandTitle}>
@@ -361,7 +402,7 @@ export const SettingsScreen: React.FC = () => {
           {/* Bloco de Privacidade com Escudo */}
           <Card variant="high" style={styles.privacyCard}>
             <View style={styles.shieldCircle}>
-              <ShieldCheck size={20} color={colors.pr} strokeWidth={1.75} />
+              <ShieldCheck size={20} color={colors.prText} strokeWidth={1.75} />
             </View>
             <Text variant="bodySmall" color="secondary" style={styles.privacyCardText}>
               Seus dados ficam salvos exclusivamente neste aparelho. Sem login, sem rastreadores e sem publicidade.
@@ -431,7 +472,7 @@ export const SettingsScreen: React.FC = () => {
               <Button
                 title="Abrir galeria de componentes"
                 variant="secondary"
-                icon={<Sparkles size={18} color={colors.pr} strokeWidth={1.75} />}
+                icon={<Sparkles size={18} color={colors.prText} strokeWidth={1.75} />}
                 onPress={() => navigation.navigate('DevGallery')}
                 style={styles.devButton}
               />
@@ -504,7 +545,8 @@ export const SettingsScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -585,6 +627,13 @@ const styles = StyleSheet.create({
   },
   disabledRow: {
     opacity: 0.45,
+  },
+  settingRowStacked: {
+    padding: spacing.cardPadding,
+    gap: spacing.sm,
+  },
+  stackedInfo: {
+    gap: 2,
   },
   settingInfo: {
     flex: 1,

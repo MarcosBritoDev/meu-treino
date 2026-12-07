@@ -1,12 +1,13 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Text as RNText,
   TextProps as RNTextProps,
-  StyleSheet,
   StyleProp,
   TextStyle,
 } from 'react-native';
-import { colors, typography } from '../theme';
+import { typography } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
 
 export type TextVariant =
   | 'displayLarge'
@@ -36,6 +37,22 @@ export interface AppTextProps extends RNTextProps {
   tabular?: boolean;
 }
 
+/**
+ * Cores de texto por token. Os acentos usam as variantes `*Text`, que mantêm
+ * contraste AA sobre as superfícies de cada tema (no escuro são idênticas aos
+ * acentos puros).
+ */
+const createTextColorMap = (c: ThemeColors): Record<TextColor, string> => ({
+  primary: c.onSurface,
+  secondary: c.onSurfaceVariant,
+  muted: c.textMuted,
+  coral: c.primaryText,
+  pr: c.prText,
+  error: c.error,
+  success: c.successText,
+  dark: c.onPrimary,
+});
+
 export const Text: React.FC<AppTextProps> = ({
   variant = 'bodyMedium',
   color = 'primary',
@@ -44,16 +61,8 @@ export const Text: React.FC<AppTextProps> = ({
   tabular = false,
   ...props
 }) => {
-  const textColorMap: Record<TextColor, string> = {
-    primary: colors.onSurface,
-    secondary: colors.onSurfaceVariant,
-    muted: colors.textMuted,
-    coral: colors.primary,
-    pr: colors.pr,
-    error: colors.error,
-    success: colors.success,
-    dark: colors.onPrimary,
-  };
+  const { colors } = useTheme();
+  const textColorMap = useMemo(() => createTextColorMap(colors), [colors]);
 
   const fontStyle = typography[variant] || typography.bodyMedium;
   const textColor = textColorMap[color] || colors.onSurface;

@@ -9,7 +9,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Card, Text, Button, triggerHaptic } from '../ui';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
@@ -46,6 +47,8 @@ const REST_OPTIONS = [
 
 export const OnboardingScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { completeOnboarding } = useSettingsStore();
 
   // Estados locais com os valores padrão pré-selecionados
@@ -339,7 +342,7 @@ export const OnboardingScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

@@ -20,7 +20,8 @@ import {
   RotateCcw,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, fontFamilies, spacing } from '../theme';
+import { radii, fontFamilies, spacing, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from '../ui/Text';
 import { Card } from '../ui/Card';
 import { triggerHaptic } from '../ui/haptics';
@@ -94,6 +95,8 @@ export const SessionDetailScreen: React.FC = () => {
   const route = useRoute<RouteParams>();
   const insets = useSafeAreaInsets();
   const sessionId = route.params?.sessionId;
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [session, setSession] = useState<SessionDetailData | null>(null);
   const [exercises, setExercises] = useState<SessionExerciseDetail[]>([]);
@@ -669,7 +672,7 @@ export const SessionDetailScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -722,12 +725,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(123, 201, 143, 0.15)',
+    backgroundColor: withAlpha(colors.success, 0.15),
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: 'rgba(123, 201, 143, 0.25)',
+    borderColor: withAlpha(colors.success, 0.25),
   },
   statusText: {
     color: colors.success,
@@ -843,12 +846,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255, 196, 107, 0.15)',
+    backgroundColor: withAlpha(colors.pr, 0.15),
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 107, 0.3)',
+    borderColor: withAlpha(colors.pr, 0.3),
   },
   exercisePrBadgeText: {
     color: colors.pr,
@@ -878,7 +881,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(58, 53, 49, 0.6)',
+    borderBottomColor: withAlpha(colors.outlineVariant, 0.6),
   },
   setRowIncomplete: {
     opacity: 0.55,
@@ -923,25 +926,25 @@ const styles = StyleSheet.create({
     color: colors.onSurface,
   },
   setBadgeWarmup: {
-    backgroundColor: 'rgba(255, 122, 89, 0.12)',
+    backgroundColor: withAlpha(colors.primary, 0.12),
   },
   setBadgeTextWarmup: {
     color: colors.primary,
   },
   setBadgeDrop: {
-    backgroundColor: 'rgba(255, 122, 89, 0.18)',
+    backgroundColor: withAlpha(colors.primary, 0.18),
   },
   setBadgeTextDrop: {
     color: colors.primary,
   },
   setBadgeFailure: {
-    backgroundColor: 'rgba(255, 107, 107, 0.15)',
+    backgroundColor: withAlpha(colors.error, 0.15),
   },
   setBadgeTextFailure: {
     color: colors.error,
   },
   setBadgeIncomplete: {
-    backgroundColor: 'transparent',
+    backgroundColor: colors.transparent,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
   },
@@ -957,7 +960,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255, 196, 107, 0.15)',
+    backgroundColor: withAlpha(colors.pr, 0.15),
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radii.pill,

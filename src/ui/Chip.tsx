@@ -1,13 +1,15 @@
 import React from 'react';
 import {
   Pressable,
-  StyleSheet,
   View,
   ViewStyle,
   TextStyle,
   StyleProp,
+  StyleSheet,
 } from 'react-native';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useThemedStyles } from '../theme/ThemeContext';
 import { triggerHaptic } from './haptics';
 import { Text } from './Text';
 
@@ -32,6 +34,8 @@ export const Chip: React.FC<ChipProps> = ({
   textStyle,
   accessibilityLabel,
 }) => {
+  const styles = useThemedStyles(createStyles);
+
   const handlePress = () => {
     if (disabled) return;
     triggerHaptic('selection');
@@ -71,7 +75,7 @@ export const Chip: React.FC<ChipProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   chip: {
     borderRadius: radii.pill,
     minHeight: spacing.touchTargetMin,

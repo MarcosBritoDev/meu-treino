@@ -26,7 +26,9 @@ import {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 
@@ -58,6 +60,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   children,
   heightPercent,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
@@ -356,17 +360,17 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: colors.overlay, // 65% preto
+    backgroundColor: colors.overlay,
   },
   sheetContainer: {
-    backgroundColor: colors.surfaceContainer, // #23201D
+    backgroundColor: colors.surfaceContainer,
     borderTopLeftRadius: radii.sheet, // 28px
     borderTopRightRadius: radii.sheet,
     paddingBottom: spacing.xl,

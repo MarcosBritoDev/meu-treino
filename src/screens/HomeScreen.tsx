@@ -23,7 +23,8 @@ import {
   Moon,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, fontFamilies } from '../theme';
+import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from '../ui/Text';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -42,6 +43,8 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [data, setData] = useState<HomeScreenData | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -704,7 +707,7 @@ export const HomeScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -716,7 +719,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    borderBottomColor: withAlpha(colors.onSurface, 0.05),
   },
   headerBrand: {
     fontSize: 13,
@@ -776,7 +779,7 @@ const styles = StyleSheet.create({
     width: 180,
     height: 180,
     borderRadius: 90,
-    backgroundColor: 'rgba(255, 122, 89, 0.10)',
+    backgroundColor: withAlpha(colors.primary, 0.1),
   },
   heroContent: {
     gap: 12,
@@ -790,7 +793,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 122, 89, 0.14)',
+    backgroundColor: withAlpha(colors.primary, 0.14),
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radii.pill,
@@ -805,7 +808,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255, 122, 89, 0.18)',
+    backgroundColor: withAlpha(colors.primary, 0.18),
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: radii.pill,
@@ -966,7 +969,7 @@ const styles = StyleSheet.create({
     width: 180,
     height: 180,
     borderRadius: 90,
-    backgroundColor: 'rgba(255, 122, 89, 0.06)',
+    backgroundColor: withAlpha(colors.primary, 0.06),
   },
   emptyIllustrationWrapper: {
     position: 'relative',
@@ -1049,7 +1052,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 122, 89, 0.12)',
+    backgroundColor: withAlpha(colors.primary, 0.12),
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -1150,7 +1153,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: withAlpha(colors.onSurface, 0.03),
   },
 
   /* SEÇÕES DO ESTADO 4.1 */
@@ -1170,7 +1173,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   weekBadge: {
-    backgroundColor: 'rgba(255, 122, 89, 0.12)',
+    backgroundColor: withAlpha(colors.primary, 0.12),
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radii.pill,

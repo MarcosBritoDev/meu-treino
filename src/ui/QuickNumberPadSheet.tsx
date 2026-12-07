@@ -5,7 +5,9 @@ import {
   Pressable,
 } from 'react-native';
 import { Delete, X } from 'lucide-react-native';
-import { colors, radii, fontFamilies } from '../theme';
+import { radii, fontFamilies, withAlpha } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { BottomSheet } from './BottomSheet';
 import { triggerHaptic } from './haptics';
@@ -30,6 +32,9 @@ export const QuickNumberPadSheet: React.FC<QuickNumberPadSheetProps> = ({
   unit,
   onConfirm,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
   const [valStr, setValStr] = useState(initialValue);
   const [hasStartedTyping, setHasStartedTyping] = useState(false);
 
@@ -124,7 +129,7 @@ export const QuickNumberPadSheet: React.FC<QuickNumberPadSheetProps> = ({
             accessibilityRole="button"
             accessibilityLabel="Fechar teclado"
           >
-            <X size={20} color="#8E8E93" />
+            <X size={20} color={colors.textMuted} />
           </Pressable>
         </View>
 
@@ -204,12 +209,12 @@ export const QuickNumberPadSheet: React.FC<QuickNumberPadSheetProps> = ({
               accessibilityRole="button"
               accessibilityLabel="Apagar dígito"
             >
-              <Delete size={20} color="#E5E5EA" strokeWidth={2} />
+              <Delete size={20} color={colors.onSurface} strokeWidth={2} />
             </Pressable>
           </View>
         </View>
 
-        {/* BOTÃO PRINCIPAL CONFIRMAR (DOURADO STITCH) */}
+        {/* BOTÃO PRINCIPAL CONFIRMAR */}
         <Pressable
           onPress={handleConfirm}
           style={({ pressed }) => [styles.confirmBtn, pressed && styles.confirmBtnPressed]}
@@ -230,6 +235,8 @@ interface KeyButtonProps {
 }
 
 const KeyButton: React.FC<KeyButtonProps> = ({ digit, onPress, label }) => {
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Pressable
       onPress={() => onPress(digit)}
@@ -242,7 +249,7 @@ const KeyButton: React.FC<KeyButtonProps> = ({ digit, onPress, label }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   sheetContent: {
     paddingTop: 4,
     paddingBottom: 8,
@@ -256,7 +263,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 14,
-    color: '#B7ADA3',
+    color: colors.onSurfaceVariant,
     fontWeight: '600',
   },
   closeBtn: {
@@ -273,14 +280,14 @@ const styles = StyleSheet.create({
     fontSize: 42,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   displayUnit: {
     fontSize: 20,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '700',
-    color: '#FF7A59',
+    color: colors.primaryText,
   },
   steppersRow: {
     flexDirection: 'row',
@@ -291,15 +298,15 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#23201D',
+    backgroundColor: colors.surfaceContainer,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#2D2925',
+    borderColor: colors.surfaceContainerHigh,
   },
   stepperChipPos: {
-    backgroundColor: 'rgba(255, 122, 89, 0.08)',
-    borderColor: 'rgba(255, 122, 89, 0.25)',
+    backgroundColor: withAlpha(colors.primary, 0.08),
+    borderColor: withAlpha(colors.primary, 0.25),
   },
   stepperChipPressed: {
     opacity: 0.65,
@@ -309,11 +316,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '700',
-    color: '#8E8E93',
+    color: colors.textMuted,
     fontVariant: ['tabular-nums'],
   },
   stepperTextPos: {
-    color: '#FF7A59',
+    color: colors.primaryText,
   },
   keypadGrid: {
     gap: 8,
@@ -327,31 +334,31 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 48,
     borderRadius: 10,
-    backgroundColor: '#23201D',
+    backgroundColor: colors.surfaceContainer,
     alignItems: 'center',
     justifyContent: 'center',
   },
   keyBtnPressed: {
-    backgroundColor: '#2D2925',
+    backgroundColor: colors.surfaceContainerHigh,
     transform: [{ scale: 0.97 }],
   },
   keyBtnText: {
     fontSize: 22,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   keyBtnTextMuted: {
     fontSize: 18,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '600',
-    color: '#8E8E93',
+    color: colors.textMuted,
   },
   confirmBtn: {
     height: 48,
     borderRadius: radii.pill,
-    backgroundColor: '#FF7A59',
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
@@ -364,6 +371,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '700',
-    color: '#1A1715',
+    color: colors.onPrimary,
   },
 });

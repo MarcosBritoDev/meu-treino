@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import {
   View,
   TextInput,
-  StyleSheet,
   ViewStyle,
   TextStyle,
   TextInputProps,
+  StyleSheet,
 } from 'react-native';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
@@ -33,6 +35,8 @@ export const TextField: React.FC<TextFieldProps> = ({
   placeholder,
   ...props
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [isFocused, setIsFocused] = useState(false);
   const currentLength = (value || '').length;
 
@@ -91,7 +95,7 @@ export const TextField: React.FC<TextFieldProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     width: '100%',
     marginBottom: spacing.sm,
@@ -100,10 +104,10 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   inputWrapper: {
-    backgroundColor: colors.surfaceContainerHighest, // #38332F
+    backgroundColor: colors.surfaceContainerHighest,
     borderRadius: radii.input, // 16px
     borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
+    borderColor: colors.outlineVariant,
     minHeight: spacing.touchTargetMin,
     justifyContent: 'center',
     paddingHorizontal: spacing.md,

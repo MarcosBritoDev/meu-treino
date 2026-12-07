@@ -11,8 +11,10 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { C, F } from './tokens';
+import { F, getSessionTokens } from './tokens';
 import { formatClock } from '../../domain/sessionMath';
+import { useThemedStyles } from '../../theme/ThemeContext';
+import type { ThemeColors } from '../../theme/colors';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
@@ -43,6 +45,7 @@ export function RestFooter({
   label = 'Descanso',
   onHeightChange,
 }: Props) {
+  const s = useThemedStyles(makeStyles);
   const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
   const reducedMotion = useReducedMotion();
@@ -293,33 +296,36 @@ const pressStyles = css.create({
   },
 });
 
-const s = StyleSheet.create({
-  wrap: {
-    position: 'absolute', left: 20, right: 20,
-    backgroundColor: '#3A251F', borderRadius: 24, borderWidth: 1, borderColor: C.primary,
-    paddingTop: 8, paddingBottom: 12, paddingHorizontal: 12,
-  },
-  wrapNarrow: {
-    left: 12,
-    right: 12,
-    paddingHorizontal: 10,
-  },
-  labelText: {
-    fontFamily: F.bodyMedium,
-    fontSize: 11,
-    color: '#B7ADA3',
-    textAlign: 'center',
-    marginBottom: 4,
-  },
-  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', gap: 8 },
-  rowNarrow: { gap: 6 },
-  adj: { minWidth: 56, height: 48, borderRadius: 24, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, flexShrink: 0 },
-  adjNarrow: { minWidth: 50, paddingHorizontal: 6 },
-  adjText: { fontFamily: F.number, fontSize: 13, color: C.text, fontVariant: ['tabular-nums'] },
-  time: { flex: 1, flexShrink: 1, minWidth: 0, textAlign: 'center', fontFamily: F.numberBold, fontSize: 28, lineHeight: 34, color: C.text, fontVariant: ['tabular-nums'] },
-  skip: { minWidth: 70, height: 48, borderRadius: 24, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, flexShrink: 0 },
-  skipNarrow: { minWidth: 62, paddingHorizontal: 10 },
-  skipText: { fontFamily: F.bodyMedium, fontSize: 14, color: C.onPrimary },
-  track: { position: 'relative', height: 4, borderRadius: 2, backgroundColor: C.border, marginTop: 10, overflow: 'hidden' },
-  fill: { position: 'absolute', top: 0, left: 0, bottom: 0, width: '100%', borderRadius: 2, backgroundColor: C.primary },
-});
+const makeStyles = (colors: ThemeColors) => {
+  const C = getSessionTokens(colors);
+  return {
+    wrap: {
+      position: 'absolute' as const, left: 20, right: 20,
+      backgroundColor: colors.primaryContainer, borderRadius: 24, borderWidth: 1, borderColor: C.primary,
+      paddingTop: 8, paddingBottom: 12, paddingHorizontal: 12,
+    },
+    wrapNarrow: {
+      left: 12,
+      right: 12,
+      paddingHorizontal: 10,
+    },
+    labelText: {
+      fontFamily: F.bodyMedium,
+      fontSize: 11,
+      color: colors.onSurfaceVariant,
+      textAlign: 'center' as const,
+      marginBottom: 4,
+    },
+    row: { flexDirection: 'row' as const, alignItems: 'center' as const, flexWrap: 'nowrap' as const, gap: 8 },
+    rowNarrow: { gap: 6 },
+    adj: { minWidth: 56, height: 48, borderRadius: 24, backgroundColor: C.card2, alignItems: 'center' as const, justifyContent: 'center' as const, paddingHorizontal: 8, flexShrink: 0 },
+    adjNarrow: { minWidth: 50, paddingHorizontal: 6 },
+    adjText: { fontFamily: F.number, fontSize: 13, color: C.text, fontVariant: ['tabular-nums' as const] },
+    time: { flex: 1, flexShrink: 1, minWidth: 0, textAlign: 'center' as const, fontFamily: F.numberBold, fontSize: 28, lineHeight: 34, color: C.text, fontVariant: ['tabular-nums' as const] },
+    skip: { minWidth: 70, height: 48, borderRadius: 24, backgroundColor: C.primary, alignItems: 'center' as const, justifyContent: 'center' as const, paddingHorizontal: 12, flexShrink: 0 },
+    skipNarrow: { minWidth: 62, paddingHorizontal: 10 },
+    skipText: { fontFamily: F.bodyMedium, fontSize: 14, color: C.onPrimary },
+    track: { position: 'relative' as const, height: 4, borderRadius: 2, backgroundColor: C.border, marginTop: 10, overflow: 'hidden' as const },
+    fill: { position: 'absolute' as const, top: 0, left: 0, bottom: 0, width: '100%' as const, borderRadius: 2, backgroundColor: C.primary },
+  };
+};

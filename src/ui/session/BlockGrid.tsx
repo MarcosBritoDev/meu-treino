@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-na
 import Animated, { css, cubicBezier, useReducedMotion } from 'react-native-reanimated';
 import { Check } from 'lucide-react-native';
 import { triggerHaptic } from '../haptics';
-import { colors } from '../../theme/colors';
+import type { ThemeColors } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { F } from './tokens';
 
 const CELL_GAP = 8;
@@ -46,6 +47,8 @@ const BlockCell = React.memo(function BlockCell({
   reducedMotion,
   onPressDoneBlock,
 }: BlockCellProps) {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   const isDone = state === 'done';
   const isCurrent = state === 'current';
   const isPending = state === 'pending';
@@ -192,6 +195,7 @@ export const BlockGrid = React.memo(function BlockGrid({
   isRestingNow,
   onPressDoneBlock,
 }: BlockGridProps) {
+  const s = useThemedStyles(makeStyles);
   const { width: windowWidth } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState<number>(0);
   const reducedMotion = useReducedMotion();
@@ -306,21 +310,21 @@ const animStyles = css.create({
   },
 });
 
-const s = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) => ({
   gridContainer: {
-    width: '100%',
+    width: '100%' as const,
     gap: CELL_GAP,
   },
   row: {
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
+    flexDirection: 'row' as const,
+    justifyContent: 'flex-start' as const,
     gap: CELL_GAP,
   },
   cellSlot: {
-    position: 'relative',
+    position: 'relative' as const,
   },
   layerFill: {
-    position: 'absolute',
+    position: 'absolute' as const,
     top: 0,
     right: 0,
     bottom: 0,
@@ -330,13 +334,13 @@ const s = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 4,
     paddingVertical: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     gap: 1,
   },
   blockBoxTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 4,
   },
   blockBoxDone: {
@@ -349,14 +353,14 @@ const s = StyleSheet.create({
     fontSize: 10.5,
     lineHeight: 12,
     color: colors.onSuccess,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
   blockBoxValDone: {
     fontFamily: F.numberBold,
     fontSize: 18,
     lineHeight: 21,
     color: colors.onSuccess,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
   blockBoxCurrent: {
     backgroundColor: colors.primaryContainer,
@@ -369,21 +373,21 @@ const s = StyleSheet.create({
     fontFamily: F.numberBold,
     fontSize: 10.5,
     lineHeight: 12,
-    color: colors.primary,
-    fontVariant: ['tabular-nums'],
+    color: colors.onPrimaryContainer,
+    fontVariant: ['tabular-nums' as const],
   },
   blockBoxValCurrent: {
     fontFamily: F.numberBold,
     fontSize: 17,
     lineHeight: 19,
     color: colors.onSurface,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
   blockBoxNowLabel: {
     fontFamily: F.bodyMedium,
     fontSize: 10,
     lineHeight: 11,
-    color: colors.primary,
+    color: colors.onPrimaryContainer,
   },
   blockBoxPending: {
     backgroundColor: colors.surfaceContainerLow,
@@ -395,13 +399,13 @@ const s = StyleSheet.create({
     fontSize: 10.5,
     lineHeight: 12,
     color: colors.textMuted,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
   blockBoxMetaPending: {
     fontFamily: F.body,
     fontSize: 10.5,
     lineHeight: 12,
     color: colors.onSurfaceVariant,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
 });

@@ -61,7 +61,8 @@ import {
   DEFAULT_MYO_REPS_CONFIG,
   DEFAULT_REST_PAUSE_CONFIG,
 } from '../../domain/techniqueMath';
-import { colors } from '../../theme/colors';
+import type { ThemeColors } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { BlockGrid } from './BlockGrid';
 import { F } from './tokens';
 
@@ -137,6 +138,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   onFinishSet,
   onUpdateSubReps,
 }: TechniqueDockProps) {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const setType = set.type || 'cluster';
@@ -704,7 +707,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   let techBadge = 'CL';
   let techName = 'Cluster Set';
   let badgeBg: string = colors.primaryContainer;
-  let badgeTextColor: string = colors.primary;
+  let badgeTextColor: string = colors.onPrimaryContainer;
 
   if (setType === 'muscle_round') {
     techBadge = 'MR';
@@ -715,7 +718,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     techBadge = 'MYO';
     techName = 'Myo-Reps';
     badgeBg = colors.successContainer;
-    badgeTextColor = colors.success;
+    badgeTextColor = colors.successText;
   } else if (setType === 'rest_pause') {
     techBadge = 'RP';
     techName = 'Rest-Pause';
@@ -1839,7 +1842,13 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                                   : pressStyles.actionPressed),
                             ]}
                           >
-                            <Text allowFontScaling={true} style={s.mainActionBtnText}>
+                            <Text
+                              allowFontScaling={true}
+                              style={[
+                                s.mainActionBtnText,
+                                isMyoRepsBelowMin && s.mainActionBtnAlertText,
+                              ]}
+                            >
                               {isMyoRepsBelowMin
                                 ? 'Encerrar série'
                                 : isLastAllowedBlock
@@ -1864,7 +1873,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                         accessibilityRole="button"
                         accessibilityLabel={`Concluir série agora com ${doneSum} repetições registradas`}
                       >
-                        <Check size={16} color={colors.success} strokeWidth={2.6} />
+                        <Check size={16} color={colors.successText} strokeWidth={2.6} />
                         <Text
                           allowFontScaling={true}
                           style={s.secondaryFinishOpenBtnText}
@@ -2651,6 +2660,7 @@ const StepperPressButton = React.memo(function StepperPressButton({
   accessibilityValue,
   children,
 }: StepperPressButtonProps) {
+  const s = useThemedStyles(makeStyles);
   return (
     <Pressable
       onPressIn={onPressIn}
@@ -2711,7 +2721,8 @@ const pressStyles = css.create({
   },
 });
 
-const s = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   rootSheet: {
     position: 'absolute',
     top: 0,
@@ -2967,7 +2978,7 @@ const s = StyleSheet.create({
     fontFamily: F.bodyMedium,
     fontSize: 12,
     lineHeight: 16,
-    color: colors.primary,
+    color: colors.primaryText,
   },
   progressStatusText: {
     fontFamily: F.bodyMedium,
@@ -3049,7 +3060,7 @@ const s = StyleSheet.create({
     fontFamily: F.numberBold,
     fontSize: 10.5,
     lineHeight: 12,
-    color: colors.primary,
+    color: colors.onPrimaryContainer,
     fontVariant: ['tabular-nums'],
   },
   blockBoxValCurrent: {
@@ -3063,7 +3074,7 @@ const s = StyleSheet.create({
     fontFamily: F.bodyMedium,
     fontSize: 10,
     lineHeight: 11,
-    color: colors.primary,
+    color: colors.onPrimaryContainer,
   },
   totalSummaryWrap: {
     marginTop: 10,
@@ -3192,6 +3203,9 @@ const s = StyleSheet.create({
     fontSize: 14,
     color: colors.onPrimary,
     fontVariant: ['tabular-nums'],
+  },
+  mainActionBtnAlertText: {
+    color: colors.onError,
   },
   mainActionBtnTextDisabled: {
     color: colors.onSurfaceDisabled,
@@ -3347,13 +3361,13 @@ const s = StyleSheet.create({
     backgroundColor: colors.primaryContainer,
   },
   hfPhaseWorkText: {
-    color: colors.primary,
+    color: colors.onPrimaryContainer,
   },
   hfPhaseRest: {
     backgroundColor: colors.successContainer,
   },
   hfPhaseRestText: {
-    color: colors.success,
+    color: colors.successText,
   },
   hfPhaseBadgeText: {
     fontFamily: F.numberBold,
@@ -3509,10 +3523,10 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
   fullScreenTimerWork: {
-    color: colors.primary,
+    color: colors.primaryText,
   },
   fullScreenTimerRest: {
-    color: colors.success,
+    color: colors.successText,
   },
   fullScreenBlockInfo: {
     fontFamily: F.number,
@@ -3573,7 +3587,7 @@ const s = StyleSheet.create({
     fontFamily: F.number,
     fontSize: 15,
     lineHeight: 22,
-    color: colors.success,
+    color: colors.successText,
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
@@ -3720,7 +3734,7 @@ const s = StyleSheet.create({
     fontFamily: F.numberBold,
     fontSize: 28,
     lineHeight: 30,
-    color: colors.primary,
+    color: colors.primaryText,
     fontVariant: ['tabular-nums'],
   },
   adjustActionsRow: {

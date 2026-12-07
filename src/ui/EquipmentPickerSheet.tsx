@@ -31,7 +31,9 @@ import {
   Equipment,
   normalizeEquipmentName,
 } from '../domain/exerciseCatalog';
-import { colors, fontFamilies, radii, spacing } from '../theme';
+import { fontFamilies, radii, spacing, withAlpha } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 
 export interface EquipmentPickerSheetProps {
   visible: boolean;
@@ -118,6 +120,8 @@ export const EquipmentPickerSheet: React.FC<EquipmentPickerSheetProps> = ({
   onSelect,
   onClose,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -301,13 +305,13 @@ export const EquipmentPickerSheet: React.FC<EquipmentPickerSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   keyboardContainer: {
     flex: 1,
   },
   overlay: {
     flex: 1,
-    backgroundColor: colors.overlay, // rgba(0, 0, 0, 0.65)
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   backdrop: {
@@ -429,7 +433,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconContainerSelected: {
-    backgroundColor: 'rgba(26, 23, 21, 0.14)',
+    // Tinta escura sobre o preenchimento coral do cartão selecionado.
+    backgroundColor: withAlpha(colors.onPrimary, 0.14),
   },
   cardTextContent: {
     gap: 2,
@@ -450,6 +455,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   cardHintSelected: {
-    color: '#3A251F',
+    color: withAlpha(colors.onPrimary, 0.75),
   },
 });

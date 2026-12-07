@@ -13,7 +13,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, fontFamilies } from '../theme';
+import { radii, spacing, fontFamilies, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   ScreenHeader,
   Card,
@@ -170,6 +171,8 @@ function formatPrDate(timestamp: number): string {
 export const ProgressScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [selectedTab, setSelectedTab] = useState<TabView>('resumo');
   const [period, setPeriod] = useState<PeriodFilter>('7d');
@@ -559,7 +562,7 @@ export const ProgressScreen: React.FC = () => {
         {/* 2.1 Chip de período personalizado ativo no histórico (com botão de remoção) */}
         {hasDateBadge && isCustomDateRange(period) && (
           <View style={styles.activeDateFilterBadge}>
-            <Calendar size={14} color={colors.primary} strokeWidth={1.75} />
+            <Calendar size={14} color={colors.primaryText} strokeWidth={1.75} />
             <Text
               variant="labelSmall"
               color="coral"
@@ -581,7 +584,7 @@ export const ProgressScreen: React.FC = () => {
               accessibilityLabel="Remover filtro de data"
               style={styles.clearDateFilterButton}
             >
-              <X size={14} color={colors.primary} strokeWidth={2} />
+              <X size={14} color={colors.primaryText} strokeWidth={2} />
             </Pressable>
           </View>
         )}
@@ -713,7 +716,7 @@ export const ProgressScreen: React.FC = () => {
           <EmptyState
             title="Sem treinos registrados"
             description="Conclua seu primeiro treino para acompanhar volume, histórico e recordes de carga."
-            icon={<TrendingUp size={32} color={colors.primary} strokeWidth={1.75} />}
+            icon={<TrendingUp size={32} color={colors.primaryText} strokeWidth={1.75} />}
             primaryAction={{
               title: 'Iniciar um treino',
               onPress: () => {
@@ -755,7 +758,7 @@ export const ProgressScreen: React.FC = () => {
                   <View style={styles.chartHeader}>
                     <View style={styles.chartTitleCol}>
                       <View style={styles.chartTitleRow}>
-                        <Calendar size={18} color={colors.primary} strokeWidth={1.75} />
+                        <Calendar size={18} color={colors.primaryText} strokeWidth={1.75} />
                         <Text variant="headline" numberOfLines={1} style={styles.chartTitle}>
                           Atividade na semana
                         </Text>
@@ -768,7 +771,7 @@ export const ProgressScreen: React.FC = () => {
                     {/* Badge de sequência semanal (Streak) enxuto para caber sem quebras em telas estreitas */}
                     {data.weeklyStreak >= 1 && (
                       <View style={styles.streakBadge}>
-                        <Flame size={15} color={colors.primary} strokeWidth={2} />
+                        <Flame size={15} color={colors.primaryText} strokeWidth={2} />
                         <Text
                           variant="labelSmall"
                           tabular
@@ -797,7 +800,7 @@ export const ProgressScreen: React.FC = () => {
 
                       return (
                         <View key={bar.index} style={styles.barCol}>
-                          {/* Trilho de alto contraste (#1A1715) sobre a superfície (#23201D) */}
+                          {/* Trilho recuado de alto contraste sobre a superfície do cartão */}
                           <View style={styles.barTrack}>
                             {bar.hasWorkout ? (
                               <View
@@ -911,7 +914,7 @@ export const ProgressScreen: React.FC = () => {
                     >
                       <Calendar
                         size={14}
-                        color={isCustomRange ? colors.primary : colors.onSurfaceVariant}
+                        color={isCustomRange ? colors.primaryText : colors.onSurfaceVariant}
                         strokeWidth={1.75}
                       />
                       <Text
@@ -1297,7 +1300,7 @@ export const ProgressScreen: React.FC = () => {
                         <Text variant="bodySmall" color="coral">
                           Ver todos
                         </Text>
-                        <ChevronRight size={16} color={colors.primary} strokeWidth={1.75} />
+                        <ChevronRight size={16} color={colors.primaryText} strokeWidth={1.75} />
                       </Pressable>
                     </View>
 
@@ -1355,7 +1358,7 @@ export const ProgressScreen: React.FC = () => {
                   <EmptyState
                     title="Sem recordes registrados"
                     description="Conclua exercícios para estabelecer suas primeiras marcas de carga máxima."
-                    icon={<TrendingUp size={32} color={colors.primary} strokeWidth={1.75} />}
+                    icon={<TrendingUp size={32} color={colors.primaryText} strokeWidth={1.75} />}
                     style={styles.emptyPrsContainer}
                   />
                 }
@@ -1392,7 +1395,7 @@ export const ProgressScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1460,12 +1463,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   periodButtonActive: {
-    backgroundColor: colors.primaryContainer, // #3A251F
-    borderColor: colors.primary, // Borda coral
+    backgroundColor: colors.primaryContainer,
+    borderColor: colors.primaryText,
   },
   periodButtonInactive: {
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderColor: colors.outlineVariant, // #3A3531
+    backgroundColor: colors.surfaceContainer,
+    borderColor: colors.outlineVariant,
   },
   periodButtonText: {
     fontFamily: fontFamilies.dmSansMedium,
@@ -1473,10 +1476,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   periodTextActive: {
-    color: colors.primary, // #FF7A59
+    color: colors.primaryText,
   },
   periodTextInactive: {
-    color: colors.onSurfaceVariant, // #B7ADA3
+    color: colors.onSurfaceVariant,
   },
 
   // Card: Atividade na semana e Streak (Topo do Resumo)
@@ -1507,7 +1510,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: colors.surfaceContainerHigh, // #2D2925
+    backgroundColor: colors.surfaceContainerHigh,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
@@ -1516,7 +1519,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   streakBadgeText: {
-    color: colors.primary, // #FF7A59 (nunca âmbar)
+    color: colors.primaryText, // coral legível sobre o cartão (nunca âmbar)
     fontFamily: fontFamilies.outfitSemiBold,
     fontSize: 12,
   },
@@ -1539,7 +1542,8 @@ const styles = StyleSheet.create({
   barTrack: {
     width: 14,
     height: 64,
-    backgroundColor: colors.background, // #1A1715 fundo grafite nítido sobre cartão #23201D
+    // Trilho recuado em relação ao cartão, visível nos dois temas
+    backgroundColor: colors.surfaceDim,
     borderRadius: radii.pill,
     justifyContent: 'flex-end',
     alignItems: 'center',
@@ -1556,7 +1560,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 2,
     borderRadius: 1,
-    backgroundColor: colors.outlineVariant, // Marcador mínimo nítido em descanso
+    backgroundColor: colors.outline, // Marcador mínimo nítido em descanso
     marginBottom: 4,
   },
   barDayLabel: {
@@ -1564,7 +1568,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   barDayLabelToday: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontFamily: fontFamilies.outfitSemiBold,
   },
   barDayNum: {
@@ -1573,7 +1577,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.outfitSemiBold,
   },
   barDayNumToday: {
-    color: colors.primary,
+    color: colors.primaryText,
   },
   todayDotContainer: {
     height: 6,
@@ -1610,32 +1614,32 @@ const styles = StyleSheet.create({
     maxWidth: '58%',
   },
   deltaBadgePositive: {
-    backgroundColor: 'rgba(123, 201, 143, 0.14)',
+    backgroundColor: withAlpha(colors.successText, 0.14),
     borderWidth: 1,
-    borderColor: 'rgba(123, 201, 143, 0.3)',
+    borderColor: withAlpha(colors.successText, 0.3),
   },
   deltaBadgeNegative: {
-    backgroundColor: 'rgba(255, 107, 107, 0.14)',
+    backgroundColor: withAlpha(colors.error, 0.14),
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 107, 0.3)',
+    borderColor: withAlpha(colors.error, 0.3),
   },
   deltaBadgeNeutral: {
-    backgroundColor: 'rgba(183, 173, 163, 0.12)',
+    backgroundColor: withAlpha(colors.onSurfaceVariant, 0.12),
     borderWidth: 1,
-    borderColor: 'rgba(183, 173, 163, 0.25)',
+    borderColor: withAlpha(colors.onSurfaceVariant, 0.25),
   },
   deltaText: {
     fontFamily: fontFamilies.outfitSemiBold,
     fontSize: 12,
   },
   deltaTextPositive: {
-    color: colors.success, // #7BC98F
+    color: colors.successText,
   },
   deltaTextNegative: {
-    color: colors.error, // #FF6B6B
+    color: colors.error,
   },
   deltaTextNeutral: {
-    color: colors.onSurfaceVariant, // #B7ADA3
+    color: colors.onSurfaceVariant,
   },
   volumeDisplay: {
     fontSize: 36,
@@ -1828,13 +1832,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   deltaPositive: {
-    color: colors.success, // #7BC98F
+    color: colors.successText,
   },
   deltaNegative: {
-    color: colors.error, // #FF6B6B
+    color: colors.error,
   },
   deltaZero: {
-    color: colors.onSurfaceVariant, // #B7ADA3
+    color: colors.onSurfaceVariant,
   },
   strengthDivider: {
     height: 1,
@@ -1917,12 +1921,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: colors.primaryContainer, // #3A251F
+    backgroundColor: colors.primaryContainer,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: colors.primaryText,
     alignSelf: 'flex-start',
     maxWidth: '100%',
     marginBottom: spacing.xs,
@@ -1956,7 +1960,7 @@ const styles = StyleSheet.create({
   },
   routineChipActive: {
     backgroundColor: colors.primaryContainer,
-    borderColor: colors.primary,
+    borderColor: colors.primaryText,
   },
   routineChipInactive: {
     backgroundColor: colors.surfaceContainer,
@@ -1968,7 +1972,7 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   routineChipTextActive: {
-    color: colors.primary,
+    color: colors.primaryText,
   },
   routineChipTextInactive: {
     color: colors.onSurfaceVariant,
@@ -2067,7 +2071,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: radii.pill,
-    backgroundColor: '#3A2020',
+    backgroundColor: colors.errorContainer,
     alignItems: 'center',
     justifyContent: 'center',
   },

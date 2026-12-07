@@ -24,7 +24,8 @@ import {
   RotateCcw,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, fontFamilies, spacing } from '../theme';
+import { radii, fontFamilies, spacing, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from '../ui/Text';
 import { Card } from '../ui/Card';
 import { triggerHaptic } from '../ui/haptics';
@@ -88,6 +89,8 @@ export const WorkoutSummaryScreen: React.FC = () => {
   const route = useRoute<RouteParams>();
   const insets = useSafeAreaInsets();
   const sessionId = route.params?.sessionId;
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [sessionName, setSessionName] = useState('Treino');
   const [durationMin, setDurationMin] = useState(0);
@@ -828,7 +831,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -870,7 +873,7 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: withAlpha(colors.primary, 0.15),
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
@@ -928,7 +931,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(123, 201, 143, 0.15)',
+    backgroundColor: withAlpha(colors.success, 0.15),
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radii.pill,
@@ -940,7 +943,7 @@ const styles = StyleSheet.create({
     color: colors.success,
   },
   variationPillNegative: {
-    backgroundColor: 'rgba(183, 173, 163, 0.15)',
+    backgroundColor: withAlpha(colors.onSurfaceVariant, 0.15),
   },
   variationPillTextNegative: {
     color: colors.onSurfaceVariant,
@@ -962,12 +965,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(255, 196, 107, 0.15)',
+    backgroundColor: withAlpha(colors.pr, 0.15),
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 107, 0.3)',
+    borderColor: withAlpha(colors.pr, 0.3),
   },
   recordsBadgeText: {
     color: colors.pr,
@@ -994,9 +997,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: radii.sm,
-    backgroundColor: 'rgba(255, 196, 107, 0.15)',
+    backgroundColor: withAlpha(colors.pr, 0.15),
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 107, 0.25)',
+    borderColor: withAlpha(colors.pr, 0.25),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1017,7 +1020,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   prDeltaPill: {
-    backgroundColor: 'rgba(255, 196, 107, 0.15)',
+    backgroundColor: withAlpha(colors.pr, 0.15),
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: radii.pill,
@@ -1052,7 +1055,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   indexBadgePr: {
-    backgroundColor: 'rgba(255, 196, 107, 0.2)',
+    backgroundColor: withAlpha(colors.pr, 0.2),
   },
   indexBadgeText: {
     fontSize: 12,

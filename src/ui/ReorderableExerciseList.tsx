@@ -8,7 +8,8 @@ import {
   Easing,
 } from 'react-native';
 import { GripVertical } from 'lucide-react-native';
-import { colors, fontFamilies, radii } from '../theme';
+import { fontFamilies, radii, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 import { WorkoutExerciseForEdit } from '../db/workouts';
@@ -64,6 +65,8 @@ const ExerciseRowComponent: React.FC<ExerciseRowProps> = ({
   id,
   controller,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const scale = useRef(new Animated.Value(1)).current;
 
   const latest = useRef({ id, controller });
@@ -149,7 +152,7 @@ const ExerciseRowComponent: React.FC<ExerciseRowProps> = ({
           <View style={[styles.dragHandleBox, isDragging && styles.dragHandleBoxActive]}>
             <GripVertical
               size={20}
-              color={isDragging ? colors.primary : colors.onSurfaceVariant}
+              color={isDragging ? colors.primaryText : colors.onSurfaceVariant}
               strokeWidth={2}
             />
           </View>
@@ -168,6 +171,7 @@ export const ReorderableExerciseList: React.FC<ReorderableExerciseListProps> = (
   onDragStart,
   onDragEnd,
 }) => {
+  const styles = useThemedStyles(makeStyles);
   // Posição Y animada de cada card, indexada por id (independe da ordem do array)
   const yMap = useRef<Map<string, Animated.Value>>(new Map());
   // Ordem "viva" (ids) durante/depois do arrasto
@@ -332,7 +336,8 @@ export const ReorderableExerciseList: React.FC<ReorderableExerciseListProps> = (
   );
 };
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   container: {
     position: 'relative',
   },
@@ -360,12 +365,12 @@ const styles = StyleSheet.create({
     borderColor: 'transparent', // borda de largura fixa evita reflow
   },
   exerciseCardPressed: {
-    backgroundColor: '#35302C',
+    backgroundColor: colors.surfaceContainerHighest,
   },
   exerciseCardDragging: {
-    backgroundColor: '#3A251F',
+    backgroundColor: colors.primaryContainer,
     borderColor: colors.primary,
-    shadowColor: '#000',
+    shadowColor: colors.onPrimary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
@@ -381,7 +386,7 @@ const styles = StyleSheet.create({
   ordinalNumber: {
     fontFamily: fontFamilies.outfitBold,
     fontSize: 18,
-    color: colors.primary,
+    color: colors.primaryText,
     width: 26,
   },
   exerciseInfo: {
@@ -410,6 +415,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   dragHandleBoxActive: {
-    backgroundColor: 'rgba(255, 122, 89, 0.22)',
+    backgroundColor: withAlpha(colors.primary, 0.22),
   },
 });

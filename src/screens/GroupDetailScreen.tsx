@@ -25,7 +25,8 @@ import {
   Share2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   ScreenHeader,
   Text,
@@ -71,6 +72,8 @@ export const GroupDetailScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const route = useRoute<RouteProp<RootStackParamList, 'GroupDetail'>>();
   const groupId = route.params?.groupId;
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [data, setData] = useState<GroupDetailResult | null>(null);
 
@@ -972,7 +975,7 @@ export const GroupDetailScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1164,7 +1167,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 7,
     paddingVertical: 2,
-    backgroundColor: 'rgba(255, 122, 89, 0.16)',
+    backgroundColor: withAlpha(colors.primary, 0.16),
     borderRadius: radii.pill,
   },
   scheduledPulseDot: {
@@ -1245,7 +1248,7 @@ const styles = StyleSheet.create({
   // Modais
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.margin,

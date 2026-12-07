@@ -11,7 +11,9 @@ import {
   PanResponder,
 } from 'react-native';
 import { X, Check, Trash2, Info } from 'lucide-react-native';
-import { colors, radii, spacing, fontFamilies } from '../theme';
+import { radii, spacing, fontFamilies, withAlpha } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { ConfirmModal } from './ConfirmModal';
 import { triggerHaptic } from './haptics';
@@ -48,6 +50,8 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
   onSave,
   onDelete,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [frequencyDays, setFrequencyDays] = useState<number>(6);
@@ -455,10 +459,10 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: colors.overlay, // 65% preto
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   backdrop: {
@@ -477,8 +481,8 @@ const styles = StyleSheet.create({
     maxHeight: '92%',
     borderWidth: 1,
     borderBottomWidth: 0,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    shadowColor: '#000000',
+    borderColor: withAlpha(colors.onSurface, 0.08),
+    shadowColor: colors.overlay,
     shadowOffset: { width: 0, height: -6 },
     shadowOpacity: 0.35,
     shadowRadius: 16,
@@ -490,7 +494,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: withAlpha(colors.onSurface, 0.08),
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
   },
@@ -503,7 +507,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 6,
     borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: withAlpha(colors.onSurface, 0.2),
   },
   header: {
     flexDirection: 'row',
@@ -524,7 +528,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: withAlpha(colors.onSurface, 0.05),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -544,7 +548,7 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.8)',
+    color: withAlpha(colors.onSurface, 0.8),
     letterSpacing: 0.2,
   },
   requiredAsterisk: {
@@ -591,7 +595,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: withAlpha(colors.onSurface, 0.1),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -618,12 +622,12 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   suggestionChip: {
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: withAlpha(colors.onSurface, 0.06),
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: withAlpha(colors.onSurface, 0.05),
   },
   suggestionChipSelected: {
     backgroundColor: colors.primary,
@@ -637,7 +641,7 @@ const styles = StyleSheet.create({
   suggestionChipText: {
     fontSize: 12,
     fontWeight: '500',
-    color: 'rgba(255, 255, 255, 0.8)',
+    color: withAlpha(colors.onSurface, 0.8),
   },
   suggestionChipTextSelected: {
     fontWeight: '700',
@@ -676,7 +680,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 42,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: withAlpha(colors.onSurface, 0.06),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -691,7 +695,7 @@ const styles = StyleSheet.create({
   freqButtonText: {
     fontSize: 13,
     fontWeight: '500',
-    color: 'rgba(255, 255, 255, 0.7)',
+    color: withAlpha(colors.onSurface, 0.7),
   },
   freqButtonTextSelected: {
     fontWeight: '700',
@@ -745,7 +749,7 @@ const styles = StyleSheet.create({
   },
   dangerSeparator: {
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: withAlpha(colors.onSurface, 0.08),
     marginVertical: 10,
   },
   deleteGroupButton: {

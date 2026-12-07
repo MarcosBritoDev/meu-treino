@@ -11,20 +11,25 @@ import {
   BookOpen,
   TrendingUp,
 } from 'lucide-react-native';
-import { colors, spacing, typography } from '../theme';
+import { spacing, typography } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 
 /**
  * TabBar — 72px de altura
  * 4 abas na ordem exata: Início, Treinos, Biblioteca, Progresso
- * Ícone preenchido + rótulo coral (#FF7A59) na ativa; #7D746B na inativa.
+ * Ícone preenchido + rótulo coral na ativa; mudo na inativa.
  */
 export const TabBar: React.FC<BottomTabBarProps> = ({
   state,
   descriptors,
   navigation,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
   const tabIcons: Record<string, React.ElementType> = {
     Inicio: Home,
     Treinos: Dumbbell,
@@ -60,7 +65,8 @@ export const TabBar: React.FC<BottomTabBarProps> = ({
 
         const IconComponent = tabIcons[route.name] || Home;
         const label = tabLabels[route.name] || route.name;
-        const color = isFocused ? colors.primary : colors.textMuted;
+        // `primaryText` mantém o coral legível sobre o fundo claro.
+        const color = isFocused ? colors.primaryText : colors.textMuted;
 
         return (
           <Pressable
@@ -96,13 +102,13 @@ export const TabBar: React.FC<BottomTabBarProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     height: spacing.tabBarHeight, // 72px
     flexDirection: 'row',
-    backgroundColor: colors.surfaceContainer, // #23201D
+    backgroundColor: colors.surfaceContainer,
     borderTopWidth: 1,
-    borderTopColor: colors.outlineVariant, // #3A3531
+    borderTopColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'space-around',
     paddingHorizontal: spacing.sm,

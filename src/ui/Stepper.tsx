@@ -2,11 +2,13 @@ import React, { useRef } from 'react';
 import {
   View,
   Pressable,
-  StyleSheet,
   ViewStyle,
+  StyleSheet,
 } from 'react-native';
 import { Minus, Plus } from 'lucide-react-native';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { triggerHaptic } from './haptics';
 import { Text } from './Text';
 
@@ -35,6 +37,8 @@ export const Stepper: React.FC<StepperProps> = ({
   formatValue,
   accessibilityLabel = 'Ajustar valor',
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -172,7 +176,7 @@ export const Stepper: React.FC<StepperProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',

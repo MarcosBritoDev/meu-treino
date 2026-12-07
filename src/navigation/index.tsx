@@ -20,13 +20,15 @@ import { ActiveSessionScreen } from '../screens/ActiveSessionScreen';
 import { SessionDetailScreen } from '../screens/SessionDetailScreen';
 import { WorkoutSummaryScreen } from '../screens/WorkoutSummaryScreen';
 import { ImportWorkoutScreen } from '../ui/transfer/ImportWorkoutScreen';
-import { colors } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
 import { useSettingsStore } from '../store/useSettingsStore';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 function MainTabNavigator() {
+  const { colors } = useTheme();
+
   return (
     <Tab.Navigator
       tabBar={(props) => <TabBar {...props} />}
@@ -45,6 +47,7 @@ function MainTabNavigator() {
 
 export function AppNavigator() {
   const { onboarded } = useSettingsStore();
+  const { colors } = useTheme();
 
   return (
     <Stack.Navigator

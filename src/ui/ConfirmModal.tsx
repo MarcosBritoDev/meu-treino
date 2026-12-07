@@ -5,7 +5,9 @@ import {
   StyleSheet,
   Pressable,
 } from 'react-native';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { Button } from './Button';
 import { triggerHaptic } from './haptics';
@@ -35,6 +37,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onCancel,
   onDiscard,
 }) => {
+  const styles = useThemedStyles(createStyles);
+
   if (!visible) return null;
 
   const hasDiscard = Boolean(discardLabel && onDiscard);
@@ -115,10 +119,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: colors.overlay, // 65% preto
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.margin,
@@ -129,7 +133,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: colors.surfaceContainer, // #23201D
+    backgroundColor: colors.surfaceContainer,
     borderRadius: radii.card, // 24px
     padding: spacing.cardPadding,
     borderWidth: 1,

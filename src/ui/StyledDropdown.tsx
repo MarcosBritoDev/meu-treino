@@ -4,13 +4,15 @@ import {
   Text,
   Pressable,
   ScrollView,
-  StyleSheet,
   StyleProp,
   ViewStyle,
+  StyleSheet,
 } from 'react-native';
 import { ChevronDown, Check } from 'lucide-react-native';
 import { triggerHaptic } from './haptics';
-import { colors, fontFamilies, radii, spacing } from '../theme';
+import { fontFamilies, radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 
 export interface StyledDropdownOption {
   value: string;
@@ -32,6 +34,8 @@ export const StyledDropdown: React.FC<StyledDropdownProps> = ({
   placeholder = 'Selecione uma opção',
   style,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => o.value === value);
 
@@ -107,7 +111,7 @@ export const StyledDropdown: React.FC<StyledDropdownProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     width: '100%',
     position: 'relative',
@@ -118,15 +122,15 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: spacing.touchTargetMin, // 48dp
     borderRadius: radii.input, // 16px
-    backgroundColor: colors.surfaceContainerHigh, // #2D2925
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
+    borderColor: colors.outlineVariant,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   triggerButtonOpen: {
-    borderColor: colors.primary, // #FF7A59
+    borderColor: colors.primary,
   },
   triggerText: {
     flex: 1,
@@ -151,7 +155,7 @@ const styles = StyleSheet.create({
   dropdownMenu: {
     marginTop: 6,
     borderRadius: radii.input,
-    backgroundColor: colors.surfaceContainer, // #23201D
+    backgroundColor: colors.surfaceContainer,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
     maxHeight: 230,

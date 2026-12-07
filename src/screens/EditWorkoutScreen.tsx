@@ -19,7 +19,8 @@ import {
   Share2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from '../ui/Text';
 import { Toast } from '../ui/Toast';
 import { ExportTransferSheet } from '../ui/ExportTransferSheet';
@@ -72,6 +73,8 @@ export const EditWorkoutScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteParams>();
   const workoutId = route.params?.workoutId;
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [data, setData] = useState<WorkoutForEdit | null>(null);
   const [name, setName] = useState('');
@@ -1124,7 +1127,7 @@ export const EditWorkoutScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1253,7 +1256,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(35, 32, 29, 0.96)',
+    backgroundColor: withAlpha(colors.surfaceContainer, 0.96),
     borderTopWidth: 1,
     borderTopColor: colors.surfaceContainerHigh,
     paddingHorizontal: spacing.md,

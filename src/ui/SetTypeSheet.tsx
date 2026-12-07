@@ -14,7 +14,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { triggerHaptic } from './haptics';
 import { formatWeight, Unit, SetType, canAddDropAtEnd } from '../domain/sessionMath';
-import { colors, fontFamilies, radii, spacing } from '../theme';
+import { fontFamilies, radii, spacing, withAlpha } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 
 const PRESS_DURATION = '120ms';
 const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
@@ -50,6 +52,8 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
   unit = 'kg',
   sets,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
@@ -79,54 +83,54 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
     {
       key: 'warmup',
       badge: 'A',
-      badgeBg: 'rgba(255, 122, 89, 0.12)',
-      badgeColor: colors.primary, // #FF7A59
-      badgeBorder: 'rgba(255, 122, 89, 0.35)',
+      badgeBg: withAlpha(colors.primary, 0.12),
+      badgeColor: colors.primaryText,
+      badgeBorder: withAlpha(colors.primary, 0.35),
       title: 'Aquecimento',
       desc: '8–12 reps · Sem esforço',
     },
     {
       key: 'normal',
       badge: 'N',
-      badgeBg: colors.surfaceContainerHighest, // #38332F
-      badgeColor: colors.onSurface, // #F5EFE8
-      badgeBorder: '#4D463E',
+      badgeBg: colors.surfaceContainerHighest,
+      badgeColor: colors.onSurface,
+      badgeBorder: colors.outline,
       title: 'Normal',
       desc: 'Faixa padrão do exercício',
     },
     {
       key: 'rpe',
       badge: 'RPE',
-      badgeBg: 'rgba(255, 122, 89, 0.15)',
-      badgeColor: colors.primary, // #FF7A59
-      badgeBorder: 'rgba(255, 122, 89, 0.4)',
+      badgeBg: withAlpha(colors.primary, 0.15),
+      badgeColor: colors.primaryText,
+      badgeBorder: withAlpha(colors.primary, 0.4),
       title: 'Por RPE',
       desc: 'Série normal · Meta RPE 8',
     },
     {
       key: 'rir',
       badge: 'RIR',
-      badgeBg: 'rgba(123, 201, 143, 0.15)',
-      badgeColor: colors.success, // #7BC98F (Warm mint green do DESIGN.md em substituição ao azul céu proibido)
-      badgeBorder: 'rgba(123, 201, 143, 0.4)',
+      badgeBg: withAlpha(colors.success, 0.15),
+      badgeColor: colors.successText,
+      badgeBorder: withAlpha(colors.success, 0.4),
       title: 'Por RIR',
       desc: 'Série normal · Meta 2 RIR',
     },
     {
       key: 'failure',
       badge: 'F',
-      badgeBg: 'rgba(255, 107, 107, 0.15)',
-      badgeColor: colors.error, // #FF6B6B
-      badgeBorder: 'rgba(255, 107, 107, 0.4)',
+      badgeBg: withAlpha(colors.error, 0.15),
+      badgeColor: colors.error,
+      badgeBorder: withAlpha(colors.error, 0.4),
       title: 'Falha',
       desc: 'Até a falha · Conta p/ PR',
     },
     {
       key: 'drop',
       badge: 'D',
-      badgeBg: canDrop ? 'rgba(255, 122, 89, 0.15)' : 'rgba(255, 122, 89, 0.05)',
-      badgeColor: canDrop ? colors.onPrimaryContainer : colors.textMuted, // #FFB4A0 / #7D746B (Tom pêssego coral do DESIGN.md em substituição ao roxo frio)
-      badgeBorder: canDrop ? 'rgba(255, 122, 89, 0.4)' : 'rgba(255, 122, 89, 0.15)',
+      badgeBg: canDrop ? withAlpha(colors.primary, 0.15) : withAlpha(colors.primary, 0.05),
+      badgeColor: canDrop ? colors.onPrimaryContainer : colors.textMuted,
+      badgeBorder: canDrop ? withAlpha(colors.primary, 0.4) : withAlpha(colors.primary, 0.15),
       title: 'Drop',
       desc: dropDesc,
       disabled: !canDrop,
@@ -145,36 +149,36 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
     {
       key: 'cluster',
       badge: 'CL',
-      badgeBg: 'rgba(255, 122, 89, 0.12)',
-      badgeColor: colors.primary,
-      badgeBorder: 'rgba(255, 122, 89, 0.35)',
+      badgeBg: withAlpha(colors.primary, 0.12),
+      badgeColor: colors.primaryText,
+      badgeBorder: withAlpha(colors.primary, 0.35),
       title: 'Cluster Set',
       desc: 'Blocos curtos · 15s',
     },
     {
       key: 'muscle_round',
       badge: 'MR',
-      badgeBg: 'rgba(255, 122, 89, 0.15)',
-      badgeColor: colors.primary,
-      badgeBorder: 'rgba(255, 122, 89, 0.4)',
+      badgeBg: withAlpha(colors.primary, 0.15),
+      badgeColor: colors.primaryText,
+      badgeBorder: withAlpha(colors.primary, 0.4),
       title: 'Muscle-Round',
       desc: '6 × 4 reps · 10s',
     },
     {
       key: 'myo_reps',
       badge: 'MYO',
-      badgeBg: 'rgba(123, 201, 143, 0.15)',
-      badgeColor: colors.success,
-      badgeBorder: 'rgba(123, 201, 143, 0.4)',
+      badgeBg: withAlpha(colors.success, 0.15),
+      badgeColor: colors.successText,
+      badgeBorder: withAlpha(colors.success, 0.4),
       title: 'Myo-Reps',
       desc: 'Ativação + mini-séries',
     },
     {
       key: 'rest_pause',
       badge: 'RP',
-      badgeBg: 'rgba(255, 107, 107, 0.15)',
+      badgeBg: withAlpha(colors.error, 0.15),
       badgeColor: colors.error,
-      badgeBorder: 'rgba(255, 107, 107, 0.4)',
+      badgeBorder: withAlpha(colors.error, 0.4),
       title: 'Rest-Pause',
       desc: 'Falha + pausas curtas',
     },
@@ -359,13 +363,13 @@ const pressStyles = css.create({
   },
 });
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   keyboardContainer: {
     flex: 1,
   },
   overlay: {
     flex: 1,
-    backgroundColor: colors.overlay, // rgba(0, 0, 0, 0.65)
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   backdrop: {

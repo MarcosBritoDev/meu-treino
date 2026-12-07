@@ -44,7 +44,9 @@ import {
   isMicroPauseTechnique,
   parseTechniqueConfig,
 } from '../domain/techniqueMath';
-import { colors, fontFamilies, radii, spacing } from '../theme';
+import { fontFamilies, radii, spacing, withAlpha } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 
 export { DROP_PERCENT_PRESETS };
 
@@ -166,6 +168,8 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
   onApply,
   onRemove,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -1254,7 +1258,7 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
 
                   {isFailureLike ? (
                     <View style={styles.failureNotice}>
-                      <Flame size={18} color={colors.primary} />
+                      <Flame size={18} color={colors.primaryText} />
                       <Text style={styles.failureNoticeText}>
                         Até a falha (faixa desabilitada para {getTypeLabel(type)})
                       </Text>
@@ -1851,13 +1855,13 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   keyboardContainer: {
     flex: 1,
   },
   overlay: {
     flex: 1,
-    backgroundColor: colors.overlay, // rgba(0, 0, 0, 0.65)
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   backdrop: {
@@ -2047,7 +2051,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontFamily: fontFamilies.outfitBold,
     fontVariant: ['tabular-nums'],
-    color: colors.primary,
+    color: colors.primaryText,
   },
   stepperGrid: {
     flexDirection: 'row',
@@ -2130,7 +2134,7 @@ const styles = StyleSheet.create({
   plusSymbol: {
     fontSize: 16,
     fontFamily: fontFamilies.outfitBold,
-    color: colors.primary,
+    color: colors.primaryText,
   },
   incrementTextInput: {
     width: 80,
@@ -2217,16 +2221,16 @@ const styles = StyleSheet.create({
     width: '100%',
     height: spacing.touchTargetMin, // 48dp
     borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 107, 107, 0.12)',
+    backgroundColor: withAlpha(colors.error, 0.12),
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 107, 0.3)',
+    borderColor: withAlpha(colors.error, 0.3),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
   removeBtnPressed: {
-    backgroundColor: 'rgba(255, 107, 107, 0.22)',
+    backgroundColor: withAlpha(colors.error, 0.22),
   },
   removeBtnText: {
     fontSize: 14,
@@ -2236,7 +2240,7 @@ const styles = StyleSheet.create({
   evidenceNoteText: {
     fontSize: 12.5,
     fontFamily: fontFamilies.dmSansRegular,
-    color: '#B7ADA3',
+    color: colors.onSurfaceVariant,
     lineHeight: 18,
     marginTop: 10,
   },

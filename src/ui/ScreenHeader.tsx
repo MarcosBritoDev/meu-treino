@@ -1,12 +1,14 @@
 import React from 'react';
 import {
   View,
-  StyleSheet,
   Pressable,
   ViewStyle,
+  StyleSheet,
 } from 'react-native';
 import { ArrowLeft, Settings } from 'lucide-react-native';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 
@@ -27,6 +29,9 @@ export const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   rightAction,
   style,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={[styles.headerContainer, style]}>
       <View style={styles.left}>
@@ -90,7 +95,7 @@ export const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   headerContainer: {
     flexDirection: 'row',
     alignItems: 'center',

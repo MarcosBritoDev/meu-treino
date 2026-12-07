@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { getExpoDb, initializeDatabase } from '../db';
+import {
+  DEFAULT_THEME_PREFERENCE,
+  isThemePreference,
+  type ThemePreference,
+} from '../theme/colors';
 
 export type WorkoutLogMode = 'table' | 'quick';
 
@@ -11,6 +16,7 @@ export interface SettingsState {
   autoRestTimer: boolean;
   restAlert: string;
   workoutLogMode: WorkoutLogMode;
+  themeMode: ThemePreference;
   onboarded: boolean;
   isReady: boolean;
   dbError: string | null;
@@ -22,6 +28,7 @@ export interface SettingsState {
   setAutoRestTimer: (enabled: boolean) => Promise<void>;
   setRestAlert: (alert: string) => Promise<void>;
   setWorkoutLogMode: (mode: WorkoutLogMode) => Promise<void>;
+  setThemeMode: (mode: ThemePreference) => Promise<void>;
   setOnboarded: (onboarded: boolean) => Promise<void>;
   completeOnboarding: (data: {
     unit: 'kg' | 'lb';
@@ -42,6 +49,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   autoRestTimer: true,
   restAlert: 'vibrate',
   workoutLogMode: 'table',
+  themeMode: DEFAULT_THEME_PREFERENCE,
   onboarded: false,
   isReady: false,
   dbError: null,
@@ -59,6 +67,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         auto_rest_timer: number;
         rest_alert: string;
         workout_log_mode?: string;
+        theme_mode?: string;
         onboarded: number;
       }>('SELECT * FROM settings WHERE id = 1 LIMIT 1');
 
@@ -72,6 +81,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           autoRestTimer: Boolean(row.auto_rest_timer),
           restAlert: row.rest_alert || 'vibrate',
           workoutLogMode: row.workout_log_mode === 'quick' ? 'quick' : 'table',
+          themeMode: isThemePreference(row.theme_mode) ? row.theme_mode : DEFAULT_THEME_PREFERENCE,
           onboarded: Boolean(row.onboarded),
           isReady: true,
           dbError: null,
@@ -154,6 +164,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       rawDb.runSync('UPDATE settings SET workout_log_mode = ? WHERE id = 1', [mode]);
     } catch (err) {
       console.warn('Erro ao atualizar modo de registro de treino:', err);
+    }
+  },
+
+  setThemeMode: async (mode: ThemePreference) => {
+    if (!isThemePreference(mode)) return;
+    set({ themeMode: mode });
+    try {
+      const rawDb = getExpoDb();
+      rawDb.runSync('UPDATE settings SET theme_mode = ? WHERE id = 1', [mode]);
+    } catch (err) {
+      console.warn('Erro ao atualizar tema:', err);
     }
   },
 

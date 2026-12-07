@@ -45,7 +45,8 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography, fontFamilies } from '../theme';
+import { radii, spacing, fontFamilies, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   ScreenHeader,
   Text,
@@ -92,6 +93,8 @@ export const ExerciseDetailScreen: React.FC = () => {
   const isCompact = width <= 360;
   const route = useRoute<RouteProp<RootStackParamList, 'ExerciseDetail'>>();
   const exerciseId = route.params?.exerciseId;
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const unit = useSettingsStore((state) => state.unit);
 
@@ -441,12 +444,12 @@ export const ExerciseDetailScreen: React.FC = () => {
             {/* Área sombreada suave */}
             {areaPath ? <Path d={areaPath} fill="url(#evolutionGrad)" /> : null}
 
-            {/* Curva coral primária #FF7A59 */}
+    {/* Curva coral da evolução */}
             {linePath ? (
               <Path
                 d={linePath}
                 fill="none"
-                stroke={colors.primary}
+                stroke={colors.primaryText}
                 strokeWidth={3}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -472,7 +475,7 @@ export const ExerciseDetailScreen: React.FC = () => {
                     cy={c.y}
                     r={isLast ? 6 : 4.5}
                     fill={isLast ? colors.primary : colors.surfaceContainer}
-                    stroke={isLast ? colors.background : colors.primary}
+                    stroke={isLast ? colors.background : colors.primaryText}
                     strokeWidth={isLast ? 2 : 2.5}
                   />
                 </React.Fragment>
@@ -525,8 +528,8 @@ export const ExerciseDetailScreen: React.FC = () => {
               >
                 <Star
                   size={20}
-                  color={isFavoriteActive ? colors.primary : colors.onSurfaceVariant}
-                  fill={isFavoriteActive ? colors.primary : 'none'}
+                  color={isFavoriteActive ? colors.primaryText : colors.onSurfaceVariant}
+                  fill={isFavoriteActive ? colors.primaryText : 'none'}
                   strokeWidth={1.75}
                 />
               </Pressable>
@@ -582,7 +585,7 @@ export const ExerciseDetailScreen: React.FC = () => {
 
           {/* Linha de chips informativos principais (Músculo e Equipamento) */}
           <View style={styles.chipsRow}>
-            {/* Músculo principal destacado em #3A251F / #FF7A59 */}
+            {/* Músculo principal destacado com tint coral */}
             <View style={styles.primaryMuscleChip}>
               <Text variant="labelSmall" style={styles.primaryMuscleChipText}>
                 {exercise.muscleGroup}
@@ -750,7 +753,7 @@ export const ExerciseDetailScreen: React.FC = () => {
           <View style={styles.sectionContainer}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleLeft}>
-                <TrendingUp size={20} color={colors.primary} strokeWidth={1.75} />
+                <TrendingUp size={20} color={colors.primaryText} strokeWidth={1.75} />
                 <Text variant="bodyLarge" style={styles.sectionTitle}>
                   Evolução de carga
                 </Text>
@@ -840,7 +843,7 @@ export const ExerciseDetailScreen: React.FC = () => {
           </View>
         )}
 
-        {/* 6. DICAS / NOTAS DE EXECUÇÃO (ÍCONE NEUTRO #B7ADA3, SEM ÂMBAR) */}
+        {/* 6. DICAS / NOTAS DE EXECUÇÃO (ÍCONE NEUTRO, SEM ÂMBAR) */}
         {tips.length > 0 && (
           <View style={styles.sectionContainer}>
             <View style={styles.sectionHeaderRow}>
@@ -977,7 +980,7 @@ export const ExerciseDetailScreen: React.FC = () => {
                   accessibilityLabel={`Adicionar ao treino ${w.name}`}
                 >
                   <View style={styles.workoutItemIcon}>
-                    <Dumbbell size={18} color={colors.primary} strokeWidth={1.75} />
+                    <Dumbbell size={18} color={colors.primaryText} strokeWidth={1.75} />
                   </View>
                   <View style={styles.workoutItemInfo}>
                     <Text variant="headline" style={styles.workoutItemName}>
@@ -1018,10 +1021,10 @@ export const ExerciseDetailScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.background, // #1A1715
+    backgroundColor: colors.background,
   },
   headerRightActions: {
     flexDirection: 'row',
@@ -1080,9 +1083,9 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   primaryMuscleChip: {
-    backgroundColor: colors.primaryContainer, // #3A251F
+    backgroundColor: colors.primaryContainer,
     borderWidth: 1,
-    borderColor: 'rgba(255, 122, 89, 0.4)',
+    borderColor: withAlpha(colors.primaryText, 0.4),
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: radii.pill,
@@ -1090,14 +1093,14 @@ const styles = StyleSheet.create({
   primaryMuscleChipText: {
     fontFamily: fontFamilies.dmSansMedium,
     fontWeight: '600',
-    color: colors.primary, // #FF7A59
+    color: colors.primaryText,
     fontSize: 12,
   },
   infoPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: colors.surfaceContainerHigh, // #2D2925
+    backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
     paddingHorizontal: 10,
@@ -1145,7 +1148,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 6,
-    backgroundColor: colors.pr, // #FFC46B exclusivo para PR/troféu
+    backgroundColor: colors.pr, // Âmbar exclusivo para PR/troféu
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1162,10 +1165,10 @@ const styles = StyleSheet.create({
   },
   bentoCard: {
     flex: 1,
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderRadius: radii.card, // 24px
+    backgroundColor: colors.surfaceContainer,
+    borderRadius: radii.card,
     borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
+    borderColor: colors.outlineVariant,
     padding: spacing.md,
     justifyContent: 'space-between',
     minHeight: 124,
@@ -1240,20 +1243,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: colors.primary, // #FF7A59
+    backgroundColor: colors.primary,
     paddingHorizontal: spacing.xs + 2,
     paddingVertical: 3,
     borderRadius: radii.pill,
   },
   cycleBadgeText: {
-    color: colors.onPrimary, // #1A1715
+    color: colors.onPrimary,
     fontFamily: fontFamilies.dmSansMedium,
     fontWeight: '700',
     fontSize: 11,
   },
   chartContainer: {
     backgroundColor: colors.surfaceContainer,
-    borderRadius: radii.card, // 24px
+    borderRadius: radii.card,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
     padding: spacing.md,
@@ -1326,7 +1329,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   xAxisLabelLast: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontWeight: '700',
   },
 
@@ -1387,7 +1390,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  // Dicas de execução (ícones neutros #B7ADA3)
+  // Dicas de execução (ícones neutros)
   tipsList: {
     gap: spacing.xs,
   },
@@ -1442,7 +1445,7 @@ const styles = StyleSheet.create({
   // Modal de opções (…)
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.65)',
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.margin,

@@ -23,7 +23,9 @@ import {
   parseSecondaryMuscles,
   Muscle,
 } from '../domain/exerciseCatalog';
-import { colors, fontFamilies, radii, spacing } from '../theme';
+import { fontFamilies, radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 
 export interface MusclePickerSheetProps {
   visible: boolean;
@@ -42,6 +44,8 @@ export const MusclePickerSheet: React.FC<MusclePickerSheetProps> = ({
   onApply,
   onClose,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -406,13 +410,13 @@ export const MusclePickerSheet: React.FC<MusclePickerSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   keyboardContainer: {
     flex: 1,
   },
   overlay: {
     flex: 1,
-    backgroundColor: colors.overlay, // rgba(0, 0, 0, 0.65)
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   backdrop: {

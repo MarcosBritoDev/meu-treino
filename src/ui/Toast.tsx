@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -10,7 +10,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { CheckCircle2, AlertCircle, Info } from 'lucide-react-native';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
@@ -35,6 +37,8 @@ export const Toast: React.FC<ToastProps> = ({
   durationMs = 4000,
   onDismiss,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
 
@@ -101,10 +105,10 @@ export const Toast: React.FC<ToastProps> = ({
 
   const iconColor =
     type === 'success'
-      ? colors.success
+      ? colors.successText
       : type === 'error'
       ? colors.error
-      : colors.primary;
+      : colors.primaryText;
 
   return (
     <Animated.View
@@ -124,7 +128,7 @@ export const Toast: React.FC<ToastProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     position: 'absolute',
     bottom: spacing.tabBarHeight + spacing.margin,
@@ -136,7 +140,7 @@ const styles = StyleSheet.create({
   toastBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceContainerHigh, // #2D2925
+    backgroundColor: colors.surfaceContainerHigh,
     borderRadius: radii.pill,
     paddingVertical: spacing.gutter,
     paddingHorizontal: spacing.lg,

@@ -6,7 +6,8 @@ import {
   ScrollView,
 } from 'react-native';
 import { X, Dumbbell, Minus, Plus } from 'lucide-react-native';
-import { colors, radii, fontFamilies } from '../theme';
+import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { BottomSheet } from './BottomSheet';
 import { calculatePlates } from '../domain/plates';
@@ -34,6 +35,8 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
   unit = 'kg',
   exerciseName,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [targetWeight, setTargetWeight] = useState(initialWeight || 60);
   const [selectedBarWeight, setSelectedBarWeight] = useState(20);
 
@@ -172,7 +175,7 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
           <View style={styles.resultCard}>
             <View style={styles.resultHeader}>
               <View style={styles.dumbbellIconCircle}>
-                <Dumbbell size={20} color={colors.primary} strokeWidth={2.2} />
+                <Dumbbell size={20} color={colors.primaryText} strokeWidth={2.2} />
               </View>
               <View>
                 <Text variant="headline" style={styles.resultTitle}>
@@ -226,7 +229,8 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   container: {
     flex: 1,
     paddingHorizontal: 20,
@@ -333,7 +337,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   barChipSelected: {
-    backgroundColor: 'rgba(255, 122, 89, 0.14)',
+    backgroundColor: withAlpha(colors.primary, 0.14),
     borderColor: colors.primary,
   },
   barChipText: {
@@ -342,7 +346,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   barChipTextSelected: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontWeight: '700',
   },
   resultCard: {
@@ -351,7 +355,7 @@ const styles = StyleSheet.create({
     padding: 18,
     gap: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255, 122, 89, 0.25)',
+    borderColor: withAlpha(colors.primary, 0.25),
   },
   resultHeader: {
     flexDirection: 'row',
@@ -362,14 +366,14 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: withAlpha(colors.primary, 0.15),
     alignItems: 'center',
     justifyContent: 'center',
   },
   resultTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: colors.primary,
+    color: colors.primaryText,
   },
   platesList: {
     gap: 8,
@@ -384,7 +388,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   plateBadge: {
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: withAlpha(colors.primary, 0.15),
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radii.pill,
@@ -392,7 +396,7 @@ const styles = StyleSheet.create({
   plateCountText: {
     fontSize: 15,
     fontWeight: '700',
-    color: colors.primary,
+    color: colors.primaryText,
   },
   plateWeightText: {
     flex: 1,
@@ -409,12 +413,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceContainerLow,
   },
   remainderNotice: {
-    backgroundColor: 'rgba(255, 196, 107, 0.12)',
+    backgroundColor: colors.prContainer,
     padding: 10,
     borderRadius: 10,
   },
   remainderText: {
-    color: colors.pr,
+    color: colors.prText,
     fontSize: 12,
     textAlign: 'center',
   },

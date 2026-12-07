@@ -9,7 +9,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X, ChevronLeft, ChevronRight, Calendar } from 'lucide-react-native';
-import { colors, radii, spacing, fontFamilies } from '../theme';
+import { radii, spacing, fontFamilies } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 
@@ -78,6 +80,8 @@ export const DateRangePickerSheet: React.FC<DateRangePickerSheetProps> = ({
   initialStartTs,
   initialEndTs,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const now = useMemo(() => new Date(), []);
   const todayEnd = useMemo(
@@ -582,11 +586,11 @@ export const DateRangePickerSheet: React.FC<DateRangePickerSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: colors.overlay, // #000000 a 65%
+    backgroundColor: colors.overlay,
   },
   backdrop: {
     ...StyleSheet.absoluteFill,

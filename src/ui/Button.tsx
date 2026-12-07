@@ -1,14 +1,16 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Pressable,
-  StyleSheet,
   ViewStyle,
   TextStyle,
   StyleProp,
   View,
   ActivityIndicator,
+  StyleSheet,
 } from 'react-native';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { triggerHaptic } from './haptics';
 import { Text } from './Text';
 
@@ -28,7 +30,7 @@ export interface ButtonProps {
   accessibilityHint?: string;
 }
 
-const variantStyles: Record<ButtonVariant, ViewStyle> = {
+const createVariantStyles = (colors: ThemeColors): Record<ButtonVariant, ViewStyle> => ({
   primary: {
     height: spacing.buttonHeight,
     backgroundColor: colors.primary,
@@ -52,9 +54,9 @@ const variantStyles: Record<ButtonVariant, ViewStyle> = {
     backgroundColor: colors.transparent,
     paddingHorizontal: spacing.md,
   },
-};
+});
 
-const variantPressedStyles: Record<ButtonVariant, ViewStyle> = {
+const createVariantPressedStyles = (colors: ThemeColors): Record<ButtonVariant, ViewStyle> => ({
   primary: {
     backgroundColor: colors.accentPressed,
   },
@@ -65,14 +67,16 @@ const variantPressedStyles: Record<ButtonVariant, ViewStyle> = {
     backgroundColor: colors.surfaceBright,
   },
   danger: {
-    backgroundColor: '#E05A5A',
+    // Sem token de vermelho pressionado: escurece por opacidade sobre o erro.
+    backgroundColor: colors.error,
+    opacity: 0.85,
   },
   text: {
     backgroundColor: colors.primaryContainer,
   },
-};
+});
 
-const variantTextStyles: Record<ButtonVariant, TextStyle> = {
+const createVariantTextStyles = (colors: ThemeColors): Record<ButtonVariant, TextStyle> => ({
   primary: {
     color: colors.onPrimary,
     fontFamily: typography.bodyLarge.fontFamily,
@@ -93,10 +97,10 @@ const variantTextStyles: Record<ButtonVariant, TextStyle> = {
     fontWeight: '600',
   },
   text: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontFamily: typography.bodyLarge.fontFamily,
   },
-};
+});
 
 export const Button: React.FC<ButtonProps> = ({
   title,
@@ -111,6 +115,12 @@ export const Button: React.FC<ButtonProps> = ({
   accessibilityLabel,
   accessibilityHint,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const variantStyles = useMemo(() => createVariantStyles(colors), [colors]);
+  const variantPressedStyles = useMemo(() => createVariantPressedStyles(colors), [colors]);
+  const variantTextStyles = useMemo(() => createVariantTextStyles(colors), [colors]);
+
   const isInteractive = !disabled && !loading;
 
   const handlePress = () => {
@@ -167,7 +177,7 @@ export const Button: React.FC<ButtonProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (_colors: ThemeColors) => StyleSheet.create({
   base: {
     borderRadius: radii.pill,
     justifyContent: 'center',

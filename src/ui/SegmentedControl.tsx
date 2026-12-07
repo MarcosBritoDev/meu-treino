@@ -2,10 +2,12 @@ import React from 'react';
 import {
   View,
   Pressable,
-  StyleSheet,
   ViewStyle,
+  StyleSheet,
 } from 'react-native';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useThemedStyles } from '../theme/ThemeContext';
 import { triggerHaptic } from './haptics';
 import { Text } from './Text';
 
@@ -28,6 +30,8 @@ export function SegmentedControl<T extends string | number>({
   onChange,
   style,
 }: SegmentedControlProps<T>) {
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={[styles.container, style]}>
       {options.map((option) => {
@@ -67,7 +71,7 @@ export function SegmentedControl<T extends string | number>({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     backgroundColor: colors.surfaceContainer,

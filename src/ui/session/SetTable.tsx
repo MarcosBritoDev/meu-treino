@@ -38,7 +38,8 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react-native';
-import { colors } from '../../theme/colors';
+import { withAlpha, type ThemeColors, type ThemeDefinition } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { F } from './tokens';
 import {
   Unit,
@@ -200,6 +201,8 @@ const ActiveRowSeparator = () => <View style={{ height: 6 }} />;
 const LIST_OVERRIDE_PROPS = { initialDrawBatchSize: 16 };
 
 export function SetTable(p: SetTableProps) {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   const mode = p.mode ?? 'active';
   const logMode = p.logMode ?? 'table';
   const [activeMenuSetId, setActiveMenuSetId] = useState<string | null>(null);
@@ -495,7 +498,7 @@ export function SetTable(p: SetTableProps) {
                   accessibilityRole="button"
                   accessibilityLabel="Duplicar série"
                 >
-                  <Copy size={16} color="#E5E5EA" />
+                  <Copy size={16} color={colors.onSurface} />
                   <Text style={s.menuItemText}>Duplicar</Text>
                 </Pressable>
 
@@ -518,7 +521,7 @@ export function SetTable(p: SetTableProps) {
                 >
                   <ArrowUp
                     size={16}
-                    color={!canMoveUp ? '#525257' : '#E5E5EA'}
+                    color={!canMoveUp ? colors.onSurfaceDisabled : colors.onSurface}
                   />
                   <Text
                     style={[
@@ -549,7 +552,7 @@ export function SetTable(p: SetTableProps) {
                 >
                   <ArrowDown
                     size={16}
-                    color={!canMoveDown ? '#525257' : '#E5E5EA'}
+                    color={!canMoveDown ? colors.onSurfaceDisabled : colors.onSurface}
                   />
                   <Text
                     style={[
@@ -582,7 +585,7 @@ export function SetTable(p: SetTableProps) {
                 >
                   <Trash2
                     size={16}
-                    color={!canRemove ? '#525257' : '#FF6B6B'}
+                    color={!canRemove ? colors.onSurfaceDisabled : colors.error}
                   />
                   <Text
                     style={[
@@ -727,7 +730,7 @@ export function SetTable(p: SetTableProps) {
             >
               <CheckCheck
                 size={15}
-                color={allCompleted && p.sets.length > 0 ? colors.primary : colors.onSurfaceVariant}
+                color={allCompleted && p.sets.length > 0 ? colors.primaryText : colors.onSurfaceVariant}
                 strokeWidth={2.4}
               />
             </Pressable>
@@ -908,7 +911,7 @@ export function SetTable(p: SetTableProps) {
           >
             <CheckCheck
               size={14}
-              color={allCompleted && p.sets.length > 0 ? colors.primary : colors.onSurfaceVariant}
+              color={allCompleted && p.sets.length > 0 ? colors.primaryText : colors.onSurfaceVariant}
               strokeWidth={2.4}
             />
             <Text
@@ -981,6 +984,8 @@ const QuickSetRow = memo(function QuickSetRow({
   refExerciseName,
   onPress,
 }: QuickSetRowProps) {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   const done = state === 'done' || Boolean(set.completed);
   const isThreeLetters = label.length >= 3;
   const setType = (set.type ||
@@ -1211,6 +1216,8 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   onConfirmStandard,
   onStartTechnique,
 }) => {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   const [weightText, setWeightText] = useState(initialWeightText);
   const [repsText, setRepsText] = useState(initialRepsText);
   const [weightFocused, setWeightFocused] = useState(false);
@@ -1275,7 +1282,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
               accessibilityLabel={`Desmarcar ${indicatorLabel}`}
               style={({ pressed }) => [s.quickBarUncheckBtn, pressed && { opacity: 0.7 }]}
             >
-              <RotateCcw size={12} color={colors.error} strokeWidth={2.2} />
+              <RotateCcw size={12} color={colors.onErrorContainer} strokeWidth={2.2} />
               <Text allowFontScaling={true} style={s.quickBarUncheckText}>
                 Desmarcar
               </Text>
@@ -1424,6 +1431,8 @@ const AnimatedCheckButton = memo(function AnimatedCheckButton({
   accessibilityState,
   accessibilityLabel,
 }: AnimatedCheckButtonProps) {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   return (
     <Pressable
       hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
@@ -1518,6 +1527,8 @@ const SetRow = memo(function SetRow({
   activeDockSetId,
   onOpenTechniqueDock,
 }: SetRowProps) {
+  const { colors } = useTheme();
+  const s = useThemedStyles(makeStyles);
   const [isWeightFocused, setIsWeightFocused] = useState(false);
   const [isRepsFocused, setIsRepsFocused] = useState(false);
   const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
@@ -2100,7 +2111,8 @@ const pressStyles = css.create({
   },
 });
 
-const s = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) =>
+  StyleSheet.create({
   tableContainer: {
     width: '100%',
   },
@@ -2146,7 +2158,7 @@ const s = StyleSheet.create({
     minHeight: 48,
   },
   previewRowPressed: {
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    backgroundColor: withAlpha(colors.onSurface, 0.05),
   },
   previewBadgeBase: {
     minWidth: 28,
@@ -2170,40 +2182,40 @@ const s = StyleSheet.create({
     fontSize: 12,
   },
   badgeWarmup: {
-    backgroundColor: 'rgba(255, 122, 89, 0.15)',
+    backgroundColor: withAlpha(colors.primary, 0.15),
   },
   badgeTextWarmup: {
-    color: colors.primary,
+    color: colors.primaryText,
   },
   badgeFailure: {
-    backgroundColor: 'rgba(255, 107, 107, 0.15)',
+    backgroundColor: withAlpha(colors.error, 0.15),
   },
   badgeTextFailure: {
     color: colors.error,
   },
   badgeDrop: {
-    backgroundColor: 'rgba(192, 132, 252, 0.15)',
+    backgroundColor: colors.techniquePlumContainer,
   },
   badgeTextDrop: {
-    color: '#C084FC',
+    color: colors.techniquePlum,
   },
   badgeCluster: {
-    backgroundColor: '#3D241E',
+    backgroundColor: colors.primaryContainer,
   },
   badgeTextCluster: {
-    color: colors.primary,
+    color: colors.onPrimaryContainer,
   },
   badgeMuscleRound: {
-    backgroundColor: '#352D20',
+    backgroundColor: colors.techniquePlumContainer,
   },
   badgeTextMuscleRound: {
-    color: '#D8B480',
+    color: colors.techniquePlum,
   },
   badgeMyoReps: {
-    backgroundColor: '#1C3024',
+    backgroundColor: colors.successContainer,
   },
   badgeTextMyoReps: {
-    color: colors.success,
+    color: colors.successText,
   },
   badgeRestPause: {
     backgroundColor: colors.errorContainer,
@@ -2261,7 +2273,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.outline,
     paddingVertical: 6,
-    shadowColor: '#000',
+    shadowColor: colors.onPrimary,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.4,
     shadowRadius: 16,
@@ -2290,7 +2302,7 @@ const s = StyleSheet.create({
     minHeight: 48,
   },
   menuItemPressed: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: withAlpha(colors.onSurface, 0.08),
   },
   menuItemDisabled: {
     opacity: 0.4,
@@ -2309,7 +2321,7 @@ const s = StyleSheet.create({
     marginVertical: 4,
   },
   menuItemDangerPressed: {
-    backgroundColor: 'rgba(255, 107, 107, 0.15)',
+    backgroundColor: withAlpha(colors.error, 0.15),
   },
   menuItemDangerText: {
     fontSize: 13,
@@ -2345,7 +2357,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 2,
   },
   activeRowDone: {
-    backgroundColor: 'rgba(255, 122, 89, 0.05)',
+    backgroundColor: withAlpha(colors.primary, 0.06),
   },
   activeRowCurrent: {
     backgroundColor: colors.primaryContainer,
@@ -2356,9 +2368,9 @@ const s = StyleSheet.create({
   activeRowDockActive: {
     borderWidth: 1,
     borderLeftWidth: 3,
-    borderColor: 'rgba(255, 122, 89, 0.45)',
+    borderColor: withAlpha(colors.primary, 0.45),
     borderLeftColor: colors.primary,
-    backgroundColor: 'rgba(255, 122, 89, 0.08)',
+    backgroundColor: withAlpha(colors.primary, 0.08),
   },
   activeColSerie: {
     width: 44,
@@ -2454,7 +2466,7 @@ const s = StyleSheet.create({
     lineHeight: 14,
   },
   checkAllHeaderTextDone: {
-    color: colors.primary,
+    color: colors.primaryText,
     fontWeight: '700',
   },
   activeStatPrimary: {
@@ -2482,7 +2494,7 @@ const s = StyleSheet.create({
   activeStatBlocks: {
     fontFamily: F.numberBold,
     fontSize: 12,
-    color: colors.success,
+    color: colors.successText,
     fontVariant: ['tabular-nums'],
     lineHeight: 16,
     marginTop: 2,
@@ -2514,7 +2526,7 @@ const s = StyleSheet.create({
     minHeight: 46,
     backgroundColor: colors.surfaceContainerHigh,
     borderWidth: 1,
-    borderColor: colors.transparent,
+    borderColor: theme.isDark ? colors.transparent : colors.outlineVariant,
     borderRadius: 8,
     textAlign: 'center',
     fontSize: 14,
@@ -2532,9 +2544,9 @@ const s = StyleSheet.create({
     opacity: 0.9,
   },
   activeBoxInputManualDrop: {
-    borderColor: '#C084FC',
+    borderColor: colors.techniquePlum,
     borderWidth: 1.5,
-    backgroundColor: 'rgba(192, 132, 252, 0.08)',
+    backgroundColor: withAlpha(colors.techniquePlum, 0.12),
   },
   techniqueStartBtn: {
     width: '100%',

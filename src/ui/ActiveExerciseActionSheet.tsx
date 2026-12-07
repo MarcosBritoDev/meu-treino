@@ -13,7 +13,8 @@ import {
   Info,
   Calculator,
 } from 'lucide-react-native';
-import { colors, radii } from '../theme';
+import { radii, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { BottomSheet } from './BottomSheet';
 
@@ -38,6 +39,8 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
   onRemoveExercise,
   onOpenPlateCalculator,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <BottomSheet visible={visible} onClose={onClose}>
       <View style={styles.container}>
@@ -48,7 +51,7 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
               {exerciseName?.trim() || 'Opções do exercício'}
             </Text>
             <View style={styles.infoBadge}>
-              <Info size={13} color={colors.primary} strokeWidth={2.2} />
+              <Info size={13} color={colors.primaryText} strokeWidth={2.2} />
               <Text variant="labelSmall" style={styles.infoBadgeText}>
                 Apenas esta sessão em andamento
               </Text>
@@ -78,7 +81,7 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
             accessibilityLabel="Editar metas deste treino"
           >
             <View style={styles.actionIconCircle}>
-              <Edit3 size={18} color={colors.primary} strokeWidth={2} />
+              <Edit3 size={18} color={colors.primaryText} strokeWidth={2} />
             </View>
             <View style={styles.actionTextContainer}>
               <Text variant="bodyLarge" style={styles.actionTitle}>
@@ -102,7 +105,7 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
               accessibilityLabel="Calculadora de anilhas"
             >
               <View style={styles.actionIconCircle}>
-                <Calculator size={18} color={colors.primary} strokeWidth={2} />
+                <Calculator size={18} color={colors.primaryText} strokeWidth={2} />
               </View>
               <View style={styles.actionTextContainer}>
                 <Text variant="bodyLarge" style={styles.actionTitle}>
@@ -171,7 +174,7 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
             accessibilityRole="button"
             accessibilityLabel="Remover do treino de hoje"
           >
-            <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(255, 180, 171, 0.12)' }]}>
+            <View style={[styles.actionIconCircle, { backgroundColor: colors.errorContainer }]}>
               <Trash2 size={18} color={colors.error} strokeWidth={2} />
             </View>
             <View style={styles.actionTextContainer}>
@@ -189,7 +192,8 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
   );
 };
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   container: {
     paddingTop: 4,
   },
@@ -219,7 +223,7 @@ const styles = StyleSheet.create({
   },
   infoBadgeText: {
     fontSize: 11,
-    color: colors.primary,
+    color: colors.primaryText,
     fontWeight: '500',
   },
   closeButton: {

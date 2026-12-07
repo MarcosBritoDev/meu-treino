@@ -31,7 +31,9 @@ import {
 } from 'lucide-react-native';
 import { SetTable, SetVM, SetMenuAction } from './session/SetTable';
 import { Unit, formatRestShort, SupersetType } from '../domain';
-import { fontFamilies } from '../theme';
+import { fontFamilies, withAlpha, type ThemeColors, type ThemeDefinition } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { getSessionTokens } from './session/tokens';
 import { triggerHaptic } from './haptics';
 
 const PRESS_DURATION = '120ms';
@@ -136,6 +138,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const [exerciseMenuVisible, setExerciseMenuVisible] = useState(false);
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
   const reducedMotion = useReducedMotion();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
 
@@ -262,9 +266,9 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                 {exercise.name?.trim() ? exercise.name : 'Exercício sem nome'}
               </Text>
               {isExpanded ? (
-                <ChevronDown size={15} color="#71717A" strokeWidth={2} style={styles.chevron} />
+                <ChevronDown size={15} color={colors.textMuted} strokeWidth={2} style={styles.chevron} />
               ) : (
-                <ChevronRight size={15} color="#71717A" strokeWidth={2} style={styles.chevron} />
+                <ChevronRight size={15} color={colors.textMuted} strokeWidth={2} style={styles.chevron} />
               )}
             </View>
             {!isExpanded && (
@@ -305,7 +309,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                     : pressStyles.idle,
                 ]}
               >
-                <Clock size={13} color="#FF7A59" strokeWidth={2.2} />
+                <Clock size={13} color={colors.primaryText} strokeWidth={2.2} />
                 <Text style={styles.restBadgeText}>{formatRestShort(restSeconds)}</Text>
               </Animated.View>
             )}
@@ -331,7 +335,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                     : pressStyles.idle,
                 ]}
               >
-                <MoreHorizontal size={18} color="#8E8E93" />
+                <MoreHorizontal size={18} color={colors.onSurfaceVariant} />
               </Animated.View>
             )}
           </Pressable>
@@ -346,7 +350,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             value={exercise.note || ''}
             onChangeText={(text) => onUpdateNote?.(exercise.id, text)}
             placeholder="Adicionar nota do exercício..."
-            placeholderTextColor="#636366"
+            placeholderTextColor={colors.textMuted}
             multiline
             maxLength={500}
             style={styles.noteInput}
@@ -408,7 +412,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                         : pressStyles.idle,
                     ]}
                   >
-                    <Plus size={15} color="#FF7A59" strokeWidth={2.4} />
+                    <Plus size={15} color={colors.primaryText} strokeWidth={2.4} />
                     <Text style={styles.addSetText}>Adicionar série</Text>
                   </Animated.View>
                 )}
@@ -436,7 +440,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                         : pressStyles.idle,
                     ]}
                   >
-                    <RefreshCw size={13} color="#8E8E93" strokeWidth={2} />
+                    <RefreshCw size={13} color={colors.onSurfaceVariant} strokeWidth={2} />
                     <Text style={styles.swapText}>Substituir</Text>
                   </Animated.View>
                 )}
@@ -465,7 +469,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                           : pressStyles.idle,
                       ]}
                     >
-                      <Calculator size={13} color="#8E8E93" strokeWidth={2} />
+                      <Calculator size={13} color={colors.onSurfaceVariant} strokeWidth={2} />
                       <Text style={styles.swapText}>Anilhas</Text>
                     </Animated.View>
                   )}
@@ -500,7 +504,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                   onPress={() => setExerciseMenuVisible(false)}
                   hitSlop={8}
                 >
-                  <X size={18} color="#8E8E93" />
+                  <X size={18} color={colors.onSurfaceVariant} />
                 </Pressable>
               </View>
 
@@ -515,7 +519,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                     onCombineWithNext?.(exercise.id);
                   }}
                 >
-                  <Layers size={16} color="#E5E5EA" />
+                  <Layers size={16} color={colors.onSurface} />
                   <Text style={styles.menuItemText}>Combinar com próximo</Text>
                 </Pressable>
               )}
@@ -532,7 +536,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                       onSwitchPairType?.(exercise.id);
                     }}
                   >
-                    <RefreshCw size={16} color="#E5E5EA" />
+                    <RefreshCw size={16} color={colors.onSurface} />
                     <Text style={styles.menuItemText}>
                       {pairType === 'biset' ? 'Trocar para SuperSet' : 'Trocar para Bi-set'}
                     </Text>
@@ -548,8 +552,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                       onUnlinkPair?.(exercise.id);
                     }}
                   >
-                    <Unlink size={16} color="#FF453A" />
-                    <Text style={[styles.menuItemText, { color: '#FF453A' }]}>
+                    <Unlink size={16} color={colors.error} />
+                    <Text style={[styles.menuItemText, styles.menuItemTextDanger]}>
                       Desvincular par
                     </Text>
                   </Pressable>
@@ -567,7 +571,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                     onMoveUp?.(exercise.id);
                   }}
                 >
-                  <ArrowUp size={16} color="#E5E5EA" />
+                  <ArrowUp size={16} color={colors.onSurface} />
                   <Text style={styles.menuItemText}>Mover para cima</Text>
                 </Pressable>
               )}
@@ -583,7 +587,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                     onMoveDown?.(exercise.id);
                   }}
                 >
-                  <ArrowDown size={16} color="#E5E5EA" />
+                  <ArrowDown size={16} color={colors.onSurface} />
                   <Text style={styles.menuItemText}>Mover para baixo</Text>
                 </Pressable>
               )}
@@ -609,8 +613,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                   );
                 }}
               >
-                <Trash2 size={16} color="#FF453A" />
-                <Text style={[styles.menuItemText, { color: '#FF453A' }]}>
+                <Trash2 size={16} color={colors.error} />
+                <Text style={[styles.menuItemText, styles.menuItemTextDanger]}>
                   Remover exercício
                 </Text>
               </Pressable>
@@ -647,11 +651,19 @@ const pressStyles = css.create({
   },
 });
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) => {
+  const T = getSessionTokens(colors);
+  // No escuro, mantém o divisor original (card2); no claro, card2 quase some
+  // sobre o card, então usa a borda sutil do tema.
+  const divider = theme.isDark ? T.card2 : T.border;
+  // Bi-set: tom neutro-quente, distinto do coral (SuperSet) e do âmbar (PR).
+  const biAccent = colors.onSurfaceVariant;
+
+  return StyleSheet.create({
   cardContainer: {
-    backgroundColor: '#23201D',
+    backgroundColor: T.card,
     borderWidth: 1,
-    borderColor: '#2D2925',
+    borderColor: divider,
     borderRadius: 24,
     padding: 14,
     marginBottom: 12,
@@ -664,7 +676,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   cardContainerComplete: {
-    borderColor: 'rgba(255, 122, 89, 0.4)',
+    borderColor: withAlpha(colors.primary, 0.4),
   },
   headerRow: {
     flexDirection: 'row',
@@ -692,24 +704,24 @@ const styles = StyleSheet.create({
   },
   collapsedSubtitleText: {
     fontSize: 11.5,
-    color: '#B7ADA3',
+    color: T.text2,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
   collapsedSubtitleTextComplete: {
-    color: '#FF7A59',
+    color: colors.primaryText,
   },
   indexText: {
     fontFamily: fontFamilies.outfitBold,
     fontSize: 12,
-    color: '#B7ADA3',
+    color: T.text2,
     marginRight: 6,
     fontVariant: ['tabular-nums'],
   },
   exerciseNameText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#F5EFE8',
+    color: T.text,
     flexShrink: 1,
   },
   chevron: {
@@ -732,7 +744,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#2D2925',
+    backgroundColor: T.card2,
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 8,
@@ -740,12 +752,12 @@ const styles = StyleSheet.create({
   restBadgeText: {
     fontFamily: fontFamilies.outfitSemiBold,
     fontSize: 11,
-    color: '#F5EFE8',
+    color: T.text,
     fontVariant: ['tabular-nums'],
   },
   noteInput: {
     fontSize: 12,
-    color: '#B7ADA3',
+    color: T.text2,
     paddingVertical: 4,
     marginTop: 2,
     marginBottom: 6,
@@ -759,7 +771,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#2D2925',
+    borderTopColor: divider,
   },
   footerActionsLeft: {
     flex: 1,
@@ -782,19 +794,19 @@ const styles = StyleSheet.create({
   addSetText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#F5EFE8',
+    color: T.text,
   },
   swapText: {
     fontSize: 12,
     fontWeight: '500',
-    color: '#B7ADA3',
+    color: T.text2,
   },
   moreBtn: {
     padding: 4,
   },
   menuOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -802,10 +814,10 @@ const styles = StyleSheet.create({
   menuContent: {
     width: '100%',
     maxWidth: 320,
-    backgroundColor: '#23201D',
+    backgroundColor: T.card,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#2D2925',
+    borderColor: divider,
     padding: 14,
   },
   menuHeader: {
@@ -815,12 +827,12 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     marginBottom: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#2D2925',
+    borderBottomColor: divider,
   },
   menuTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#F5EFE8',
+    color: T.text,
     flex: 1,
     marginRight: 8,
   },
@@ -833,21 +845,24 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   menuItemPressed: {
-    backgroundColor: '#2D2925',
+    backgroundColor: T.card2,
   },
   menuItemText: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#F5EFE8',
+    color: T.text,
+  },
+  menuItemTextDanger: {
+    color: colors.error,
   },
   cardContainerPaired: {
     borderLeftWidth: 3,
   },
   cardContainerSuper: {
-    borderLeftColor: '#FF7A59',
+    borderLeftColor: T.primary,
   },
   cardContainerBi: {
-    borderLeftColor: '#D8B480',
+    borderLeftColor: biAccent,
   },
   cardContainerPairFirst: {
     marginBottom: 4,
@@ -868,7 +883,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     paddingBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#2D2925',
+    borderBottomColor: divider,
   },
   pairHeaderLeft: {
     flexDirection: 'row',
@@ -884,24 +899,24 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   pairBadgePillSuper: {
-    backgroundColor: 'rgba(255, 122, 89, 0.18)',
+    backgroundColor: withAlpha(colors.primary, 0.18),
   },
   pairBadgePillBi: {
-    backgroundColor: 'rgba(216, 180, 128, 0.18)',
+    backgroundColor: withAlpha(biAccent, 0.18),
   },
   pairBadgePillText: {
     fontSize: 11,
     fontWeight: '700',
   },
   pairBadgePillTextSuper: {
-    color: '#FF7A59',
+    color: colors.primaryText,
   },
   pairBadgePillTextBi: {
-    color: '#D8B480',
+    color: biAccent,
   },
   pairBadgeSubtitle: {
     fontSize: 11,
-    color: '#B7ADA3',
+    color: T.text2,
   },
   pairQuickActionBtn: {
     minHeight: 48,
@@ -910,7 +925,8 @@ const styles = StyleSheet.create({
   },
   pairQuickActionText: {
     fontSize: 11,
-    color: '#B7ADA3',
+    color: T.text2,
     textDecorationLine: 'underline',
   },
-});
+  });
+};

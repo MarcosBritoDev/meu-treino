@@ -29,7 +29,8 @@ import {
   Download,
 } from 'lucide-react-native';
 import { MainTabParamList, RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   Text,
   Button,
@@ -84,6 +85,8 @@ export const WorkoutsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteProp<MainTabParamList, 'Treinos'>>();
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
     getInitialDevFixtureMode('live')
@@ -1349,7 +1352,7 @@ export const WorkoutsScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1443,7 +1446,7 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 3,
-    backgroundColor: 'rgba(255, 122, 89, 0.14)',
+    backgroundColor: withAlpha(colors.primary, 0.14),
     borderRadius: radii.pill,
     flexShrink: 0,
   },
@@ -1551,7 +1554,7 @@ const styles = StyleSheet.create({
   nextBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
-    backgroundColor: 'rgba(255, 122, 89, 0.16)',
+    backgroundColor: withAlpha(colors.primary, 0.16),
     borderRadius: radii.pill,
     flexShrink: 0,
   },

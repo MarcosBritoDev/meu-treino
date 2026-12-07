@@ -27,7 +27,8 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, fontFamilies } from '../theme';
+import { radii, spacing, fontFamilies, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   ScreenHeader,
   Text,
@@ -93,6 +94,8 @@ export const NewExerciseScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteProp<RootStackParamList, 'NewExercise'>>();
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const exerciseId = route.params?.exerciseId;
   const initialNameParam = route.params?.initialName ?? '';
@@ -430,7 +433,7 @@ export const NewExerciseScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* 3. Seção Classificação (3 linhas clicáveis limpas, minHeight: 60, fundo #23201D) */}
+          {/* 3. Seção Classificação (3 linhas clicáveis limpas, minHeight: 60, fundo de cartão) */}
           <View style={styles.fieldBlock}>
             <Text variant="labelSmall" style={styles.label}>
               Classificação
@@ -448,7 +451,7 @@ export const NewExerciseScreen: React.FC = () => {
                 style={styles.classificationRow}
               >
                 <View style={styles.rowIconContainer}>
-                  <EquipmentIconComponent size={20} color={colors.primary} strokeWidth={1.75} />
+                  <EquipmentIconComponent size={20} color={colors.primaryText} strokeWidth={1.75} />
                 </View>
                 <View style={styles.rowContent}>
                   <Text style={styles.rowLabel}>Equipamento</Text>
@@ -553,7 +556,7 @@ export const NewExerciseScreen: React.FC = () => {
               <TextInput
                 style={styles.textareaInput}
                 placeholder="Dicas posturais, ajuste do banco, pegada…"
-                placeholderTextColor={colors.textMuted} // #7D746B
+                placeholderTextColor={colors.textMuted}
                 value={notes}
                 onChangeText={setNotes}
                 onFocus={() => setIsNotesFocused(true)}
@@ -673,190 +676,191 @@ export const NewExerciseScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background, // #1A1715
-  },
-  flexOne: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: spacing.margin, // 20px
-    paddingTop: spacing.xs,
-    gap: spacing.lg,
-  },
-  fieldBlock: {
-    gap: spacing.xs,
-  },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.xs,
-  },
-  label: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontFamily: fontFamilies.dmSansMedium,
-    color: colors.onSurface,
-  },
-  segmentedContainer: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-    padding: 3,
-    gap: 4,
-  },
-  segmentOption: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
-  },
-  segmentOptionSelected: {
-    backgroundColor: colors.primary, // #FF7A59
-  },
-  segmentText: {
-    fontSize: 14,
-    fontFamily: fontFamilies.dmSansMedium,
-  },
-  segmentTextSelected: {
-    color: colors.onPrimary, // #1A1715
-    fontWeight: '600',
-  },
-  segmentTextUnselected: {
-    color: colors.onSurfaceVariant, // #B7ADA3
-  },
-  classificationContainer: {
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderRadius: radii.input, // 16px
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-    overflow: 'hidden',
-  },
-  classificationRow: {
-    minHeight: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    gap: 12,
-  },
-  rowIconContainer: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surfaceContainerHighest, // #38332F
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowContent: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: 2,
-  },
-  rowLabel: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontFamily: fontFamilies.dmSansMedium,
-    color: colors.onSurfaceVariant, // #B7ADA3
-  },
-  rowValue: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontFamily: fontFamilies.dmSansMedium,
-    color: colors.onSurface, // #F5EFE8
-  },
-  emptySecondaryText: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontFamily: fontFamilies.dmSansRegular,
-    color: colors.textMuted, // #7D746B
-  },
-  chipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 2,
-  },
-  chipTag: {
-    backgroundColor: colors.surfaceContainerHighest, // #38332F
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-  },
-  chipTagText: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontFamily: fontFamilies.dmSansMedium,
-    color: colors.onSurface,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.outlineVariant, // #3A3531
-    marginLeft: 56,
-  },
-  textareaContainer: {
-    backgroundColor: colors.surfaceContainerHighest, // #38332F
-    borderRadius: radii.input, // 16px
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-    padding: 14,
-    minHeight: 100,
-  },
-  textareaFocused: {
-    borderColor: colors.primary, // #FF7A59
-  },
-  textareaInput: {
-    fontSize: 15,
-    lineHeight: 22,
-    fontFamily: fontFamilies.dmSansRegular,
-    color: colors.onSurface,
-    minHeight: 64,
-    padding: 0,
-  },
-  counterText: {
-    alignSelf: 'flex-end',
-    marginTop: 4,
-  },
-  fixedFooter: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: colors.background, // #1A1715
-    borderTopWidth: 1,
-    borderTopColor: colors.outlineVariant, // #3A3531
-    paddingHorizontal: spacing.margin, // 20px
-    paddingTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  deleteBtn: {
-    minWidth: 105,
-    paddingHorizontal: 16,
-  },
-  saveBtn: {
-    flex: 1,
-  },
-  chipTagMore: {
-    backgroundColor: colors.surfaceContainerHigh,
-    borderColor: colors.outlineVariant,
-    paddingHorizontal: 6,
-  },
-  chipTagMoreText: {
-    fontSize: 11,
-    lineHeight: 16,
-    fontFamily: fontFamilies.outfitSemiBold,
-    fontVariant: ['tabular-nums'],
-    color: colors.primary,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    flexOne: {
+      flex: 1,
+    },
+    scrollContent: {
+      paddingHorizontal: spacing.margin,
+      paddingTop: spacing.xs,
+      gap: spacing.lg,
+    },
+    fieldBlock: {
+      gap: spacing.xs,
+    },
+    labelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.xs,
+    },
+    label: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontFamily: fontFamilies.dmSansMedium,
+      color: colors.onSurface,
+    },
+    segmentedContainer: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceContainer,
+      borderRadius: radii.pill,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      padding: 3,
+      gap: 4,
+    },
+    segmentOption: {
+      flex: 1,
+      minHeight: 48,
+      borderRadius: radii.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.sm,
+    },
+    segmentOptionSelected: {
+      backgroundColor: colors.primary,
+    },
+    segmentText: {
+      fontSize: 14,
+      fontFamily: fontFamilies.dmSansMedium,
+    },
+    segmentTextSelected: {
+      color: colors.onPrimary,
+      fontWeight: '600',
+    },
+    segmentTextUnselected: {
+      color: colors.onSurfaceVariant,
+    },
+    classificationContainer: {
+      backgroundColor: colors.surfaceContainer,
+      borderRadius: radii.input,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      overflow: 'hidden',
+    },
+    classificationRow: {
+      minHeight: 60,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      gap: 12,
+    },
+    rowIconContainer: {
+      width: 36,
+      height: 36,
+      borderRadius: radii.sm,
+      backgroundColor: colors.surfaceContainerHighest,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    rowContent: {
+      flex: 1,
+      justifyContent: 'center',
+      gap: 2,
+    },
+    rowLabel: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontFamily: fontFamilies.dmSansMedium,
+      color: colors.onSurfaceVariant,
+    },
+    rowValue: {
+      fontSize: 15,
+      lineHeight: 20,
+      fontFamily: fontFamilies.dmSansMedium,
+      color: colors.onSurface,
+    },
+    emptySecondaryText: {
+      fontSize: 14,
+      lineHeight: 18,
+      fontFamily: fontFamilies.dmSansRegular,
+      color: colors.textMuted,
+    },
+    chipsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: 2,
+    },
+    chipTag: {
+      backgroundColor: colors.surfaceContainerHighest,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: radii.pill,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+    },
+    chipTagText: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontFamily: fontFamilies.dmSansMedium,
+      color: colors.onSurface,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.outlineVariant,
+      marginLeft: 56,
+    },
+    textareaContainer: {
+      backgroundColor: colors.surfaceContainerHighest,
+      borderRadius: radii.input,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      padding: 14,
+      minHeight: 100,
+    },
+    textareaFocused: {
+      borderColor: colors.primary,
+    },
+    textareaInput: {
+      fontSize: 15,
+      lineHeight: 22,
+      fontFamily: fontFamilies.dmSansRegular,
+      color: colors.onSurface,
+      minHeight: 64,
+      padding: 0,
+    },
+    counterText: {
+      alignSelf: 'flex-end',
+      marginTop: 4,
+    },
+    fixedFooter: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: colors.background,
+      borderTopWidth: 1,
+      borderTopColor: colors.outlineVariant,
+      paddingHorizontal: spacing.margin,
+      paddingTop: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    deleteBtn: {
+      minWidth: 105,
+      paddingHorizontal: 16,
+    },
+    saveBtn: {
+      flex: 1,
+    },
+    chipTagMore: {
+      backgroundColor: colors.surfaceContainerHigh,
+      borderColor: colors.outlineVariant,
+      paddingHorizontal: 6,
+    },
+    chipTagMoreText: {
+      fontSize: 11,
+      lineHeight: 16,
+      fontFamily: fontFamilies.outfitSemiBold,
+      fontVariant: ['tabular-nums'],
+      color: colors.primaryText,
+    },
+  });

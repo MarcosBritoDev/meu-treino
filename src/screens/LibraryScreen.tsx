@@ -21,7 +21,8 @@ import {
   AlertCircle,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography, withAlpha, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   Text,
   triggerHaptic,
@@ -72,6 +73,8 @@ export const LibraryScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const { unit } = useSettingsStore();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
     getInitialDevFixtureMode('live')
@@ -347,7 +350,7 @@ export const LibraryScreen: React.FC = () => {
                   accessibilityRole="text"
                   accessibilityLabel={`Melhor marca: ${prText}`}
                 >
-                  <Trophy size={13} color={colors.pr} strokeWidth={2} />
+                  <Trophy size={13} color={colors.prText} strokeWidth={2} />
                   <Text variant="labelSmall" tabular numberOfLines={1} style={styles.prValue}>
                     {prText}
                   </Text>
@@ -455,7 +458,7 @@ export const LibraryScreen: React.FC = () => {
           accessibilityLabel={clearA11yLabel}
           style={styles.filterChipClear}
         >
-          <X size={15} color={colors.primary} strokeWidth={2.4} />
+          <X size={15} color={colors.primaryText} strokeWidth={2.4} />
         </Pressable>
       )}
     </View>
@@ -751,388 +754,389 @@ export const LibraryScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background, // #1A1715
-  },
-  bodyWrapper: {
-    flex: 1,
-    width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    lineHeight: 18,
-    marginTop: 2,
-    fontFamily: typography.bodyMedium.fontFamily,
-  },
-  newButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    minHeight: spacing.touchTargetMin, // 48px
-    paddingHorizontal: 16,
-    borderRadius: radii.pill,
-    backgroundColor: colors.primary, // #FF7A59 coral vivo
-    justifyContent: 'center',
-  },
-  newButtonPressed: {
-    backgroundColor: colors.accentPressed, // #E8654A
-  },
-  newButtonText: {
-    fontFamily: typography.headline.fontFamily,
-    fontWeight: '600',
-    fontSize: 14,
-    color: colors.onPrimary, // #1A1715
-  },
-  searchContainer: {
-    paddingHorizontal: spacing.margin,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.xs,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 52,
-    backgroundColor: colors.surfaceContainerHighest, // #38332F
-    borderRadius: radii.input, // 16px
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-    paddingHorizontal: spacing.sm,
-  },
-  searchIconWrapper: {
-    width: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
-    fontFamily: typography.bodyMedium.fontFamily,
-    fontSize: 15,
-    color: colors.onSurface,
-    paddingVertical: 0,
-    paddingHorizontal: spacing.xs,
-  },
-  clearButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceContainerHigh,
-  },
-  filterBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.margin,
-    paddingTop: 4,
-    paddingBottom: spacing.xs + 2,
-    gap: spacing.xs + 2,
-  },
-  filterBtn: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: spacing.touchTargetMin, // 48px
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: 12,
-    paddingRight: 8,
-    borderRadius: radii.pill,
-  },
-  filterBtnTrigger: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: spacing.touchTargetMin,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  filterBtnInactive: {
-    backgroundColor: colors.surfaceContainer,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-  },
-  filterBtnActive: {
-    backgroundColor: colors.primaryContainer, // #3A251F
-    borderWidth: 1,
-    borderColor: colors.primary, // #FF7A59
-  },
-  filterBtnText: {
-    fontSize: 13,
-    flexShrink: 1,
-    minWidth: 0,
-    marginRight: 4,
-  },
-  filterBtnTextInactive: {
-    fontFamily: typography.bodyMedium.fontFamily,
-    fontWeight: '500',
-    color: colors.onSurfaceVariant, // #B7ADA3
-  },
-  filterBtnTextActive: {
-    fontFamily: typography.headline.fontFamily,
-    fontWeight: '600',
-    color: colors.primary, // #FF7A59
-  },
-  filterChipClear: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    marginLeft: 2,
-  },
-  clearFilterBtn: {
-    minHeight: spacing.touchTargetMin, // 48px
-    paddingHorizontal: 14,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceContainerHigh,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  clearFilterText: {
-    fontSize: 13,
-    fontFamily: typography.bodyMedium.fontFamily,
-    fontWeight: '500',
-    color: colors.onSurfaceVariant,
-  },
-  listContainer: {
-    flex: 1,
-  },
-  flashListContent: {
-    paddingHorizontal: spacing.margin,
-  },
-  sectionHeaderContainer: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xs,
-    paddingHorizontal: 2,
-  },
-  sectionHeaderText: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontFamily: typography.labelSmall.fontFamily,
-    fontWeight: '600',
-    color: colors.onSurfaceVariant, // #B7ADA3
-  },
-  card: {
-    minHeight: 72,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-    borderRadius: radii.card, // 24px
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: spacing.xs + 2,
-  },
-  cardPressed: {
-    transform: [{ scale: 0.99 }],
-    backgroundColor: colors.surfaceContainerHigh,
-  },
-  iconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: colors.surfaceContainerHigh, // #2D2925
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  cardContent: {
-    flex: 1,
-    marginLeft: 12,
-    justifyContent: 'center',
-    minWidth: 0,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minWidth: 0,
-  },
-  exerciseName: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 15,
-    lineHeight: 20,
-    fontFamily: typography.headline.fontFamily,
-    fontWeight: '600',
-    color: colors.onSurface,
-    marginRight: 8,
-  },
-  cardHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 0,
-    maxWidth: '52%',
-  },
-  prBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255, 196, 107, 0.12)', // Fundo sutil âmbar
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 107, 0.35)',
-    borderRadius: radii.pill,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  prValue: {
-    fontSize: 12,
-    lineHeight: 15,
-    fontFamily: typography.headline.fontFamily,
-    fontWeight: '700',
-    color: colors.pr, // #FFC46B âmbar sagrado
-    flexShrink: 1,
-  },
-  rtlFlip: {
-    transform: [{ scaleX: -1 }],
-  },
-  cardMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 6,
-    minWidth: 0,
-  },
-  equipmentPill: {
-    backgroundColor: colors.surfaceContainerHighest, // #38332F
-    borderRadius: radii.sm, // 8px
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    marginRight: 6,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
-    flexShrink: 1,
-    maxWidth: '48%',
-    minWidth: 0,
-  },
-  equipmentPillText: {
-    fontSize: 11,
-    lineHeight: 14,
-    fontFamily: typography.labelSmall.fontFamily,
-    fontWeight: '500',
-    color: colors.onSurfaceVariant, // #B7ADA3
-  },
-  muscleMetaText: {
-    fontSize: 12,
-    lineHeight: 16,
-    flexShrink: 1,
-    minWidth: 0,
-    marginRight: 6,
-  },
-  secondaryBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceContainerHigh,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    flexShrink: 0,
-  },
-  secondaryBadgeText: {
-    fontSize: 11, // At least 11sp (evita 10sp)
-    lineHeight: 14,
-    fontFamily: typography.labelSmall.fontFamily,
-    fontWeight: '500',
-    color: colors.onSurfaceVariant,
-  },
-  emptyContainer: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xl,
-  },
-  errorIconBox: {
-    width: 64,
-    height: 64,
-    borderRadius: radii.pill,
-    backgroundColor: colors.errorContainer,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  emptyIllustration: {
-    marginBottom: spacing.lg,
-  },
-  emptyTitle: {
-    fontSize: 20,
-    lineHeight: 26,
-    textAlign: 'center',
-    marginBottom: spacing.xs,
-  },
-  emptySubtitle: {
-    fontSize: 15,
-    lineHeight: 22,
-    textAlign: 'center',
-    maxWidth: 320,
-    marginBottom: spacing.xl,
-  },
-  emptyActions: {
-    width: '100%',
-    maxWidth: 320,
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  emptyPrimaryButton: {
-    width: '100%',
-  },
-  emptySecondaryButton: {
-    width: '100%',
-  },
-  skeletonContainer: {
-    paddingHorizontal: spacing.margin,
-    gap: spacing.xs + 2,
-    paddingTop: spacing.sm,
-  },
-  skeletonCard: {
-    minHeight: 72,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceContainer,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    borderRadius: radii.card,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  skeletonIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: colors.surfaceContainerHigh,
-  },
-  skeletonTexts: {
-    flex: 1,
-    marginLeft: 12,
-    gap: 8,
-  },
-  skeletonTitle: {
-    width: '60%',
-    height: 14,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceContainerHigh,
-  },
-  skeletonSubtitle: {
-    width: '35%',
-    height: 10,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceContainerHigh,
-  },
-  skeletonRight: {
-    width: 44,
-    height: 20,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceContainerHigh,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    bodyWrapper: {
+      flex: 1,
+      width: '100%',
+      maxWidth: 720,
+      alignSelf: 'center',
+    },
+    headerSubtitle: {
+      fontSize: 14,
+      lineHeight: 18,
+      marginTop: 2,
+      fontFamily: typography.bodyMedium.fontFamily,
+    },
+    newButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      minHeight: spacing.touchTargetMin, // 48px
+      paddingHorizontal: 16,
+      borderRadius: radii.pill,
+      backgroundColor: colors.primary,
+      justifyContent: 'center',
+    },
+    newButtonPressed: {
+      backgroundColor: colors.accentPressed,
+    },
+    newButtonText: {
+      fontFamily: typography.headline.fontFamily,
+      fontWeight: '600',
+      fontSize: 14,
+      color: colors.onPrimary,
+    },
+    searchContainer: {
+      paddingHorizontal: spacing.margin,
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.xs,
+    },
+    searchBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      height: 52,
+      backgroundColor: colors.surfaceContainerHighest,
+      borderRadius: radii.input,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      paddingHorizontal: spacing.sm,
+    },
+    searchIconWrapper: {
+      width: 32,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      fontFamily: typography.bodyMedium.fontFamily,
+      fontSize: 15,
+      color: colors.onSurface,
+      paddingVertical: 0,
+      paddingHorizontal: spacing.xs,
+    },
+    clearButton: {
+      width: 36,
+      height: 36,
+      borderRadius: radii.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+    filterBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: spacing.margin,
+      paddingTop: 4,
+      paddingBottom: spacing.xs + 2,
+      gap: spacing.xs + 2,
+    },
+    filterBtn: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: spacing.touchTargetMin, // 48px
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingLeft: 12,
+      paddingRight: 8,
+      borderRadius: radii.pill,
+    },
+    filterBtnTrigger: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: spacing.touchTargetMin,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    filterBtnInactive: {
+      backgroundColor: colors.surfaceContainer,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+    },
+    filterBtnActive: {
+      backgroundColor: colors.primaryContainer,
+      borderWidth: 1,
+      borderColor: colors.primaryText,
+    },
+    filterBtnText: {
+      fontSize: 13,
+      flexShrink: 1,
+      minWidth: 0,
+      marginRight: 4,
+    },
+    filterBtnTextInactive: {
+      fontFamily: typography.bodyMedium.fontFamily,
+      fontWeight: '500',
+      color: colors.onSurfaceVariant,
+    },
+    filterBtnTextActive: {
+      fontFamily: typography.headline.fontFamily,
+      fontWeight: '600',
+      color: colors.primaryText,
+    },
+    filterChipClear: {
+      width: 28,
+      height: 28,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+      marginLeft: 2,
+    },
+    clearFilterBtn: {
+      minHeight: spacing.touchTargetMin, // 48px
+      paddingHorizontal: 14,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surfaceContainerHigh,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    clearFilterText: {
+      fontSize: 13,
+      fontFamily: typography.bodyMedium.fontFamily,
+      fontWeight: '500',
+      color: colors.onSurfaceVariant,
+    },
+    listContainer: {
+      flex: 1,
+    },
+    flashListContent: {
+      paddingHorizontal: spacing.margin,
+    },
+    sectionHeaderContainer: {
+      paddingTop: spacing.md,
+      paddingBottom: spacing.xs,
+      paddingHorizontal: 2,
+    },
+    sectionHeaderText: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontFamily: typography.labelSmall.fontFamily,
+      fontWeight: '600',
+      color: colors.onSurfaceVariant,
+    },
+    card: {
+      minHeight: 72,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceContainer,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      borderRadius: radii.card,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      marginBottom: spacing.xs + 2,
+    },
+    cardPressed: {
+      transform: [{ scale: 0.99 }],
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+    iconBox: {
+      width: 44,
+      height: 44,
+      borderRadius: 12,
+      backgroundColor: colors.surfaceContainerHigh,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    cardContent: {
+      flex: 1,
+      marginLeft: 12,
+      justifyContent: 'center',
+      minWidth: 0,
+    },
+    cardHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minWidth: 0,
+    },
+    exerciseName: {
+      flex: 1,
+      minWidth: 0,
+      fontSize: 15,
+      lineHeight: 20,
+      fontFamily: typography.headline.fontFamily,
+      fontWeight: '600',
+      color: colors.onSurface,
+      marginRight: 8,
+    },
+    cardHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 0,
+      maxWidth: '52%',
+    },
+    prBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: withAlpha(colors.prText, 0.12), // Fundo sutil âmbar
+      borderWidth: 1,
+      borderColor: withAlpha(colors.prText, 0.35),
+      borderRadius: radii.pill,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      flexShrink: 1,
+      minWidth: 0,
+    },
+    prValue: {
+      fontSize: 12,
+      lineHeight: 15,
+      fontFamily: typography.headline.fontFamily,
+      fontWeight: '700',
+      color: colors.prText, // âmbar legível sobre a superfície do cartão
+      flexShrink: 1,
+    },
+    rtlFlip: {
+      transform: [{ scaleX: -1 }],
+    },
+    cardMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 6,
+      minWidth: 0,
+    },
+    equipmentPill: {
+      backgroundColor: colors.surfaceContainerHighest,
+      borderRadius: radii.sm,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      marginRight: 6,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      flexShrink: 1,
+      maxWidth: '48%',
+      minWidth: 0,
+    },
+    equipmentPillText: {
+      fontSize: 11,
+      lineHeight: 14,
+      fontFamily: typography.labelSmall.fontFamily,
+      fontWeight: '500',
+      color: colors.onSurfaceVariant,
+    },
+    muscleMetaText: {
+      fontSize: 12,
+      lineHeight: 16,
+      flexShrink: 1,
+      minWidth: 0,
+      marginRight: 6,
+    },
+    secondaryBadge: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surfaceContainerHigh,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      flexShrink: 0,
+    },
+    secondaryBadgeText: {
+      fontSize: 11, // At least 11sp (evita 10sp)
+      lineHeight: 14,
+      fontFamily: typography.labelSmall.fontFamily,
+      fontWeight: '500',
+      color: colors.onSurfaceVariant,
+    },
+    emptyContainer: {
+      flexGrow: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.xl,
+    },
+    errorIconBox: {
+      width: 64,
+      height: 64,
+      borderRadius: radii.pill,
+      backgroundColor: colors.errorContainer,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: spacing.md,
+    },
+    emptyIllustration: {
+      marginBottom: spacing.lg,
+    },
+    emptyTitle: {
+      fontSize: 20,
+      lineHeight: 26,
+      textAlign: 'center',
+      marginBottom: spacing.xs,
+    },
+    emptySubtitle: {
+      fontSize: 15,
+      lineHeight: 22,
+      textAlign: 'center',
+      maxWidth: 320,
+      marginBottom: spacing.xl,
+    },
+    emptyActions: {
+      width: '100%',
+      maxWidth: 320,
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    emptyPrimaryButton: {
+      width: '100%',
+    },
+    emptySecondaryButton: {
+      width: '100%',
+    },
+    skeletonContainer: {
+      paddingHorizontal: spacing.margin,
+      gap: spacing.xs + 2,
+      paddingTop: spacing.sm,
+    },
+    skeletonCard: {
+      minHeight: 72,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceContainer,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      borderRadius: radii.card,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+    },
+    skeletonIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 12,
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+    skeletonTexts: {
+      flex: 1,
+      marginLeft: 12,
+      gap: 8,
+    },
+    skeletonTitle: {
+      width: '60%',
+      height: 14,
+      borderRadius: 4,
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+    skeletonSubtitle: {
+      width: '35%',
+      height: 10,
+      borderRadius: 4,
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+    skeletonRight: {
+      width: 44,
+      height: 20,
+      borderRadius: 4,
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+  });

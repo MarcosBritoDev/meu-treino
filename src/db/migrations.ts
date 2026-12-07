@@ -266,4 +266,11 @@ export const migrations: Migration[] = [
       `ALTER TABLE settings ADD COLUMN workout_log_mode TEXT NOT NULL DEFAULT 'table';`,
     ],
   },
+  {
+    version: 11,
+    name: 'add_theme_mode_to_settings',
+    sql: [
+      `ALTER TABLE settings ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'warm-dark';`,
+    ],
+  },
 ];

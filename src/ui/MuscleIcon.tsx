@@ -1,6 +1,8 @@
 import React from 'react';
 import Svg, { Circle, Rect, Path, G } from 'react-native-svg';
 import { normalizeMuscleName, Muscle } from '../domain/exerciseCatalog';
+import { withAlpha } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
 
 export interface MuscleIconProps {
   muscle: string;
@@ -13,8 +15,9 @@ export interface MuscleIconProps {
  * MuscleIcon — Componente vetorial leve representando os 20 músculos do catálogo
  * 
  * Exibe uma mini-silhueta discreta com o grupo muscular alvo destacado.
- * - Silhueta base: #5C544C (ou rgba(26,23,21,0.28) quando active)
- * - Músculo alvo: #FF7A59 (ou #1A1715 quando active, e #7D746B quando muted)
+ * Cores derivadas do tema ativo (claro/escuro):
+ * - Silhueta base: `outline` translúcido (ou `onPrimary` a 28% quando active)
+ * - Músculo alvo: `primaryText` (ou `onPrimary` quando active, e `textMuted` quando muted)
  */
 export const MuscleIcon: React.FC<MuscleIconProps> = ({
   muscle,
@@ -24,8 +27,18 @@ export const MuscleIcon: React.FC<MuscleIconProps> = ({
 }) => {
   const normMuscle = normalizeMuscleName(muscle);
 
-  const baseColor = active ? 'rgba(26, 23, 21, 0.28)' : '#5C544C';
-  const highlightColor = muted ? '#7D746B' : active ? '#1A1715' : '#FF7A59';
+  const { colors, isDark } = useTheme();
+
+  // `active` = ícone sobre preenchimento coral → tinta escura `onPrimary`.
+  const baseColor = active
+    ? withAlpha(colors.onPrimary, 0.28)
+    : withAlpha(colors.outline, isDark ? 0.75 : 0.45);
+  // `primaryText` = coral no escuro / coral profundo no claro (contraste ≥ 3:1).
+  const highlightColor = muted
+    ? colors.textMuted
+    : active
+      ? colors.onPrimary
+      : colors.primaryText;
 
   const getColor = (isHighlighted: boolean) => (isHighlighted ? highlightColor : baseColor);
 

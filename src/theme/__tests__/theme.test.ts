@@ -1,35 +1,183 @@
 import { describe, it, expect } from 'vitest';
-import { colors, typography, radii, spacing } from '../index';
+import {
+  darkColors,
+  lightColors,
+  THEMES,
+  resolveThemeId,
+  isThemePreference,
+  withAlpha,
+  typography,
+  radii,
+  spacing,
+  type ThemeColors,
+} from '../index';
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
+    const srgb = channel / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
 describe('Tokens de Design — Volt Precision Warm', () => {
   describe('Cores e Contraste', () => {
-    it('deve possuir as cores exatas da seção em prosa do DESIGN.md', () => {
-      expect(colors.background).toBe('#1A1715');
-      expect(colors.surfaceContainer).toBe('#23201D');
-      expect(colors.surfaceContainerHigh).toBe('#2D2925');
-      expect(colors.surfaceContainerHighest).toBe('#38332F');
-      expect(colors.outlineVariant).toBe('#3A3531');
-      expect(colors.primary).toBe('#FF7A59');
-      expect(colors.onPrimary).toBe('#1A1715');
-      expect(colors.accentPressed).toBe('#E8654A');
-      expect(colors.primaryContainer).toBe('#3A251F');
-      expect(colors.pr).toBe('#FFC46B');
-      expect(colors.onSurface).toBe('#F5EFE8');
-      expect(colors.onSurfaceVariant).toBe('#B7ADA3');
-      expect(colors.textMuted).toBe('#7D746B');
-      expect(colors.success).toBe('#7BC98F');
-      expect(colors.error).toBe('#FF6B6B');
-      expect(colors.overlay).toBe('rgba(0, 0, 0, 0.65)');
+    it('deve possuir as cores exatas do tema Warm Dark (seção em prosa do DESIGN.md)', () => {
+      expect(darkColors.background).toBe('#1A1715');
+      expect(darkColors.surfaceContainer).toBe('#23201D');
+      expect(darkColors.surfaceContainerHigh).toBe('#2D2925');
+      expect(darkColors.surfaceContainerHighest).toBe('#38332F');
+      expect(darkColors.outlineVariant).toBe('#3A3531');
+      expect(darkColors.primary).toBe('#FF7A59');
+      expect(darkColors.onPrimary).toBe('#1A1715');
+      expect(darkColors.accentPressed).toBe('#E8654A');
+      expect(darkColors.primaryContainer).toBe('#3A251F');
+      expect(darkColors.pr).toBe('#FFC46B');
+      expect(darkColors.onSurface).toBe('#F5EFE8');
+      expect(darkColors.onSurfaceVariant).toBe('#B7ADA3');
+      expect(darkColors.textMuted).toBe('#9A9086');
+      expect(darkColors.surfaceContainerActive).toBe('#362E29');
+      expect(darkColors.surfaceDisabled).toBe('#2A2623');
+      expect(darkColors.onSurfaceDisabled).toBe('#787068');
+      expect(darkColors.success).toBe('#7BC98F');
+      expect(darkColors.error).toBe('#F4606A');
+      expect(darkColors.overlay).toBe('rgba(18, 15, 13, 0.70)');
     });
 
-    it('não deve conter preto puro (#000000), branco puro (#ffffff), azul ou laranja queimado', () => {
-      const colorValues = Object.values(colors).filter((c) => typeof c === 'string' && c.startsWith('#'));
+    it('deve possuir as cores exatas do tema Warm Light (creme/areia quente, sem branco puro)', () => {
+      expect(lightColors.background).toBe('#F7F3EE');
+      expect(lightColors.surfaceContainerLowest).toBe('#FCF9F5');
+      expect(lightColors.surfaceContainerLow).toBe('#F9F5F0');
+      expect(lightColors.surfaceContainer).toBe('#F4EEE7');
+      expect(lightColors.surfaceContainerHigh).toBe('#EDE5DC');
+      expect(lightColors.surfaceContainerHighest).toBe('#E5DCD1');
+      expect(lightColors.outlineVariant).toBe('#E2D9CF');
+      expect(lightColors.primary).toBe('#FF7A59');
+      expect(lightColors.onPrimary).toBe('#1A1715');
+      expect(lightColors.accentPressed).toBe('#E8654A');
+      expect(lightColors.primaryContainer).toBe('#FFE3D9');
+      expect(lightColors.primaryText).toBe('#B4452B');
+      expect(lightColors.pr).toBe('#FFC46B');
+      expect(lightColors.prText).toBe('#8A5A00');
+      expect(lightColors.onSurface).toBe('#2A231E');
+      expect(lightColors.onSurfaceVariant).toBe('#564D44');
+      expect(lightColors.textMuted).toBe('#6B6056');
+      expect(lightColors.success).toBe('#7BC98F');
+      expect(lightColors.successText).toBe('#266A3A');
+      expect(lightColors.error).toBe('#C23B3B');
+      expect(lightColors.overlay).toBe('rgba(42, 35, 30, 0.45)');
+    });
 
-      for (const hex of colorValues) {
-        const lower = hex.toLowerCase();
-        expect(lower).not.toBe('#000000');
-        expect(lower).not.toBe('#ffffff');
+    it('deve garantir paridade exata de chaves entre darkColors e lightColors', () => {
+      const darkKeys = Object.keys(darkColors).sort();
+      const lightKeys = Object.keys(lightColors).sort();
+
+      expect(lightKeys).toEqual(darkKeys);
+      for (const theme of Object.values(THEMES)) {
+        expect(Object.keys(theme.colors).sort()).toEqual(darkKeys);
+        for (const value of Object.values(theme.colors)) {
+          expect(typeof value).toBe('string');
+          expect(value.length).toBeGreaterThan(0);
+        }
       }
+    });
+
+    it('não deve conter preto puro (#000000) nem branco puro (#ffffff) em nenhum tema', () => {
+      const palettes: [string, ThemeColors][] = [
+        ['warm-dark', darkColors],
+        ['warm-light', lightColors],
+      ];
+
+      for (const [, palette] of palettes) {
+        const hexValues = Object.values(palette).filter(
+          (c) => typeof c === 'string' && c.startsWith('#')
+        );
+
+        for (const hex of hexValues) {
+          const lower = hex.toLowerCase();
+          expect(lower).not.toBe('#000000');
+          expect(lower).not.toBe('#ffffff');
+        }
+      }
+    });
+
+    it('deve atender WCAG AA (>= 4.5:1) para textos sobre fundo e cartões em ambos os temas', () => {
+      const palettes: [string, ThemeColors][] = [
+        ['warm-dark', darkColors],
+        ['warm-light', lightColors],
+      ];
+
+      for (const [, palette] of palettes) {
+        // Textos principais sobre background e surfaceContainer
+        expect(contrastRatio(palette.onSurface, palette.background)).toBeGreaterThanOrEqual(7);
+        expect(contrastRatio(palette.onSurface, palette.surfaceContainer)).toBeGreaterThanOrEqual(7);
+        expect(contrastRatio(palette.onSurfaceVariant, palette.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onSurfaceVariant, palette.surfaceContainer)).toBeGreaterThanOrEqual(4.5);
+
+        // Variantes semânticas *Text e erro sobre background
+        expect(contrastRatio(palette.primaryText, palette.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.prText, palette.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.successText, palette.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.error, palette.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.techniquePlum, palette.background)).toBeGreaterThanOrEqual(4.5);
+
+        // Texto sobre preenchimentos e containers semânticos
+        expect(contrastRatio(palette.onPrimary, palette.primary)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onPr, palette.pr)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onSuccess, palette.success)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onError, palette.error)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onPrimaryContainer, palette.primaryContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onPrContainer, palette.prContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onSuccessContainer, palette.successContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onTechniquePlumContainer, palette.techniquePlumContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.onErrorContainer, palette.errorContainer)).toBeGreaterThanOrEqual(4.5);
+
+        // Texto mudo mantém AA (>= 4.5:1) sobre fundo e cartões em ambos os temas
+        expect(contrastRatio(palette.textMuted, palette.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(palette.textMuted, palette.surfaceContainer)).toBeGreaterThanOrEqual(4.5);
+
+        // Outline para componentes não-texto (WCAG AA >= 3:1)
+        expect(contrastRatio(palette.outline, palette.background)).toBeGreaterThanOrEqual(3);
+      }
+
+      // No tema claro, textMuted mantém AA mesmo dentro de inputs e successText mantém AA sobre successContainer
+      expect(contrastRatio(lightColors.textMuted, lightColors.surfaceContainerHighest)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(lightColors.successText, lightColors.successContainer)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('deve resolver preferências de tema e gerar cores com alpha corretamente', () => {
+      expect(THEMES['warm-dark'].isDark).toBe(true);
+      expect(THEMES['warm-light'].isDark).toBe(false);
+
+      expect(resolveThemeId('system', 'light')).toBe('warm-light');
+      expect(resolveThemeId('system', 'dark')).toBe('warm-dark');
+      expect(resolveThemeId('system', null)).toBe('warm-dark');
+      expect(resolveThemeId('warm-light', 'dark')).toBe('warm-light');
+      expect(resolveThemeId('warm-dark', 'light')).toBe('warm-dark');
+
+      expect(isThemePreference('warm-dark')).toBe(true);
+      expect(isThemePreference('warm-light')).toBe(true);
+      expect(isThemePreference('system')).toBe(true);
+      expect(isThemePreference('invalid')).toBe(false);
+
+      expect(withAlpha('#FF7A59', 0.5)).toBe('rgba(255, 122, 89, 0.5)');
     });
   });
 

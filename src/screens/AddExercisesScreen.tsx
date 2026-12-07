@@ -21,7 +21,8 @@ import {
   ChevronDown,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
-import { colors, radii, spacing, typography } from '../theme';
+import { radii, spacing, typography, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   Text,
   Button,
@@ -58,6 +59,8 @@ export const AddExercisesScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const route = useRoute<RouteParams>();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const workoutId = route.params?.workoutId;
   const sessionId = route.params?.sessionId;
   const fromScreen = route.params?.fromScreen;
@@ -777,7 +780,7 @@ export const AddExercisesScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

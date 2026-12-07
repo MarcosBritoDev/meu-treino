@@ -1,11 +1,13 @@
 import React from 'react';
 import {
   View,
-  StyleSheet,
   ViewStyle,
   Pressable,
+  StyleSheet,
 } from 'react-native';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing } from '../theme';
+import type { ThemeColors } from '../theme';
+import { useThemedStyles } from '../theme/ThemeContext';
 
 export type CardVariant = 'surface' | 'high' | 'highlight';
 
@@ -24,6 +26,8 @@ export const Card: React.FC<CardProps> = ({
   onPress,
   accessibilityLabel,
 }) => {
+  const styles = useThemedStyles(createStyles);
+
   const containerStyle = [
     styles.card,
     styles[variant],
@@ -58,21 +62,21 @@ export const Card: React.FC<CardProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   card: {
     borderRadius: radii.card, // 24px
     padding: spacing.cardPadding, // 16 a 20px (18px)
     borderWidth: 1,
-    borderColor: colors.outlineVariant, // #3A3531
+    borderColor: colors.outlineVariant,
   },
   surface: {
-    backgroundColor: colors.surfaceContainer, // #23201D
+    backgroundColor: colors.surfaceContainer,
   },
   high: {
-    backgroundColor: colors.surfaceContainerHigh, // #2D2925
+    backgroundColor: colors.surfaceContainerHigh,
   },
   highlight: {
-    backgroundColor: colors.primaryContainer, // #3A251F (destaque coral)
+    backgroundColor: colors.primaryContainer, // destaque coral
     borderColor: colors.primary,
   },
   pressed: {
