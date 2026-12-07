@@ -35,6 +35,8 @@ import {
   Trash2,
   Play,
   Timer,
+  RotateCcw,
+  X,
 } from 'lucide-react-native';
 import { colors } from '../../theme/colors';
 import { F } from './tokens';
@@ -53,6 +55,10 @@ import {
   formatNumberBR,
   formatWeightDisplay,
   canPerformSetAction,
+  isSetCompletedLike,
+  resolveQuickActiveSetIndex,
+  resolveQuickBarInitialValues,
+  formatQuickBarIndicator,
 } from '../../domain/sessionMath';
 import {
   isMicroPauseTechnique,
@@ -160,6 +166,7 @@ export type SetMenuAction = 'duplicate' | 'up' | 'down' | 'remove';
 
 export interface SetTableProps {
   mode?: 'preview' | 'active';
+  logMode?: 'table' | 'quick';
   sets: SetVM[];
   unit: Unit;
 
@@ -177,6 +184,7 @@ export interface SetTableProps {
   onEditReps?: (setId: string) => void;
   onFocusInput?: (setId: string, node: any) => void;
   onActiveChange?: (setId: string, field: 'weight' | 'reps', value: any) => void;
+  onQuickConfirmSet?: (setId: string, weightText: string, repsText: string) => void;
   onOpenMenu?: (setId: string) => void;
   onAddSet?: () => void;
   onSwapExercise?: () => void;
@@ -193,7 +201,9 @@ const LIST_OVERRIDE_PROPS = { initialDrawBatchSize: 16 };
 
 export function SetTable(p: SetTableProps) {
   const mode = p.mode ?? 'active';
+  const logMode = p.logMode ?? 'table';
   const [activeMenuSetId, setActiveMenuSetId] = useState<string | null>(null);
+  const [quickSelectedSetId, setQuickSelectedSetId] = useState<string | null>(null);
   const activeTechniqueSetId = p.activeTechniqueSetId ?? p.activeDockSetId ?? null;
   const reducedMotion = useReducedMotion();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -214,6 +224,12 @@ export function SetTable(p: SetTableProps) {
       setActiveMenuSetId(null);
     }
   }, [activeMenuSetId, p.sets]);
+
+  useEffect(() => {
+    if (quickSelectedSetId !== null && !p.sets.some((item) => item.id === quickSelectedSetId)) {
+      setQuickSelectedSetId(null);
+    }
+  }, [quickSelectedSetId, p.sets]);
 
   const isLargeList = p.sets.length > 25;
   const shouldVirtualize = p.sets.length > 40;
@@ -608,6 +624,188 @@ export function SetTable(p: SetTableProps) {
       (s) => Boolean(s.completed || (s.completedAt !== null && s.completedAt !== undefined))
     );
 
+  // ==========================================================================
+  // 2A. MODO ATIVO — MODO RÁPIDO (Linhas compactas somente leitura + Barra Rápida)
+  // ==========================================================================
+  if (logMode === 'quick') {
+    const quickActiveIndex = resolveQuickActiveSetIndex(p.sets, quickSelectedSetId);
+    const quickActiveSet = quickActiveIndex >= 0 ? p.sets[quickActiveIndex] : null;
+    const quickInitialValues = resolveQuickBarInitialValues(
+      p.sets,
+      quickActiveIndex,
+      previousList,
+      p.unit
+    );
+
+    const renderQuickRow = (set: SetVM, i: number) => {
+      const badgeLabel = displayLabels[i] ?? '';
+      const prevItem = previousList[i] ?? (set as any).previous ?? null;
+      const isNew = isNewRow(set.id);
+      const isActiveInBar = quickActiveSet?.id === set.id;
+
+      const rowNode = (
+        <QuickSetRow
+          set={set}
+          label={badgeLabel}
+          state={states[i]}
+          previous={prevItem}
+          unit={p.unit}
+          isNarrow={isNarrow}
+          isActiveInBar={isActiveInBar}
+          activeTechniqueSetId={activeTechniqueSetId}
+          refExerciseName={p.refExerciseName}
+          onPress={() => {
+            triggerHaptic('light');
+            const done = isSetCompletedLike(set);
+            if (done) {
+              setQuickSelectedSetId((prev) => (prev === set.id ? null : set.id));
+            } else if (states[i] === 'current') {
+              setQuickSelectedSetId(null);
+            } else {
+              setQuickSelectedSetId((prev) => (prev === set.id ? null : set.id));
+            }
+          }}
+        />
+      );
+
+      if (isLargeList) {
+        return <View key={set.id}>{rowNode}</View>;
+      }
+
+      return (
+        <Animated.View key={set.id} entering={isNew ? rowEntering : undefined}>
+          {rowNode}
+        </Animated.View>
+      );
+    };
+
+    return (
+      <View style={s.tableContainer}>
+        {/* Cabeçalho compacto do Modo Rápido */}
+        <View style={[s.quickHeader, isNarrow && s.activeHeaderNarrow]}>
+          <Text
+            allowFontScaling={true}
+            style={[s.headText, s.activeColSerie]}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            Série
+          </Text>
+          <Text
+            allowFontScaling={true}
+            style={[s.headText, s.quickColMeta, { textAlign: 'left' }]}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            Meta e anterior
+          </Text>
+          <View style={s.quickHeaderRight}>
+            <Text
+              allowFontScaling={true}
+              style={[s.headText, s.quickHeaderResultText]}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              Registro
+            </Text>
+            <Pressable
+              disabled={p.sets.length === 0}
+              onPress={() => {
+                triggerHaptic('light');
+                setQuickSelectedSetId(null);
+                p.onToggleAllComplete?.();
+              }}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Marcar ou desmarcar todas as séries"
+              accessibilityState={{ disabled: p.sets.length === 0 }}
+              style={({ pressed }) => [
+                s.quickCheckAllBtn,
+                pressed && p.sets.length > 0 && { opacity: 0.7 },
+                p.sets.length === 0 && { opacity: 0.4 },
+              ]}
+            >
+              <CheckCheck
+                size={15}
+                color={allCompleted && p.sets.length > 0 ? colors.primary : colors.onSurfaceVariant}
+                strokeWidth={2.4}
+              />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Linhas compactas somente leitura */}
+        {shouldVirtualize ? (
+          <View style={{ height: Math.min(540, Math.round(windowHeight * 0.6)) }}>
+            <FlashList
+              ref={innerFlashListRef}
+              data={p.sets}
+              keyExtractor={setKeyExtractor}
+              getItemType={getSetItemType}
+              overrideItemLayout={overrideSetItemLayout}
+              drawDistance={listDrawDistance}
+              overrideProps={LIST_OVERRIDE_PROPS}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              extraData={{
+                activeTechniqueSetId,
+                unit: p.unit,
+                isNarrow,
+                quickActiveSetId: quickActiveSet?.id ?? null,
+              }}
+              ItemSeparatorComponent={ActiveRowSeparator}
+              renderItem={({ item, index }) => renderQuickRow(item, index)}
+            />
+          </View>
+        ) : (
+          <View style={s.activeRowsContainer}>
+            {p.sets.map((set, i) => renderQuickRow(set, i))}
+          </View>
+        )}
+
+        {/* Barra de Registro Rápido (oculta quando todas concluídas e nenhuma selecionada) */}
+        {quickActiveSet !== null && (
+          <QuickSetBar
+            set={quickActiveSet}
+            setIndex={quickActiveIndex}
+            badgeLabel={displayLabels[quickActiveIndex] ?? ''}
+            unit={p.unit}
+            initialWeightText={quickInitialValues.weightText}
+            initialRepsText={quickInitialValues.repsText}
+            isManuallySelected={quickSelectedSetId === quickActiveSet.id}
+            activeTechniqueSetId={activeTechniqueSetId}
+            isNarrow={isNarrow}
+            onFocusInput={handleSetInputFocus}
+            onClearSelection={() => setQuickSelectedSetId(null)}
+            onUncheckSet={(setId) => {
+              p.onToggle?.(setId);
+              setQuickSelectedSetId(null);
+            }}
+            onConfirmStandard={(setId, weightText, repsText) => {
+              if (p.onQuickConfirmSet) {
+                p.onQuickConfirmSet(setId, weightText, repsText);
+              } else {
+                p.onActiveChange?.(setId, 'weight', weightText);
+                p.onActiveChange?.(setId, 'reps', repsText);
+                if (!isSetCompletedLike(quickActiveSet)) {
+                  p.onToggle?.(setId);
+                }
+              }
+              setQuickSelectedSetId(null);
+            }}
+            onStartTechnique={(setId, weightText) => {
+              if (weightText.trim() !== '') {
+                p.onActiveChange?.(setId, 'weight', weightText);
+              }
+              p.onOpenTechniqueDock?.(setId);
+              setQuickSelectedSetId(null);
+            }}
+          />
+        )}
+      </View>
+    );
+  }
+
   const colWeightStyle = isNarrow ? s.activeColWeightNarrow : s.activeColWeight;
   const colRepsStyle = isNarrow ? s.activeColRepsNarrow : s.activeColReps;
   const colCheckStyle = isNarrow ? s.activeColCheckNarrow : s.activeColCheck;
@@ -753,6 +951,459 @@ export function SetTable(p: SetTableProps) {
     </View>
   );
 }
+
+// ============================================================================
+// COMPONENTES DO MODO RÁPIDO (QuickSetRow & QuickSetBar)
+// ============================================================================
+
+interface QuickSetRowProps {
+  set: SetVM;
+  label: string;
+  state: RowState;
+  previous: PreviousVM | { weightKg?: number; weight?: number; reps: number; rpe?: number | null } | null;
+  unit: Unit;
+  isNarrow: boolean;
+  isActiveInBar: boolean;
+  activeTechniqueSetId?: string | null;
+  refExerciseName?: (refExId: string) => string | undefined;
+  onPress: () => void;
+}
+
+const QuickSetRow = memo(function QuickSetRow({
+  set,
+  label,
+  state,
+  previous,
+  unit,
+  isNarrow,
+  isActiveInBar,
+  activeTechniqueSetId,
+  refExerciseName,
+  onPress,
+}: QuickSetRowProps) {
+  const done = state === 'done' || Boolean(set.completed);
+  const isThreeLetters = label.length >= 3;
+  const setType = (set.type ||
+    (set.isWarmup ? 'warmup' : set.isFailure ? 'failure' : 'normal')) as string;
+  const isMicroPause = isMicroPauseTechnique(setType);
+  const isTechniqueActive = activeTechniqueSetId === set.id;
+
+  const prevWeight = previous
+    ? (previous as any).weightKg ?? (previous as any).weight
+    : null;
+  const prevRepsSafe =
+    previous && Number.isFinite(Number(previous.reps))
+      ? Math.max(0, Math.round(Number(previous.reps)))
+      : null;
+  const prevText =
+    previous &&
+    prevWeight !== null &&
+    prevWeight !== undefined &&
+    Number.isFinite(Number(prevWeight)) &&
+    prevRepsSafe !== null
+      ? `${formatWeightDisplay(Number(prevWeight), unit)} ${unit} × ${formatNumberBR(prevRepsSafe)}`
+      : '—';
+
+  const repsTarget = formatRepsTarget(set);
+  const refExerciseId = set.effortRefExerciseId ?? set.effort_ref_exercise_id;
+  const rawRefName = refExerciseId ? refExerciseName?.(refExerciseId) : undefined;
+  const refName =
+    rawRefName && rawRefName.length > (isNarrow ? 16 : 24)
+      ? `${rawRefName.slice(0, isNarrow ? 15 : 23)}…`
+      : rawRefName;
+  const rawEffort =
+    setType === 'normal' ||
+    setType === 'drop' ||
+    isMicroPause ||
+    (!setType && !set.isWarmup && !set.isFailure)
+      ? setType === 'drop'
+        ? formatTarget(set, unit, refName)
+        : formatEffort(set, unit, refName)
+      : '';
+  const effort = rawEffort.replace(/\s*da anterior$/i, '');
+
+  const subReps = parseSubReps(set.sub_reps ?? set.subReps);
+  const totalSubReps = sumSubReps(subReps);
+
+  const rawWeight = set.weightKg ?? (set as any).weight;
+  const hasWeight =
+    rawWeight !== null && rawWeight !== undefined && Number.isFinite(Number(rawWeight));
+  const weightFormatted = hasWeight ? formatWeightDisplay(Math.max(0, Number(rawWeight)), unit) : '0';
+
+  const completedRepsRaw = isMicroPause
+    ? subReps.length > 0
+      ? totalSubReps
+      : (set.reps ?? 0)
+    : (set.reps ?? 0);
+  const completedReps = Number.isFinite(Number(completedRepsRaw))
+    ? Math.max(0, Math.round(Number(completedRepsRaw)))
+    : 0;
+  const resultText = `${weightFormatted} ${unit} × ${formatNumberBR(completedReps)}`;
+
+  const rawCfg = set.technique_config ?? set.techniqueConfig;
+  const fixedTotalBlocks =
+    setType === 'cluster'
+      ? (parseTechniqueConfig<ClusterConfig>('cluster', rawCfg) || DEFAULT_CLUSTER_CONFIG).blocks
+      : setType === 'muscle_round'
+        ? (parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawCfg) || DEFAULT_MUSCLE_ROUND_CONFIG).blocks
+        : null;
+  const currentBlockNumber =
+    fixedTotalBlocks !== null
+      ? Math.min(subReps.length + 1, fixedTotalBlocks)
+      : subReps.length + 1;
+  const inProgressLabel =
+    subReps.length === 0
+      ? 'Em andamento'
+      : fixedTotalBlocks !== null
+        ? `Bloco ${currentBlockNumber}/${fixedTotalBlocks}`
+        : `Bloco ${currentBlockNumber}`;
+
+  const isPrActive = Boolean(set.isPr);
+
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Série ${label}, ${
+        done ? `concluída ${resultText}. Tocar para editar ou desmarcar` : 'pendente. Tocar para selecionar'
+      }`}
+      style={({ pressed }) => [
+        s.quickRow,
+        isNarrow && s.activeRowNarrow,
+        done && !isActiveInBar && s.activeRowDone,
+        isActiveInBar && s.activeRowCurrent,
+        pressed && { opacity: 0.85 },
+      ]}
+    >
+      {/* 1. Badge */}
+      <View style={s.activeColSerie}>
+        <View
+          style={[
+            s.previewBadgeBase,
+            isThreeLetters && s.badgeThreeLetters,
+            setType === 'warmup' && s.badgeWarmup,
+            setType === 'failure' && s.badgeFailure,
+            setType === 'drop' && s.badgeDrop,
+            setType === 'cluster' && s.badgeCluster,
+            setType === 'muscle_round' && s.badgeMuscleRound,
+            setType === 'myo_reps' && s.badgeMyoReps,
+            setType === 'rest_pause' && s.badgeRestPause,
+            (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeNormal,
+          ]}
+        >
+          <Text
+            allowFontScaling={true}
+            numberOfLines={1}
+            style={[
+              s.previewBadgeText,
+              isThreeLetters && s.badgeTextThreeLetters,
+              setType === 'warmup' && s.badgeTextWarmup,
+              setType === 'failure' && s.badgeTextFailure,
+              setType === 'drop' && s.badgeTextDrop,
+              setType === 'cluster' && s.badgeTextCluster,
+              setType === 'muscle_round' && s.badgeTextMuscleRound,
+              setType === 'myo_reps' && s.badgeTextMyoReps,
+              setType === 'rest_pause' && s.badgeTextRestPause,
+              (setType === 'normal' || (!setType && !set.isWarmup)) && s.badgeTextNormal,
+            ]}
+          >
+            {label}
+          </Text>
+        </View>
+        {(Boolean(set.is_session_only) || isPrActive) && (
+          <View style={s.badgeSubRow}>
+            {Boolean(set.is_session_only) && (
+              <Text
+                allowFontScaling={true}
+                maxFontSizeMultiplier={1.2}
+                numberOfLines={1}
+                style={s.sessionOnlyTag}
+              >
+                Extra
+              </Text>
+            )}
+            {isPrActive && (
+              <View style={s.prDot} accessibilityLabel="Novo recorde">
+                <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* 2. Meta / Técnica + Histórico anterior */}
+      <View style={s.quickColMeta}>
+        <Text allowFontScaling={true} numberOfLines={2} ellipsizeMode="tail" style={s.activeStatPrimary}>
+          {isMicroPause ? (effort || repsTarget) : repsTarget}
+          {!isMicroPause && Boolean(effort) && (
+            <Text allowFontScaling={true} style={s.metaEffortInline}>{` • ${effort}`}</Text>
+          )}
+        </Text>
+        {isMicroPause && done && subReps.length > 0 ? (
+          <Text allowFontScaling={true} numberOfLines={1} ellipsizeMode="tail" style={s.activeStatBlocks}>
+            {`Feito: ${formatSubRepsCompact(subReps)}`}
+          </Text>
+        ) : (
+          <Text allowFontScaling={true} numberOfLines={1} ellipsizeMode="tail" style={s.activeStatPrev}>
+            {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+          </Text>
+        )}
+      </View>
+
+      {/* 3. Resultado registrado à direita */}
+      <View style={s.quickColResult}>
+        {done ? (
+          <View style={s.quickResultDonePill}>
+            <Text allowFontScaling={true} numberOfLines={1} style={s.quickResultDoneText}>
+              {resultText}
+            </Text>
+            <View style={s.quickDoneCheckBadge}>
+              <Check size={12} color={colors.onSuccess} strokeWidth={3} />
+            </View>
+          </View>
+        ) : isTechniqueActive ? (
+          <View style={s.quickResultTechActive}>
+            <Timer size={12} color={colors.onPrimaryContainer} strokeWidth={2.2} />
+            <Text allowFontScaling={true} numberOfLines={1} style={s.quickResultTechActiveText}>
+              {inProgressLabel}
+            </Text>
+          </View>
+        ) : (
+          <Text allowFontScaling={true} style={s.quickResultPendingText}>
+            —
+          </Text>
+        )}
+      </View>
+    </Pressable>
+  );
+});
+
+interface QuickSetBarProps {
+  set: SetVM;
+  setIndex: number;
+  badgeLabel: string;
+  unit: Unit;
+  initialWeightText: string;
+  initialRepsText: string;
+  isManuallySelected: boolean;
+  activeTechniqueSetId?: string | null;
+  isNarrow: boolean;
+  onFocusInput?: (setId: string, node: any) => void;
+  onClearSelection: () => void;
+  onUncheckSet: (setId: string) => void;
+  onConfirmStandard: (setId: string, weightText: string, repsText: string) => void;
+  onStartTechnique: (setId: string, weightText: string) => void;
+}
+
+const QuickSetBar: React.FC<QuickSetBarProps> = ({
+  set,
+  setIndex,
+  badgeLabel,
+  unit,
+  initialWeightText,
+  initialRepsText,
+  isManuallySelected,
+  activeTechniqueSetId,
+  isNarrow,
+  onFocusInput,
+  onClearSelection,
+  onUncheckSet,
+  onConfirmStandard,
+  onStartTechnique,
+}) => {
+  const [weightText, setWeightText] = useState(initialWeightText);
+  const [repsText, setRepsText] = useState(initialRepsText);
+  const [weightFocused, setWeightFocused] = useState(false);
+  const [repsFocused, setRepsFocused] = useState(false);
+  const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const repsInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+
+  const lastSetIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (lastSetIdRef.current !== set.id) {
+      lastSetIdRef.current = set.id;
+      setWeightText(initialWeightText);
+      setRepsText(initialRepsText);
+    }
+  }, [set.id, initialWeightText, initialRepsText]);
+
+  const setType = (set.type ||
+    (set.isWarmup ? 'warmup' : set.isFailure ? 'failure' : 'normal')) as string;
+  const isMicroPause = isMicroPauseTechnique(setType);
+  const isDone = isSetCompletedLike(set);
+  const isTechniqueActive = activeTechniqueSetId === set.id;
+  const indicatorLabel = formatQuickBarIndicator(setIndex, badgeLabel, setType);
+
+  const handleConfirm = () => {
+    triggerHaptic('success');
+    onConfirmStandard(set.id, weightText, repsText);
+  };
+
+  const handleStartTech = () => {
+    triggerHaptic('medium');
+    onStartTechnique(set.id, weightText);
+  };
+
+  return (
+    <View style={[s.quickBarContainer, isNarrow && s.quickBarContainerNarrow]}>
+      {/* Linha superior discreta: indicador da série + ações de edição/desmarcar */}
+      <View style={s.quickBarTopRow}>
+        <View style={s.quickBarIndicatorRow}>
+          <View style={s.quickBarDot} />
+          <Text allowFontScaling={true} numberOfLines={1} style={s.quickBarIndicatorText}>
+            {indicatorLabel}
+          </Text>
+          {isDone && (
+            <View style={s.quickBarEditingBadge}>
+              <Text allowFontScaling={true} style={s.quickBarEditingBadgeText}>
+                Editando
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <View style={s.quickBarTopActions}>
+          {isDone && (
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                onUncheckSet(set.id);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Desmarcar ${indicatorLabel}`}
+              style={({ pressed }) => [s.quickBarUncheckBtn, pressed && { opacity: 0.7 }]}
+            >
+              <RotateCcw size={12} color={colors.error} strokeWidth={2.2} />
+              <Text allowFontScaling={true} style={s.quickBarUncheckText}>
+                Desmarcar
+              </Text>
+            </Pressable>
+          )}
+          {isManuallySelected && (
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                onClearSelection();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Fechar edição da série"
+              style={({ pressed }) => [s.quickBarCloseBtn, pressed && { opacity: 0.7 }]}
+            >
+              <X size={14} color={colors.onSurfaceVariant} strokeWidth={2.2} />
+            </Pressable>
+          )}
+        </View>
+      </View>
+
+      {/* Linha principal: inputs lado a lado + botão de ação */}
+      <View style={s.quickBarControlsRow}>
+        <View style={s.quickBarFieldCol}>
+          <Text allowFontScaling={true} style={s.quickBarFieldLabel}>
+            {`Peso (${unit})`}
+          </Text>
+          <TextInput
+            ref={weightInputRef}
+            allowFontScaling={true}
+            value={weightText}
+            onChangeText={setWeightText}
+            onFocus={() => {
+              setWeightFocused(true);
+              onFocusInput?.(set.id, weightInputRef.current);
+            }}
+            onBlur={() => setWeightFocused(false)}
+            placeholder="0"
+            placeholderTextColor={colors.textMuted}
+            keyboardType="decimal-pad"
+            returnKeyType={isMicroPause ? 'done' : 'next'}
+            maxLength={7}
+            selectTextOnFocus
+            onSubmitEditing={() => {
+              if (isMicroPause) {
+                handleStartTech();
+              } else {
+                repsInputRef.current?.focus();
+              }
+            }}
+            style={[s.quickBarInput, weightFocused && s.activeBoxInputFocused]}
+            accessibilityLabel={`Peso em ${unit} para ${indicatorLabel}`}
+          />
+        </View>
+
+        {!isMicroPause && (
+          <View style={s.quickBarFieldCol}>
+            <Text allowFontScaling={true} style={s.quickBarFieldLabel}>
+              Reps
+            </Text>
+            <TextInput
+              ref={repsInputRef}
+              allowFontScaling={true}
+              value={repsText}
+              onChangeText={setRepsText}
+              onFocus={() => {
+                setRepsFocused(true);
+                onFocusInput?.(set.id, repsInputRef.current);
+              }}
+              onBlur={() => setRepsFocused(false)}
+              placeholder="0"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              maxLength={4}
+              selectTextOnFocus
+              onSubmitEditing={handleConfirm}
+              style={[s.quickBarInput, repsFocused && s.activeBoxInputFocused]}
+              accessibilityLabel={`Repetições para ${indicatorLabel}`}
+            />
+          </View>
+        )}
+
+        <View style={s.quickBarActionCol}>
+          {isMicroPause ? (
+            <Pressable
+              onPress={handleStartTech}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel={
+                isTechniqueActive
+                  ? `Abrir técnica ${indicatorLabel}`
+                  : isDone
+                    ? `Editar blocos de ${indicatorLabel}`
+                    : `Iniciar ${indicatorLabel}`
+              }
+              style={({ pressed }) => [
+                s.quickStartTechBtn,
+                pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <Play size={14} color={colors.onPrimary} fill={colors.onPrimary} />
+              <Text allowFontScaling={true} numberOfLines={1} style={s.quickStartTechBtnText}>
+                {isTechniqueActive ? 'Abrir' : isDone ? 'Blocos' : 'Iniciar'}
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={handleConfirm}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel={
+                isDone ? `Salvar alterações da ${indicatorLabel}` : `Concluir ${indicatorLabel}`
+              }
+              style={({ pressed }) => [
+                s.quickConfirmBtn,
+                pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
+            </Pressable>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+};
 
 interface AnimatedCheckButtonProps {
   done: boolean;
@@ -1978,5 +2629,231 @@ const s = StyleSheet.create({
     backgroundColor: colors.pr,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  // --------------------------------------------------------------------------
+  // Modo Rápido (Linhas compactas somente leitura + Barra de Registro Rápido)
+  // --------------------------------------------------------------------------
+  quickHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 26,
+    paddingHorizontal: 4,
+    marginBottom: 4,
+  },
+  quickHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    minWidth: 96,
+  },
+  quickHeaderResultText: {
+    textAlign: 'right',
+  },
+  quickCheckAllBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    minHeight: 48,
+    gap: 6,
+  },
+  quickColMeta: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
+    justifyContent: 'center',
+  },
+  quickColResult: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    minWidth: 82,
+    maxWidth: 132,
+  },
+  quickResultDonePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickResultDoneText: {
+    fontFamily: F.numberBold,
+    fontSize: 13.5,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  quickDoneCheckBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickResultTechActive: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryContainer,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  quickResultTechActiveText: {
+    fontFamily: F.numberBold,
+    fontSize: 11.5,
+    color: colors.onPrimaryContainer,
+    fontVariant: ['tabular-nums'],
+  },
+  quickResultPendingText: {
+    fontFamily: F.number,
+    fontSize: 14,
+    color: colors.textMuted,
+    paddingRight: 4,
+  },
+  quickBarContainer: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceContainerLow,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    gap: 8,
+  },
+  quickBarContainerNarrow: {
+    padding: 8,
+    gap: 6,
+  },
+  quickBarTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  quickBarIndicatorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  quickBarDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.primary,
+  },
+  quickBarIndicatorText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 12.5,
+    color: colors.onSurfaceVariant,
+    flexShrink: 1,
+  },
+  quickBarEditingBadge: {
+    backgroundColor: colors.primaryContainer,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  quickBarEditingBadgeText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 10.5,
+    color: colors.onPrimaryContainer,
+  },
+  quickBarTopActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickBarUncheckBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: colors.errorContainer,
+  },
+  quickBarUncheckText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 11.5,
+    color: colors.onErrorContainer,
+  },
+  quickBarCloseBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceContainerHigh,
+  },
+  quickBarControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  quickBarFieldCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  quickBarFieldLabel: {
+    fontFamily: F.bodyMedium,
+    fontSize: 11,
+    color: colors.onSurfaceVariant,
+    paddingLeft: 2,
+  },
+  quickBarInput: {
+    width: '100%',
+    height: 44,
+    backgroundColor: colors.surfaceContainerHighest,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    borderRadius: 10,
+    textAlign: 'center',
+    fontSize: 15,
+    fontFamily: F.numberBold,
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  quickBarActionCol: {
+    justifyContent: 'flex-end',
+  },
+  quickConfirmBtn: {
+    width: 52,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickStartTechBtn: {
+    minWidth: 108,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+  },
+  quickStartTechBtnText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.onPrimary,
   },
 });

@@ -6,6 +6,7 @@ import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';
  * default_increment: real (padrão 2.5)
  * auto_rest_timer: boolean (1 ou 0)
  * rest_alert: 'vibrate' | 'sound' | 'both' | 'none'
+ * workout_log_mode: 'table' | 'quick'
  * onboarded: boolean
  */
 export const settings = sqliteTable('settings', {
@@ -16,6 +17,7 @@ export const settings = sqliteTable('settings', {
   defaultRestS: integer('default_rest_s').notNull().default(90),
   autoRestTimer: integer('auto_rest_timer', { mode: 'boolean' }).notNull().default(true),
   restAlert: text('rest_alert').notNull().default('vibrate'),
+  workoutLogMode: text('workout_log_mode').notNull().default('table'),
   onboarded: integer('onboarded', { mode: 'boolean' }).notNull().default(false),
 });
 

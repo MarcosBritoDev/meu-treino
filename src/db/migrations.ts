@@ -259,4 +259,11 @@ export const migrations: Migration[] = [
       `ALTER TABLE sets ADD COLUMN sub_reps TEXT NULL;`,
     ],
   },
+  {
+    version: 10,
+    name: 'add_workout_log_mode_to_settings',
+    sql: [
+      `ALTER TABLE settings ADD COLUMN workout_log_mode TEXT NOT NULL DEFAULT 'table';`,
+    ],
+  },
 ];

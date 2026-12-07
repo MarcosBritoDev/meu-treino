@@ -22,7 +22,7 @@ import {
   TextField,
   triggerHaptic,
 } from '../ui';
-import { useSettingsStore } from '../store/useSettingsStore';
+import { useSettingsStore, WorkoutLogMode } from '../store/useSettingsStore';
 import {
   Zap,
   FolderArchive,
@@ -50,6 +50,8 @@ export const SettingsScreen: React.FC = () => {
     setAutoRestTimer,
     restAlert,
     setRestAlert,
+    workoutLogMode,
+    setWorkoutLogMode,
     resetOnboarding,
   } = useSettingsStore();
 
@@ -83,6 +85,12 @@ export const SettingsScreen: React.FC = () => {
     if (newUnit === 'lb' && defaultIncrement < 1) {
       setDefaultIncrement(1.0);
     }
+  };
+
+  const handleLogModeChange = (newMode: WorkoutLogMode) => {
+    if (newMode === workoutLogMode) return;
+    triggerHaptic('selection');
+    setWorkoutLogMode(newMode);
   };
 
   const handleResetCalibration = async () => {
@@ -253,6 +261,30 @@ export const SettingsScreen: React.FC = () => {
                 onValueChange={handleToggleAlert}
                 trackColor={{ false: colors.surfaceContainerHighest, true: colors.primary }}
                 thumbColor={colors.onPrimary}
+              />
+            </View>
+
+            <View style={styles.divider} />
+
+            {/* Linha 5: Modo de registro de treino */}
+            <View style={styles.settingRow}>
+              <View style={styles.settingInfo}>
+                <Text variant="bodyLarge" style={styles.rowTitle}>
+                  Modo de registro de treino
+                </Text>
+                <Text variant="bodySmall" color="secondary">
+                  Tabela exibe todas as linhas editáveis; Rápido foca na série ativa.
+                </Text>
+              </View>
+
+              <SegmentedControl
+                options={[
+                  { label: 'Tabela', value: 'table' },
+                  { label: 'Rápido', value: 'quick' },
+                ]}
+                value={workoutLogMode}
+                onChange={(val) => handleLogModeChange(val as WorkoutLogMode)}
+                style={styles.logModeControl}
               />
             </View>
           </Card>
@@ -565,6 +597,9 @@ const styles = StyleSheet.create({
   },
   unitControl: {
     minWidth: 100,
+  },
+  logModeControl: {
+    minWidth: 136,
   },
   divider: {
     height: 1,

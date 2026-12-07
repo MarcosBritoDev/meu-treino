@@ -52,6 +52,7 @@ export interface ExerciseCardProps {
     supersetType?: SupersetType | null;
   };
   mode?: 'preview' | 'active';
+  logMode?: 'table' | 'quick';
   unit?: Unit;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
@@ -74,6 +75,7 @@ export interface ExerciseCardProps {
   onToggleComplete?: (exerciseId: string, set: SetVM) => void;
   onToggleAllComplete?: (exerciseId: string) => void;
   onActiveChange?: (exerciseId: string, setId: string, field: string, value: any) => void;
+  onQuickConfirmSet?: (exerciseId: string, setId: string, weightText: string, repsText: string) => void;
   onUpdateSubReps?: (exerciseId: string, setId: string, subReps: number[], isCompleteAll: boolean) => void;
   activeDockSetId?: string | null;
   onOpenTechniqueDock?: (exerciseId: string, setId: string) => void;
@@ -94,6 +96,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   index,
   exercise,
   mode = 'preview',
+  logMode = 'table',
   unit = 'kg',
   canMoveUp = false,
   canMoveDown = false,
@@ -115,6 +118,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   onToggleComplete,
   onToggleAllComplete,
   onActiveChange,
+  onQuickConfirmSet,
   onUpdateSubReps,
   activeDockSetId,
   onOpenTechniqueDock,
@@ -352,6 +356,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           {/* CORPO: SetTable */}
           <SetTable
             mode={mode}
+            logMode={logMode}
             sets={exercise.sets || []}
             unit={unit}
             previous={(exercise.sets || []).map((s: any) => s.previous ?? null)}
@@ -365,6 +370,12 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             onToggleAllComplete={() => onToggleAllComplete?.(exercise.id)}
             onFocusInput={(setId, node) => onFocusSetInput?.(exercise.id, setId, node)}
             onActiveChange={(setId, field, val) => onActiveChange?.(exercise.id, setId, field, val)}
+            onQuickConfirmSet={
+              onQuickConfirmSet
+                ? (setId, weightText, repsText) =>
+                    onQuickConfirmSet(exercise.id, setId, weightText, repsText)
+                : undefined
+            }
             onUpdateSubReps={(setId, subReps, isCompleteAll) =>
               onUpdateSubReps?.(exercise.id, setId, subReps, isCompleteAll)
             }
