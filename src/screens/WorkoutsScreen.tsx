@@ -7,7 +7,7 @@ import {
   Modal,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   Plus,
@@ -25,11 +25,12 @@ import {
   Lightbulb,
   Sparkles,
   ArrowRight,
+  Share2,
+  Download,
 } from 'lucide-react-native';
-import { RootStackParamList } from '../navigation/types';
+import { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { colors, radii, spacing, typography } from '../theme';
 import {
-  ScreenHeader,
   Text,
   Button,
   ConfirmModal,
@@ -40,6 +41,12 @@ import {
   EmptyWorkoutsIllustration,
   triggerHaptic,
 } from '../ui';
+import { ExportTransferSheet } from '../ui/ExportTransferSheet';
+import {
+  buildProgramExportPayload,
+  copyPayloadToClipboard,
+  sharePayloadAsFile,
+} from '../domain/transfer/exportWorkout';
 import {
   getWorkoutGroupsSummary,
   setActiveGroup,
@@ -75,6 +82,7 @@ const formatCount = (value: number): string =>
 
 export const WorkoutsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
+  const route = useRoute<RouteProp<MainTabParamList, 'Treinos'>>();
   const insets = useSafeAreaInsets();
 
   const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
@@ -124,6 +132,26 @@ export const WorkoutsScreen: React.FC = () => {
   // Toast
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+
+  useEffect(() => {
+    const importedCount = route.params?.importedCount;
+    if (typeof importedCount === 'number' && importedCount > 0) {
+      setToastMessage(
+        importedCount === 1
+          ? 'Treino importado com sucesso'
+          : `${importedCount} treinos importados com sucesso`
+      );
+      setToastVisible(true);
+      navigation.setParams({ importedCount: undefined } as never);
+    }
+  }, [route.params?.importedCount, navigation]);
+
+  // Exportação de programa
+  const [exportSheetVisible, setExportSheetVisible] = useState(false);
+  const [exportProgramTarget, setExportProgramTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
 
   // Carrega os dados reais do SQLite (ou fixture dev-only do Break UI)
   const loadData = useCallback(() => {
@@ -624,51 +652,68 @@ export const WorkoutsScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      {/* Cabeçalho "Meus treinos" com botão pílula "+ Novo grupo" e engrenagem */}
-      <ScreenHeader
-        title="Meus treinos"
-        style={styles.headerContainer}
-        rightAction={
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={() => {
-                triggerHaptic('light');
-                setNewGroupModalVisible(true);
-              }}
-              style={({ pressed }) => [
-                styles.newGroupPill,
-                pressed && styles.newGroupPillPressed,
-              ]}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Criar novo grupo de treino"
-              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-            >
-              <Plus size={15} color={colors.primary} strokeWidth={2.4} />
-              <Text variant="labelSmall" style={styles.newGroupPillText}>
-                Novo grupo
-              </Text>
-            </Pressable>
+      {/* Cabeçalho "Meus treinos" em 1 linha sem truncar o título */}
+      <View style={styles.headerRow}>
+        <Text variant="displayMedium" numberOfLines={1} style={styles.headerTitle}>
+          Meus treinos
+        </Text>
 
-            <Pressable
-              onPress={() => {
-                triggerHaptic('light');
-                navigation.navigate('Ajustes');
-              }}
-              style={({ pressed }) => [
-                styles.iconButton,
-                pressed && styles.iconButtonPressed,
-              ]}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Ajustes"
-              hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-            >
-              <Settings size={22} color={colors.onSurfaceVariant} strokeWidth={1.75} />
-            </Pressable>
-          </View>
-        }
-      />
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              navigation.navigate('ImportWorkout');
+            }}
+            style={({ pressed }) => [
+              styles.tonalIconButton,
+              pressed && styles.tonalButtonPressed,
+            ]}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Importar treino"
+            hitSlop={4}
+          >
+            <Download size={19} color={colors.primary} strokeWidth={2.1} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              setNewGroupModalVisible(true);
+            }}
+            style={({ pressed }) => [
+              styles.newGroupPill,
+              pressed && styles.tonalButtonPressed,
+            ]}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Criar novo grupo de treino"
+            hitSlop={4}
+          >
+            <Plus size={16} color={colors.primary} strokeWidth={2.4} />
+            <Text variant="labelSmall" style={styles.newGroupPillText}>
+              Grupo
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              navigation.navigate('Ajustes');
+            }}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.iconButtonPressed,
+            ]}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Configurações"
+            hitSlop={4}
+          >
+            <Settings size={21} color={colors.onSurfaceVariant} strokeWidth={1.75} />
+          </Pressable>
+        </View>
+      </View>
 
       <ScrollView
         contentContainerStyle={[
@@ -1074,6 +1119,33 @@ export const WorkoutsScreen: React.FC = () => {
               onPress={() => {
                 triggerHaptic('light');
                 setMenuVisible(false);
+                if (selectedGroup) {
+                  setExportProgramTarget({
+                    id: selectedGroup.id,
+                    name: selectedGroup.name,
+                  });
+                  setExportSheetVisible(true);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.menuItem,
+                pressed && styles.menuItemPressed,
+              ]}
+              accessible={true}
+              accessibilityRole="button"
+            >
+              <Share2 size={18} color={colors.onSurface} strokeWidth={1.75} />
+              <Text variant="bodyMedium" style={styles.menuItemText}>
+                Exportar programa inteiro
+              </Text>
+            </Pressable>
+
+            <View style={styles.menuDivider} />
+
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setMenuVisible(false);
                 setDeleteModalVisible(true);
               }}
               style={({ pressed }) => [
@@ -1224,6 +1296,39 @@ export const WorkoutsScreen: React.FC = () => {
         onCancel={handleContinueExistingSession}
       />
 
+      <ExportTransferSheet
+        visible={exportSheetVisible}
+        title="Exportar programa"
+        subtitle={exportProgramTarget?.name}
+        onClose={() => setExportSheetVisible(false)}
+        onCopyJson={async () => {
+          if (!exportProgramTarget) return;
+          try {
+            const payload = buildProgramExportPayload(exportProgramTarget.id);
+            await copyPayloadToClipboard(payload);
+            setToastMessage('Treino copiado');
+            setToastVisible(true);
+          } catch (err) {
+            setToastMessage(
+              err instanceof Error ? err.message : 'Erro ao copiar JSON.'
+            );
+            setToastVisible(true);
+          }
+        }}
+        onShareFile={async () => {
+          if (!exportProgramTarget) return;
+          try {
+            const payload = buildProgramExportPayload(exportProgramTarget.id);
+            await sharePayloadAsFile(payload, exportProgramTarget.name);
+          } catch (err) {
+            setToastMessage(
+              err instanceof Error ? err.message : 'Erro ao compartilhar arquivo.'
+            );
+            setToastVisible(true);
+          }
+        }}
+      />
+
       {/* Toast de notificação */}
       <Toast
         visible={toastVisible}
@@ -1254,35 +1359,54 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     paddingBottom: spacing.tabBarHeight + spacing.xl,
   },
-  headerContainer: {
-    paddingHorizontal: spacing.md,
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.margin,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+    minHeight: spacing.touchTargetMin,
+    backgroundColor: colors.background,
+  },
+  headerTitle: {
+    flexShrink: 0,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: 8,
     flexShrink: 0,
+  },
+  tonalIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tonalButtonPressed: {
+    backgroundColor: colors.surfaceContainerHigh,
+    borderColor: colors.primary,
   },
   newGroupPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    minHeight: 36,
+    height: 40,
+    paddingHorizontal: 12,
     backgroundColor: colors.surfaceContainer,
     borderRadius: radii.pill,
     borderWidth: 1,
     borderColor: colors.outlineVariant,
   },
-  newGroupPillPressed: {
-    backgroundColor: colors.surfaceContainerHigh,
-    borderColor: colors.primary,
-  },
   newGroupPillText: {
     color: colors.onSurface,
     fontWeight: '600',
-    fontSize: 12,
+    fontSize: 13,
   },
   iconButton: {
     width: 40,

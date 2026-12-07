@@ -16,11 +16,18 @@ import {
   Plus,
   Pencil,
   Dumbbell,
+  Share2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { colors, radii, spacing } from '../theme';
 import { Text } from '../ui/Text';
 import { Toast } from '../ui/Toast';
+import { ExportTransferSheet } from '../ui/ExportTransferSheet';
+import {
+  buildWorkoutExportPayload,
+  copyPayloadToClipboard,
+  sharePayloadAsFile,
+} from '../domain/transfer/exportWorkout';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { ExerciseCard } from '../ui/ExerciseCard';
 import { CombinePairSheet } from '../ui/CombinePairSheet';
@@ -104,6 +111,7 @@ export const EditWorkoutScreen: React.FC = () => {
   // Toast
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [exportSheetVisible, setExportSheetVisible] = useState(false);
 
   // Carrega dados da ficha e configurações
   const loadWorkout = useCallback(() => {
@@ -799,6 +807,19 @@ export const EditWorkoutScreen: React.FC = () => {
             {data.code}{data.groupName ? ` · ${data.groupName}` : ''}
           </Text>
         </View>
+
+        <Pressable
+          onPress={() => {
+            triggerHaptic('light');
+            setExportSheetVisible(true);
+          }}
+          style={styles.backButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Exportar treino"
+        >
+          <Share2 size={20} color={colors.onSurfaceVariant} strokeWidth={1.85} />
+        </Pressable>
       </View>
 
       {/* 2. CONTEÚDO ROLÁVEL (LISTA DE EXERCÍCIOS) */}
@@ -1060,6 +1081,37 @@ export const EditWorkoutScreen: React.FC = () => {
           navigation.goBack();
         }}
         onCancel={() => setDiscardModalVisible(false)}
+      />
+
+      <ExportTransferSheet
+        visible={exportSheetVisible}
+        title="Exportar treino"
+        subtitle={name.trim() || data.name}
+        onClose={() => setExportSheetVisible(false)}
+        onCopyJson={async () => {
+          try {
+            const payload = buildWorkoutExportPayload(workoutId);
+            await copyPayloadToClipboard(payload);
+            setToastMessage('Treino copiado');
+            setToastVisible(true);
+          } catch (err) {
+            setToastMessage(
+              err instanceof Error ? err.message : 'Erro ao copiar JSON.'
+            );
+            setToastVisible(true);
+          }
+        }}
+        onShareFile={async () => {
+          try {
+            const payload = buildWorkoutExportPayload(workoutId);
+            await sharePayloadAsFile(payload, name.trim() || data.name);
+          } catch (err) {
+            setToastMessage(
+              err instanceof Error ? err.message : 'Erro ao compartilhar arquivo.'
+            );
+            setToastVisible(true);
+          }
+        }}
       />
 
       {/* FEEDBACK TOAST */}

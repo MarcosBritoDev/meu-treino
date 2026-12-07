@@ -34,7 +34,8 @@
           "fonts": []
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-sharing"
     ]
   }
 }

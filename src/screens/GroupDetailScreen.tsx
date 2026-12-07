@@ -22,6 +22,7 @@ import {
   ArrowUp,
   ArrowDown,
   Check,
+  Share2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { colors, radii, spacing, typography } from '../theme';
@@ -36,6 +37,13 @@ import {
   EditGroupSheet,
   triggerHaptic,
 } from '../ui';
+import { ExportTransferSheet } from '../ui/ExportTransferSheet';
+import {
+  buildProgramExportPayload,
+  buildWorkoutExportPayload,
+  copyPayloadToClipboard,
+  sharePayloadAsFile,
+} from '../domain/transfer/exportWorkout';
 import {
   getGroupDetail,
   setActiveGroup,
@@ -91,6 +99,14 @@ export const GroupDetailScreen: React.FC = () => {
   // Toast
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+
+  // Exportação (Treino / Programa)
+  const [exportSheetVisible, setExportSheetVisible] = useState(false);
+  const [exportTarget, setExportTarget] = useState<
+    | { kind: 'workout'; id: string; name: string }
+    | { kind: 'program'; id: string; name: string }
+    | null
+  >(null);
 
   // Carrega dados do grupo
   const loadGroup = useCallback(() => {
@@ -613,6 +629,25 @@ export const GroupDetailScreen: React.FC = () => {
               onPress={() => {
                 triggerHaptic('light');
                 setGroupMenuVisible(false);
+                setExportTarget({ kind: 'program', id: group.id, name: group.name });
+                setExportSheetVisible(true);
+              }}
+              style={styles.menuItem}
+              accessible={true}
+              accessibilityRole="button"
+            >
+              <Share2 size={18} color={colors.onSurface} strokeWidth={1.75} />
+              <Text variant="bodyMedium" style={styles.menuItemText}>
+                Exportar programa inteiro
+              </Text>
+            </Pressable>
+
+            <View style={styles.menuDivider} />
+
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setGroupMenuVisible(false);
                 setDeleteGroupModalVisible(true);
               }}
               style={styles.menuItem}
@@ -668,6 +703,31 @@ export const GroupDetailScreen: React.FC = () => {
               <Copy size={18} color={colors.onSurface} strokeWidth={1.75} />
               <Text variant="bodyMedium" style={styles.menuItemText}>
                 Duplicar treino
+              </Text>
+            </Pressable>
+
+            <View style={styles.menuDivider} />
+
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setWorkoutMenuVisible(false);
+                if (selectedWorkout) {
+                  setExportTarget({
+                    kind: 'workout',
+                    id: selectedWorkout.id,
+                    name: selectedWorkout.name,
+                  });
+                  setExportSheetVisible(true);
+                }
+              }}
+              style={styles.menuItem}
+              accessible={true}
+              accessibilityRole="button"
+            >
+              <Share2 size={18} color={colors.onSurface} strokeWidth={1.75} />
+              <Text variant="bodyMedium" style={styles.menuItemText}>
+                Exportar treino
               </Text>
             </Pressable>
 
@@ -854,6 +914,51 @@ export const GroupDetailScreen: React.FC = () => {
         isDanger={true}
         onConfirm={handleDiscardAndStartNew}
         onCancel={handleContinueExistingSession}
+      />
+
+      <ExportTransferSheet
+        visible={exportSheetVisible}
+        title={
+          exportTarget?.kind === 'program'
+            ? 'Exportar programa'
+            : 'Exportar treino'
+        }
+        subtitle={exportTarget?.name}
+        onClose={() => setExportSheetVisible(false)}
+        onCopyJson={async () => {
+          if (!exportTarget) return;
+          try {
+            const payload =
+              exportTarget.kind === 'program'
+                ? buildProgramExportPayload(exportTarget.id)
+                : buildWorkoutExportPayload(exportTarget.id);
+            await copyPayloadToClipboard(payload);
+            setToastMessage(
+              exportTarget.kind === 'program' ? 'Programa copiado' : 'Treino copiado'
+            );
+            setToastVisible(true);
+          } catch (err) {
+            setToastMessage(
+              err instanceof Error ? err.message : 'Erro ao copiar JSON.'
+            );
+            setToastVisible(true);
+          }
+        }}
+        onShareFile={async () => {
+          if (!exportTarget) return;
+          try {
+            const payload =
+              exportTarget.kind === 'program'
+                ? buildProgramExportPayload(exportTarget.id)
+                : buildWorkoutExportPayload(exportTarget.id);
+            await sharePayloadAsFile(payload, exportTarget.name);
+          } catch (err) {
+            setToastMessage(
+              err instanceof Error ? err.message : 'Erro ao compartilhar arquivo.'
+            );
+            setToastVisible(true);
+          }
+        }}
       />
 
       {/* Toast */}

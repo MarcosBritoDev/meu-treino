@@ -2,7 +2,7 @@ import { NavigatorScreenParams } from '@react-navigation/native';
 
 export type MainTabParamList = {
   Inicio: undefined;
-  Treinos: undefined;
+  Treinos: { importedCount?: number } | undefined;
   Biblioteca: undefined;
   Progresso: undefined;
 };
@@ -46,6 +46,7 @@ export type RootStackParamList = {
   ActiveSession: { sessionId: string; workoutId?: string } | undefined;
   SessionDetail: { sessionId: string };
   WorkoutSummary: { sessionId: string };
+  ImportWorkout: undefined;
 };
 
 declare global {

@@ -19,6 +19,7 @@ import { AddExercisesScreen } from '../screens/AddExercisesScreen';
 import { ActiveSessionScreen } from '../screens/ActiveSessionScreen';
 import { SessionDetailScreen } from '../screens/SessionDetailScreen';
 import { WorkoutSummaryScreen } from '../screens/WorkoutSummaryScreen';
+import { ImportWorkoutScreen } from '../ui/transfer/ImportWorkoutScreen';
 import { colors } from '../theme';
 import { useSettingsStore } from '../store/useSettingsStore';
 
@@ -138,6 +139,13 @@ export function AppNavigator() {
         options={{
           presentation: 'card',
           gestureEnabled: false,
+        }}
+      />
+      <Stack.Screen
+        name="ImportWorkout"
+        component={ImportWorkoutScreen}
+        options={{
+          presentation: 'modal',
         }}
       />
     </Stack.Navigator>
