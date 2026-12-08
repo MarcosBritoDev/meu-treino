@@ -93,147 +93,164 @@ export interface ThemeDefinition {
 }
 
 // ---------------------------------------------------------------------------
-// Warm Dark (Calm Warm Dark — baixo cansaço visual, sem halation)
+// Dark (OKLCH Neutral Slate — hue 250, convertido para sRGB hex para React Native)
+//
+// Tokens de referência:
+// --bg-dark: oklch(0.10 0.008 250)      -> #020305
+// --bg: oklch(0.14 0.008 250)           -> #07090C
+// --bg-light: oklch(0.18 0.008 250)     -> #0F1215
+// --text: oklch(0.95 0.005 250)         -> #ECEFF2
+// --text-muted: oklch(0.65 0.008 250)   -> #8C9094
+// --highlight: oklch(0.32 0.008 250)    -> #303337
+// --border: oklch(0.25 0.008 250)       -> #1F2225
+// --border-muted: oklch(0.20 0.008 250) -> #13161A
+// --primary: oklch(0.70 0.10 250)       -> #6DA3DA
+// --secondary: oklch(0.50 0.015 250)    -> #5D646C
+// --danger: oklch(0.65 0.12 25)         -> #CE7069
+// --warning: oklch(0.75 0.10 85)        -> #CBA960
+// --success: oklch(0.68 0.10 155)       -> #62AB7D
+// --info: oklch(0.70 0.10 245)          -> #67A5D9
 // ---------------------------------------------------------------------------
 
 export const darkColors: ThemeColors = {
   // Fundos & Superfícies
-  background: '#1C1A18',             // Grafite quente suave, nunca preto puro
-  surfaceDim: '#171513',
-  surfaceBright: '#3B3631',
-  surfaceContainerLowest: '#151311',
-  surfaceContainerLow: '#211E1C',
-  surfaceContainer: '#25221F',        // Cartão nível 1
-  surfaceContainerHigh: '#2E2A26',    // Cartão nível 2 / botão secundário
-  surfaceContainerHighest: '#38332E', // Campos de texto / inputs
+  background: '#07090C',              // --bg: oklch(0.14 0.008 250)
+  surfaceDim: '#040608',              // oklch(0.12 0.008 250)
+  surfaceBright: '#303337',           // --highlight: oklch(0.32 0.008 250)
+  surfaceContainerLowest: '#020305',  // --bg-dark: oklch(0.10 0.008 250)
+  surfaceContainerLow: '#0B0E11',     // oklch(0.16 0.008 250)
+  surfaceContainer: '#0F1215',        // --bg-light: oklch(0.18 0.008 250) — Cartão nível 1
+  surfaceContainerHigh: '#181B1E',    // oklch(0.22 0.008 250) — Cartão nível 2 / botão secundário
+  surfaceContainerHighest: '#1F2225', // --border: oklch(0.25 0.008 250) — Campos de texto / inputs
 
-  // Textos (zona anti-halation: ~12-13.3:1 no primário, AAA no secundário, AA no mudo)
-  onSurface: '#E7E0D8',               // Texto primário (~13.3:1 sobre #1C1A18)
-  onSurfaceVariant: '#B3A99F',        // Texto secundário (~7.5:1 sobre #1C1A18)
-  textMuted: '#948B82',               // Texto mudo / placeholders (~5.2:1 no fundo, ~4.7:1 em cartões)
+  // Textos
+  onSurface: '#ECEFF2',               // --text: oklch(0.95 0.005 250)
+  onSurfaceVariant: '#B4B8BC',        // oklch(0.78 0.008 250)
+  textMuted: '#8C9094',               // --text-muted: oklch(0.65 0.008 250)
 
   // Bordas & Divisores
-  outline: '#7C736B',
-  outlineVariant: '#38332E',          // Borda sutil de 1px
+  outline: '#5D646C',                 // --secondary: oklch(0.50 0.015 250) (~3.3:1 sobre --bg)
+  outlineVariant: '#13161A',          // --border-muted: oklch(0.20 0.008 250)
 
-  // Primária (Coral acetinado — sem vibração sRGB em fundo escuro)
-  primary: '#EE8568',                 // Ações primárias, aba ativa, chips selecionados
-  onPrimary: '#1C1A18',               // Texto escuro sobre coral (~6.8:1)
-  primaryContainer: '#33241F',        // Tint coral ambiente (timer de descanso, destaques)
-  onPrimaryContainer: '#F4B8A6',
-  accentPressed: '#DC7256',           // Estado pressionado da primária
-  primaryText: '#EE8568',             // ~6.8:1 sobre #1C1A18
+  // Primária
+  primary: '#6DA3DA',                 // --primary: oklch(0.70 0.10 250)
+  onPrimary: '#07090C',               // --bg (~7.5:1 sobre --primary)
+  primaryContainer: '#0D2034',        // oklch(0.24 0.045 250)
+  onPrimaryContainer: '#B4D5F8',      // oklch(0.86 0.06 250)
+  accentPressed: '#558AC0',           // oklch(0.62 0.10 250)
+  primaryText: '#6DA3DA',             // --primary (~7.5:1 sobre --bg)
 
-  // Âmbar (EXCLUSIVO para Personal Record / Recorde pessoal e troféu)
-  pr: '#E8BC72',
-  onPr: '#1C1A18',
-  prContainer: '#332A19',
-  onPrContainer: '#F2D29B',
-  prText: '#E8BC72',
+  // Âmbar / Warning (Personal Record / Recorde pessoal e troféu)
+  pr: '#CBA960',                      // --warning: oklch(0.75 0.10 85)
+  onPr: '#07090C',
+  prContainer: '#2B2005',             // oklch(0.25 0.045 85)
+  onPrContainer: '#EDD5A3',           // oklch(0.88 0.07 85)
+  prText: '#CBA960',
 
-  // Técnica secundária (Muscle-Round — rosa-ameixa quente, distinto do âmbar de PR)
-  techniquePlum: '#D8A3C0',
-  techniquePlumContainer: '#31222B',
-  onTechniquePlumContainer: '#EBC4DA',
+  // Técnica secundária (Muscle-Round — --info)
+  techniquePlum: '#67A5D9',           // --info: oklch(0.70 0.10 245)
+  techniquePlumContainer: '#0A2133',  // oklch(0.24 0.045 245)
+  onTechniquePlumContainer: '#B1D6F6',// oklch(0.86 0.06 245)
 
   // Superfícies de estado ativo e desabilitado
-  surfaceContainerActive: '#37312B',
-  surfaceDisabled: '#2B2724',
-  onSurfaceDisabled: '#787068',
+  surfaceContainerActive: '#20252A',  // oklch(0.26 0.012 250)
+  surfaceDisabled: '#13161A',         // --border-muted: oklch(0.20 0.008 250)
+  onSurfaceDisabled: '#5D646C',       // --secondary: oklch(0.50 0.015 250)
 
   // Status
-  success: '#7EC090',                 // Verde suave harmonizado
-  onSuccess: '#1C1A18',
-  successContainer: '#1E2B22',        // Tint verde ambiente para blocos concluídos
-  onSuccessContainer: '#A9D9B6',
-  successText: '#7EC090',
-  error: '#E66E76',                   // Carmesim-rosado suave (distinto do coral primário)
-  onError: '#1C1A18',
-  errorContainer: '#3A2224',
-  onErrorContainer: '#F2B6BA',
+  success: '#62AB7D',                 // --success: oklch(0.68 0.10 155)
+  onSuccess: '#07090C',
+  successContainer: '#0B2516',        // oklch(0.24 0.045 155)
+  onSuccessContainer: '#B3DDC0',      // oklch(0.86 0.06 155)
+  successText: '#62AB7D',
+  error: '#CE7069',                   // --danger: oklch(0.65 0.12 25)
+  onError: '#07090C',
+  errorContainer: '#331513',          // oklch(0.24 0.05 25)
+  onErrorContainer: '#FCC0BA',        // oklch(0.86 0.07 25)
 
-  // Sobreposição (Modais e BottomSheets — base #151311, sem preto puro)
-  overlay: 'rgba(21, 19, 17, 0.70)',
+  // Sobreposição (Modais e BottomSheets — base --bg-dark #020305)
+  overlay: 'rgba(2, 3, 5, 0.70)',
   transparent: 'transparent',
 };
 
 // ---------------------------------------------------------------------------
-// Warm Light — creme/areia quente, sem branco puro
+// Light (OKLCH Neutral Slate — hue 250, convertido para sRGB hex para React Native)
 //
-// Contraste (WCAG 2.1) calculado sobre background #F7F3EE:
-// - onSurface #2A231E ........ ~14.0:1 (AAA)
-// - onSurfaceVariant #564D44 . ~7.5:1 (AAA)
-// - textMuted #6B6056 ........ ~5.5:1 (AA; ~4.5:1 em surfaceContainerHighest)
-// - outline #8C8178 .......... ~3.4:1 (AA componentes não-texto)
-// - primaryText #B4452B ...... ~5.0:1 (AA)
-// - prText #8A5A00 ........... ~5.4:1 (AA)
-// - successText #266A3A ...... ~5.9:1 (AA; ~5.5:1 sobre successContainer)
-// - error #C23B3B ............ ~4.8:1 (AA)
-//
-// Os acentos de marca (#FF7A59, #FFC46B, #7BC98F) são mantidos como
-// preenchimento; o texto sobre eles usa tinta escura #1A1715 (~7:1).
-// Para coral/âmbar/verde como TEXTO sobre superfície clara, use as
-// variantes `*Text`, pois os acentos puros ficam abaixo de 3:1 no creme.
+// Tokens de referência:
+// --bg-dark: oklch(0.90 0.008 250)      -> #DADEE3
+// --bg: oklch(0.96 0.008 250)           -> #EEF2F7
+// --bg-light: oklch(1.00 0 0)           -> #FFFFFF
+// --text: oklch(0.18 0.008 250)         -> #0F1215
+// --text-muted: oklch(0.48 0.008 250)   -> #5A5E62
+// --highlight: oklch(1.00 0 0)          -> #FFFFFF
+// --border: oklch(0.84 0.008 250)       -> #C7CBD0
+// --border-muted: oklch(0.90 0.008 250) -> #DADEE3
+// --primary: oklch(0.52 0.12 250)       -> #286CAB
+// --secondary: oklch(0.55 0.015 250)    -> #6B727A
+// --danger: oklch(0.55 0.14 25)         -> #B54A46
+// --warning: oklch(0.62 0.12 85)        -> #A77F19
+// --success: oklch(0.52 0.11 155)       -> #267B4C
+// --info: oklch(0.55 0.11 245)          -> #3077AD (ajustado para #2971A7 em texto AA)
 // ---------------------------------------------------------------------------
 
 export const lightColors: ThemeColors = {
-  // Fundos & Superfícies (escada monotônica de elevação quente)
-  background: '#F7F3EE',              // Creme/areia quente, nunca branco puro
-  surfaceDim: '#EDE6DE',
-  surfaceBright: '#FCFAF7',
-  surfaceContainerLowest: '#FCF9F5',
-  surfaceContainerLow: '#F9F5F0',
-  surfaceContainer: '#F4EEE7',        // Cartão nível 1
-  surfaceContainerHigh: '#EDE5DC',    // Cartão nível 2 / botão secundário
-  surfaceContainerHighest: '#E5DCD1', // Campos de texto / inputs
+  // Fundos & Superfícies
+  background: '#EEF2F7',              // --bg: oklch(0.96 0.008 250)
+  surfaceDim: '#DADEE3',              // --bg-dark: oklch(0.90 0.008 250)
+  surfaceBright: '#FFFFFF',           // --highlight: oklch(1.00 0 0)
+  surfaceContainerLowest: '#FFFFFF',  // --bg-light: oklch(1.00 0 0)
+  surfaceContainerLow: '#F6F9FC',     // oklch(0.98 0.005 250)
+  surfaceContainer: '#FFFFFF',        // --bg-light: oklch(1.00 0 0) — Cartão nível 1
+  surfaceContainerHigh: '#E4E8ED',    // oklch(0.93 0.008 250) — Cartão nível 2 / botão secundário
+  surfaceContainerHighest: '#DADEE3', // --bg-dark: oklch(0.90 0.008 250) — Campos de texto / inputs
 
   // Textos
-  onSurface: '#2A231E',
-  onSurfaceVariant: '#564D44',
-  textMuted: '#6B6056',
+  onSurface: '#0F1215',               // --text: oklch(0.18 0.008 250)
+  onSurfaceVariant: '#3A3D41',        // oklch(0.36 0.008 250)
+  textMuted: '#5A5E62',               // --text-muted: oklch(0.48 0.008 250)
 
   // Bordas & Divisores
-  outline: '#8C8178',
-  outlineVariant: '#E2D9CF',
+  outline: '#6B727A',                 // --secondary: oklch(0.55 0.015 250) (~4.3:1 sobre --bg)
+  outlineVariant: '#C7CBD0',          // --border: oklch(0.84 0.008 250)
 
-  // Primária (Coral quente)
-  primary: '#FF7A59',
-  onPrimary: '#1A1715',               // ~7:1 sobre coral
-  primaryContainer: '#FFE3D9',
-  onPrimaryContainer: '#8A2E17',      // ~7:1 sobre #FFE3D9
-  accentPressed: '#E8654A',
-  primaryText: '#B4452B',
+  // Primária
+  primary: '#286CAB',                 // --primary: oklch(0.52 0.12 250)
+  onPrimary: '#FFFFFF',               // --bg-light (~5.5:1 sobre --primary)
+  primaryContainer: '#D4E7FC',        // oklch(0.92 0.035 250)
+  onPrimaryContainer: '#003969',      // oklch(0.34 0.10 250)
+  accentPressed: '#0E5794',           // oklch(0.45 0.12 250)
+  primaryText: '#286CAB',             // --primary (~4.9:1 sobre --bg)
 
-  // Âmbar (EXCLUSIVO para PR)
-  pr: '#FFC46B',
-  onPr: '#1A1715',
-  prContainer: '#FCEBC8',
-  onPrContainer: '#6B4400',
-  prText: '#8A5A00',
+  // Âmbar / Warning (Personal Record)
+  pr: '#A77F19',                      // --warning: oklch(0.62 0.12 85)
+  onPr: '#0F1215',                    // --text (~5.1:1 sobre --warning)
+  prContainer: '#F4E6CA',             // oklch(0.93 0.04 85)
+  onPrContainer: '#583D00',           // oklch(0.38 0.09 85)
+  prText: '#7D5E07',                  // oklch(0.50 0.10 85) (~5.4:1 sobre --bg)
 
-  // Técnica secundária (Muscle-Round)
-  techniquePlum: '#9C4A7A',           // ~5.2:1 sobre o fundo
-  techniquePlumContainer: '#F5DEEA',
-  onTechniquePlumContainer: '#6E2D54',
+  // Técnica secundária (Muscle-Round — --info ajustado para WCAG AA sobre --bg)
+  techniquePlum: '#2971A7',           // oklch(0.53 0.11 245) (~4.65:1 sobre --bg)
+  techniquePlumContainer: '#D2E8FB',  // oklch(0.92 0.035 245)
+  onTechniquePlumContainer: '#003E66',// oklch(0.35 0.09 245)
 
   // Superfícies de estado ativo e desabilitado
-  surfaceContainerActive: '#F4E9E0',
-  surfaceDisabled: '#E5DCD1',
-  onSurfaceDisabled: '#8C8178',
+  surfaceContainerActive: '#DFE5EC',  // oklch(0.92 0.012 250)
+  surfaceDisabled: '#DADEE3',         // --border-muted: oklch(0.90 0.008 250)
+  onSurfaceDisabled: '#6B727A',       // --secondary: oklch(0.55 0.015 250)
 
   // Status
-  success: '#7BC98F',
-  onSuccess: '#1A1715',
-  successContainer: '#DDF0E1',
-  onSuccessContainer: '#1D552E',
-  successText: '#266A3A',
-  error: '#C23B3B',
-  onError: '#FFF8F3',
-  errorContainer: '#FBE0DE',
-  onErrorContainer: '#8C2323',
+  success: '#267B4C',                 // --success: oklch(0.52 0.11 155)
+  onSuccess: '#FFFFFF',               // ~5.2:1 sobre --success
+  successContainer: '#E4F5E9',        // oklch(0.955 0.025 155)
+  onSuccessContainer: '#004522',      // oklch(0.34 0.09 155)
+  successText: '#267B4C',             // --success (~4.65:1 sobre --bg, ~4.61:1 sobre successContainer)
+  error: '#B54A46',                   // --danger: oklch(0.55 0.14 25)
+  onError: '#FFFFFF',                 // ~5.2:1 sobre --danger
+  errorContainer: '#FFDFDC',          // oklch(0.93 0.035 25)
+  onErrorContainer: '#751F1F',        // oklch(0.38 0.12 25)
 
-  // Sobreposição (overlay quente, mais leve que no escuro)
-  overlay: 'rgba(42, 35, 30, 0.45)',
+  // Sobreposição (base --text #0F1215)
+  overlay: 'rgba(15, 18, 21, 0.45)',
   transparent: 'transparent',
 };
 

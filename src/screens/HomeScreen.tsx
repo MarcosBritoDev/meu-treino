@@ -37,6 +37,13 @@ import {
   createWorkoutFromPopularTemplate,
 } from '../db/workouts';
 import { getExpoDb } from '../db/client';
+import {
+  BreakUIToggle,
+  getInitialDevFixtureMode,
+  persistDevFixtureMode,
+} from '../dev/BreakUIToggle';
+import type { DevFixtureMode } from '../dev/activeSessionFixtures';
+import { getHomeFixture } from '../dev/homeFixtures';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -46,22 +53,35 @@ export const HomeScreen: React.FC = () => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
 
+  const [devFixtureMode, setDevFixtureMode] = useState<DevFixtureMode>(() =>
+    getInitialDevFixtureMode('live')
+  );
   const [data, setData] = useState<HomeScreenData | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [discardModalVisible, setDiscardModalVisible] = useState(false);
 
+  const handleChangeDevFixture = useCallback((next: DevFixtureMode) => {
+    setDevFixtureMode(next);
+    persistDevFixtureMode(next);
+  }, []);
+
   // Recarrega os dados da tela sempre que ganha foco (ao voltar de outra tela)
   const loadData = useCallback(() => {
     try {
-      const homeData = getHomeScreenData();
+      const homeData =
+        __DEV__ && devFixtureMode !== 'live'
+          ? getHomeFixture(devFixtureMode)
+          : getHomeScreenData();
       setData(homeData);
       if (homeData.activeSession) {
         setElapsedSeconds(homeData.activeSession.elapsedSeconds);
+      } else {
+        setElapsedSeconds(0);
       }
     } catch (err) {
       console.warn('Erro ao carregar dados do Início:', err);
     }
-  }, []);
+  }, [devFixtureMode]);
 
   useFocusEffect(
     useCallback(() => {
@@ -703,6 +723,15 @@ export const HomeScreen: React.FC = () => {
         onConfirm={handleConfirmDiscardSession}
         onCancel={() => setDiscardModalVisible(false)}
       />
+
+      {__DEV__ && (
+        <BreakUIToggle
+          value={devFixtureMode}
+          onChange={handleChangeDevFixture}
+          includeLive={true}
+          bottomOffset={Math.max(insets.bottom, 6) + 4}
+        />
+      )}
     </SafeAreaView>
   );
 };

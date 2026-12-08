@@ -267,6 +267,21 @@ export const ActiveSessionScreen: React.FC = () => {
   const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasHydratedProgressRef = useRef(false);
   const pendingInitialProgressSnapRef = useRef(false);
+  const setToggleSeqRef = useRef<Map<string, number>>(new Map());
+  const scheduleDeferredDb = useCallback((task: () => void) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        task();
+      });
+    } else {
+      setTimeout(task, 0);
+    }
+  }, []);
+  const nextSetToggleSeq = useCallback((setId: string) => {
+    const next = (setToggleSeqRef.current.get(setId) ?? 0) + 1;
+    setToggleSeqRef.current.set(setId, next);
+    return next;
+  }, []);
 
   const setActiveTechniqueSetId = useCallback(
     (
@@ -883,16 +898,11 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // 4. ATUALIZAÇÃO E CONCLUSÃO DE SÉRIES
   const handleToggleSetCheck = (exercise: ActiveExerciseItem, setItem: SetItem) => {
-    const rawDb = getSessionDb();
+    const seq = nextSetToggleSeq(setItem.id);
     const isAlreadyCompleted = setItem.completedAt !== null;
 
     if (isAlreadyCompleted) {
       // Desmarca a série (haptic leve disparado no toque em SetTable)
-      rawDb.runSync(
-        `UPDATE sets SET completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
-        [setItem.id]
-      );
-
       if (restActive && restTriggeredBySetId === setItem.id) {
         setRestActive(false);
         setRestRemaining(0);
@@ -920,28 +930,19 @@ export const ActiveSessionScreen: React.FC = () => {
             : ex
         )
       );
-    } else {
-      // Conclui a série imediatamente (sem RPE realizado)
-      const completedTime = Date.now();
-      const { isPrWeight: isPrW, isPrVolume: isPrV } = evaluateSetPR(
-        rawDb,
-        exercise.exerciseId,
-        setItem,
-        setItem.weight,
-        setItem.reps
-      );
 
-      rawDb.runSync(
-        `UPDATE sets 
-         SET completed_at = ?, is_pr_weight = ?, is_pr_volume = ?
-         WHERE id = ?`,
-        [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setItem.id]
-      );
+      scheduleDeferredDb(() => {
+        if (setToggleSeqRef.current.get(setItem.id) !== seq) return;
+        getSessionDb().runSync(
+          `UPDATE sets SET completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
+          [setItem.id]
+        );
+      });
+    } else {
+      // Conclui a série imediatamente (sem RPE realizado) — commit otimista antes de SQLite/PR
+      const completedTime = Date.now();
 
       // Haptic de confirmação ('success') já disparado sincronamente no toque em SetTable
-      const hasPR = isPrW || isPrV;
-      const prSummary = `Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`;
-
       setExercises((prev) =>
         prev.map((ex) =>
           ex.id === exercise.id
@@ -952,8 +953,8 @@ export const ActiveSessionScreen: React.FC = () => {
                     ? {
                         ...s,
                         completedAt: completedTime,
-                        isPrWeight: isPrW,
-                        isPrVolume: isPrV,
+                        isPrWeight: false,
+                        isPrVolume: false,
                       }
                     : s
                 ),
@@ -968,22 +969,20 @@ export const ActiveSessionScreen: React.FC = () => {
         currentIdx >= 0 && currentIdx < exercise.sets.length - 1
           ? exercise.sets[currentIdx + 1]
           : null;
+      const isNextDrop = Boolean(nextSet && nextSet.type === 'drop');
+      let pairSkip: ReturnType<typeof shouldSkipRestForPair> | null = null;
 
-      if (nextSet && nextSet.type === 'drop') {
+      if (isNextDrop) {
         // Se a próxima série for drop: NÃO inicia o cronômetro, zera descanso ativo e exibe toast único
         setRestActive(false);
         setRestRemaining(0);
         setRestTotalSeconds(0);
-        setToastMessage(
-          hasPR
-            ? 'Novo recorde! Sem descanso — reduza a carga para o Drop'
-            : 'Sem descanso! Reduza a carga para o Drop'
-        );
+        setToastMessage('Sem descanso! Reduza a carga para o Drop');
         setToastVisible(true);
       } else {
         // Verifica se faz parte de um par Bi-set ou SuperSet e se deve pular o descanso
         const currentExIdx = exercises.findIndex((e) => e.id === exercise.id);
-        const pairSkip = shouldSkipRestForPair(
+        pairSkip = shouldSkipRestForPair(
           exercises.map((e) => ({
             id: e.id,
             name: e.name,
@@ -1000,11 +999,7 @@ export const ActiveSessionScreen: React.FC = () => {
           setRestActive(false);
           setRestRemaining(0);
           setRestTotalSeconds(0);
-          setToastMessage(
-            hasPR
-              ? `Novo recorde! Sem descanso — vá para ${pairSkip.nextExerciseName}`
-              : `Sem descanso! Vá para ${pairSkip.nextExerciseName}`
-          );
+          setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
           setToastVisible(true);
 
           // Expande o Exercício B para facilitar a transição imediata do par
@@ -1017,10 +1012,6 @@ export const ActiveSessionScreen: React.FC = () => {
             }));
           }
         } else {
-          if (hasPR) {
-            setToastMessage(prSummary);
-            setToastVisible(true);
-          }
           const restTime = setItem.restS ?? exercise.restS ?? defaultRestFor(setItem.type);
           if (autoRestTimer && restTime > 0) {
             startRestTimer(restTime, 'Descanso', 15, setItem.id);
@@ -1034,9 +1025,9 @@ export const ActiveSessionScreen: React.FC = () => {
         .every((s) => s.completedAt !== null);
 
       if (allOtherCompleted) {
-        const currentIdx = exercises.findIndex((e) => e.id === exercise.id);
-        if (currentIdx >= 0 && currentIdx < exercises.length - 1) {
-          const nextExId = exercises[currentIdx + 1].id;
+        const currentExIdx = exercises.findIndex((e) => e.id === exercise.id);
+        if (currentExIdx >= 0 && currentExIdx < exercises.length - 1) {
+          const nextExId = exercises[currentExIdx + 1].id;
           setExpandedExerciseId(nextExId);
           setExpandedMap((prev) => ({
             ...prev,
@@ -1044,6 +1035,58 @@ export const ActiveSessionScreen: React.FC = () => {
           }));
         }
       }
+
+      const prSummary = `Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`;
+
+      scheduleDeferredDb(() => {
+        if (setToggleSeqRef.current.get(setItem.id) !== seq) return;
+
+        const rawDb = getSessionDb();
+        const { isPrWeight: isPrW, isPrVolume: isPrV } = evaluateSetPR(
+          rawDb,
+          exercise.exerciseId,
+          setItem,
+          setItem.weight,
+          setItem.reps
+        );
+
+        rawDb.runSync(
+          `UPDATE sets 
+           SET completed_at = ?, is_pr_weight = ?, is_pr_volume = ?
+           WHERE id = ?`,
+          [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setItem.id]
+        );
+
+        if (isPrW || isPrV) {
+          setExercises((prev) =>
+            prev.map((ex) =>
+              ex.id === exercise.id
+                ? {
+                    ...ex,
+                    sets: ex.sets.map((s) =>
+                      s.id === setItem.id && s.completedAt === completedTime
+                        ? {
+                            ...s,
+                            isPrWeight: isPrW,
+                            isPrVolume: isPrV,
+                          }
+                        : s
+                    ),
+                  }
+                : ex
+            )
+          );
+
+          if (isNextDrop) {
+            setToastMessage('Novo recorde! Sem descanso — reduza a carga para o Drop');
+          } else if (pairSkip?.skip) {
+            setToastMessage(`Novo recorde! Sem descanso — vá para ${pairSkip.nextExerciseName}`);
+          } else {
+            setToastMessage(prSummary);
+          }
+          setToastVisible(true);
+        }
+      });
     }
   };
 
@@ -1345,9 +1388,10 @@ export const ActiveSessionScreen: React.FC = () => {
     const setItem = exercise?.sets.find((s) => s.id === setId);
     if (!exercise || !setItem) return;
 
-    const rawDb = getSessionDb();
+    const seq = nextSetToggleSeq(setId);
 
     let finalWeightKg = setItem.weight;
+    let shouldUpdateWeight = false;
     if (weightText.trim() !== '') {
       const parsedWeight = parseNumber(weightText);
       if (parsedWeight !== null) {
@@ -1356,16 +1400,38 @@ export const ActiveSessionScreen: React.FC = () => {
           2000,
           Math.max(0, Number((unit === 'kg' ? clampedDisplay : displayToKg(clampedDisplay, unit)).toFixed(2)))
         );
-        updateExerciseSetWeight(exerciseId, setId, finalWeightKg, false);
+        shouldUpdateWeight = true;
       }
     }
 
     let finalReps = setItem.reps;
+    let shouldUpdateReps = false;
     if (repsText.trim() !== '') {
       const parsedReps = parseInt(repsText, 10);
       if (!isNaN(parsedReps) && parsedReps >= 0) {
         finalReps = Math.min(9999, Math.max(0, Math.round(parsedReps)));
-        rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [finalReps, setId]);
+        shouldUpdateReps = true;
+      }
+    }
+
+    let cascadedWeightUpdates: { id: string; weight: number }[] = [];
+    if (shouldUpdateWeight) {
+      const setIdx = exercise.sets.findIndex((s) => s.id === setId);
+      if (setIdx !== -1) {
+        const updatedSets = exercise.sets.map((s) => ({ ...s }));
+        updatedSets[setIdx].weight = finalWeightKg;
+        if (updatedSets[setIdx].type === 'drop') {
+          updatedSets[setIdx].manual_weight = true;
+        }
+        const cascaded = recalculateDropCascade(
+          updatedSets,
+          setIdx,
+          exercise.defaultIncrement ?? defaultIncrement ?? 2.5
+        );
+        cascadedWeightUpdates = cascaded.slice(setIdx).map((s) => ({
+          id: s.id,
+          weight: s.weight,
+        }));
       }
     }
 
@@ -1375,73 +1441,99 @@ export const ActiveSessionScreen: React.FC = () => {
       reps: finalReps,
     };
 
+    const applyOptimisticSetUpdate = (
+      prev: ActiveExerciseItem[],
+      extraFields?: Partial<SetItem>
+    ) =>
+      prev.map((ex) => {
+        if (ex.id !== exerciseId) return ex;
+        const setIdx = ex.sets.findIndex((s) => s.id === setId);
+        if (setIdx === -1) return ex;
+
+        let nextSets = ex.sets.map((s) => ({ ...s }));
+        if (shouldUpdateWeight) {
+          nextSets[setIdx].weight = finalWeightKg;
+          if (nextSets[setIdx].type === 'drop') {
+            nextSets[setIdx].manual_weight = true;
+          }
+          nextSets = recalculateDropCascade(
+            nextSets,
+            setIdx,
+            ex.defaultIncrement ?? defaultIncrement ?? 2.5
+          );
+        }
+
+        nextSets[setIdx] = {
+          ...nextSets[setIdx],
+          reps: finalReps,
+          ...(extraFields ?? {}),
+        };
+
+        return {
+          ...ex,
+          sets: nextSets,
+        };
+      });
+
+    const persistWeightAndReps = (rawDb: ReturnType<typeof getSessionDb>) => {
+      for (const item of cascadedWeightUpdates) {
+        rawDb.runSync(`UPDATE sets SET weight = ? WHERE id = ?`, [item.weight, item.id]);
+      }
+      if (shouldUpdateReps) {
+        rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [finalReps, setId]);
+      }
+    };
+
     const wasAlreadyCompleted = setItem.completedAt !== null;
     if (wasAlreadyCompleted) {
-      const { isPrWeight: isPrW, isPrVolume: isPrV } = evaluateSetPR(
-        rawDb,
-        exercise.exerciseId,
-        updatedSetItem,
-        finalWeightKg,
-        finalReps
-      );
-      rawDb.runSync(
-        `UPDATE sets SET is_pr_weight = ?, is_pr_volume = ? WHERE id = ?`,
-        [isPrW ? 1 : 0, isPrV ? 1 : 0, setId]
-      );
-      setExercises((prev) =>
-        prev.map((ex) =>
-          ex.id === exerciseId
-            ? {
-                ...ex,
-                sets: ex.sets.map((s) =>
-                  s.id === setId
-                    ? { ...s, reps: finalReps, isPrWeight: isPrW, isPrVolume: isPrV }
-                    : s
-                ),
-              }
-            : ex
-        )
-      );
+      const existingCompletedAt = setItem.completedAt;
+      setExercises((prev) => applyOptimisticSetUpdate(prev));
+
+      scheduleDeferredDb(() => {
+        const rawDb = getSessionDb();
+        persistWeightAndReps(rawDb);
+        if (setToggleSeqRef.current.get(setId) !== seq) return;
+
+        const { isPrWeight: isPrW, isPrVolume: isPrV } = evaluateSetPR(
+          rawDb,
+          exercise.exerciseId,
+          updatedSetItem,
+          finalWeightKg,
+          finalReps
+        );
+        rawDb.runSync(
+          `UPDATE sets SET is_pr_weight = ?, is_pr_volume = ? WHERE id = ?`,
+          [isPrW ? 1 : 0, isPrV ? 1 : 0, setId]
+        );
+        setExercises((prev) =>
+          prev.map((ex) =>
+            ex.id === exerciseId
+              ? {
+                  ...ex,
+                  sets: ex.sets.map((s) =>
+                    s.id === setId && s.completedAt === existingCompletedAt
+                      ? { ...s, isPrWeight: isPrW, isPrVolume: isPrV }
+                      : s
+                  ),
+                }
+              : ex
+          )
+        );
+      });
       return;
     }
 
-    // Série pendente: conclui com os valores atualizados, calcula PR e inicia descanso
+    // Série pendente: commit otimista imediato, calcula PR e persiste no próximo frame
     const completedTime = Date.now();
-    const { isPrWeight: isPrW, isPrVolume: isPrV } = evaluateSetPR(
-      rawDb,
-      exercise.exerciseId,
-      updatedSetItem,
-      finalWeightKg,
-      finalReps
-    );
-
-    rawDb.runSync(
-      `UPDATE sets SET completed_at = ?, is_pr_weight = ?, is_pr_volume = ? WHERE id = ?`,
-      [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setId]
-    );
-
-    const hasPR = isPrW || isPrV;
-    const prSummary = `Novo recorde: ${formatWeight(finalWeightKg, unit)} ${unit} × ${finalReps}`;
 
     setExercises((prev) =>
-      prev.map((ex) =>
-        ex.id === exerciseId
-          ? {
-              ...ex,
-              sets: ex.sets.map((s) =>
-                s.id === setId
-                  ? {
-                      ...s,
-                      reps: finalReps,
-                      completedAt: completedTime,
-                      isPrWeight: isPrW,
-                      isPrVolume: isPrV,
-                    }
-                  : s
-              ),
-            }
-          : ex
-      )
+      applyOptimisticSetUpdate(prev, {
+        weight: finalWeightKg,
+        reps: finalReps,
+        completedAt: completedTime,
+        isPrWeight: false,
+        isPrVolume: false,
+      })
     );
 
     const currentIdx = exercise.sets.findIndex((s) => s.id === setId);
@@ -1449,20 +1541,18 @@ export const ActiveSessionScreen: React.FC = () => {
       currentIdx >= 0 && currentIdx < exercise.sets.length - 1
         ? exercise.sets[currentIdx + 1]
         : null;
+    const isNextDrop = Boolean(nextSet && nextSet.type === 'drop');
+    let pairSkip: ReturnType<typeof shouldSkipRestForPair> | null = null;
 
-    if (nextSet && nextSet.type === 'drop') {
+    if (isNextDrop) {
       setRestActive(false);
       setRestRemaining(0);
       setRestTotalSeconds(0);
-      setToastMessage(
-        hasPR
-          ? 'Novo recorde! Sem descanso — reduza a carga para o Drop'
-          : 'Sem descanso! Reduza a carga para o Drop'
-      );
+      setToastMessage('Sem descanso! Reduza a carga para o Drop');
       setToastVisible(true);
     } else {
       const currentExIdx = exercises.findIndex((e) => e.id === exerciseId);
-      const pairSkip = shouldSkipRestForPair(
+      pairSkip = shouldSkipRestForPair(
         exercises.map((e) => ({
           id: e.id,
           name: e.name,
@@ -1478,11 +1568,7 @@ export const ActiveSessionScreen: React.FC = () => {
         setRestActive(false);
         setRestRemaining(0);
         setRestTotalSeconds(0);
-        setToastMessage(
-          hasPR
-            ? `Novo recorde! Sem descanso — vá para ${pairSkip.nextExerciseName}`
-            : `Sem descanso! Vá para ${pairSkip.nextExerciseName}`
-        );
+        setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
         setToastVisible(true);
 
         if (currentExIdx >= 0 && currentExIdx < exercises.length - 1) {
@@ -1494,10 +1580,6 @@ export const ActiveSessionScreen: React.FC = () => {
           }));
         }
       } else {
-        if (hasPR) {
-          setToastMessage(prSummary);
-          setToastVisible(true);
-        }
         const restTime = setItem.restS ?? exercise.restS ?? defaultRestFor(setItem.type);
         if (autoRestTimer && restTime > 0) {
           startRestTimer(restTime, 'Descanso', 15, setId);
@@ -1520,6 +1602,57 @@ export const ActiveSessionScreen: React.FC = () => {
         }));
       }
     }
+
+    const prSummary = `Novo recorde: ${formatWeight(finalWeightKg, unit)} ${unit} × ${finalReps}`;
+
+    scheduleDeferredDb(() => {
+      const rawDb = getSessionDb();
+      persistWeightAndReps(rawDb);
+      if (setToggleSeqRef.current.get(setId) !== seq) return;
+
+      const { isPrWeight: isPrW, isPrVolume: isPrV } = evaluateSetPR(
+        rawDb,
+        exercise.exerciseId,
+        updatedSetItem,
+        finalWeightKg,
+        finalReps
+      );
+
+      rawDb.runSync(
+        `UPDATE sets SET completed_at = ?, is_pr_weight = ?, is_pr_volume = ? WHERE id = ?`,
+        [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setId]
+      );
+
+      if (isPrW || isPrV) {
+        setExercises((prev) =>
+          prev.map((ex) =>
+            ex.id === exerciseId
+              ? {
+                  ...ex,
+                  sets: ex.sets.map((s) =>
+                    s.id === setId && s.completedAt === completedTime
+                      ? {
+                          ...s,
+                          isPrWeight: isPrW,
+                          isPrVolume: isPrV,
+                        }
+                      : s
+                  ),
+                }
+              : ex
+          )
+        );
+
+        if (isNextDrop) {
+          setToastMessage('Novo recorde! Sem descanso — reduza a carga para o Drop');
+        } else if (pairSkip?.skip) {
+          setToastMessage(`Novo recorde! Sem descanso — vá para ${pairSkip.nextExerciseName}`);
+        } else {
+          setToastMessage(prSummary);
+        }
+        setToastVisible(true);
+      }
+    });
   };
 
   // Adicionar série via SetTypeSheet (com isolamento: is_session_only = 1)

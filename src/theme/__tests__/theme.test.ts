@@ -39,50 +39,54 @@ function contrastRatio(hexA: string, hexB: string): number {
 
 describe('Tokens de Design — Volt Precision Warm', () => {
   describe('Cores e Contraste', () => {
-    it('deve possuir as cores exatas do tema Warm Dark (Calm Warm Dark, sem halation)', () => {
-      expect(darkColors.background).toBe('#1C1A18');
-      expect(darkColors.surfaceContainer).toBe('#25221F');
-      expect(darkColors.surfaceContainerHigh).toBe('#2E2A26');
-      expect(darkColors.surfaceContainerHighest).toBe('#38332E');
-      expect(darkColors.outlineVariant).toBe('#38332E');
-      expect(darkColors.primary).toBe('#EE8568');
-      expect(darkColors.onPrimary).toBe('#1C1A18');
-      expect(darkColors.accentPressed).toBe('#DC7256');
-      expect(darkColors.primaryContainer).toBe('#33241F');
-      expect(darkColors.pr).toBe('#E8BC72');
-      expect(darkColors.onSurface).toBe('#E7E0D8');
-      expect(darkColors.onSurfaceVariant).toBe('#B3A99F');
-      expect(darkColors.textMuted).toBe('#948B82');
-      expect(darkColors.surfaceContainerActive).toBe('#37312B');
-      expect(darkColors.surfaceDisabled).toBe('#2B2724');
-      expect(darkColors.onSurfaceDisabled).toBe('#787068');
-      expect(darkColors.success).toBe('#7EC090');
-      expect(darkColors.error).toBe('#E66E76');
-      expect(darkColors.overlay).toBe('rgba(21, 19, 17, 0.70)');
+    it('deve possuir as cores exatas do tema Dark (paleta OKLCH hue 250)', () => {
+      expect(darkColors.background).toBe('#07090C');
+      expect(darkColors.surfaceContainerLowest).toBe('#020305');
+      expect(darkColors.surfaceContainer).toBe('#0F1215');
+      expect(darkColors.surfaceContainerHigh).toBe('#181B1E');
+      expect(darkColors.surfaceContainerHighest).toBe('#1F2225');
+      expect(darkColors.outline).toBe('#5D646C');
+      expect(darkColors.outlineVariant).toBe('#13161A');
+      expect(darkColors.primary).toBe('#6DA3DA');
+      expect(darkColors.onPrimary).toBe('#07090C');
+      expect(darkColors.accentPressed).toBe('#558AC0');
+      expect(darkColors.primaryContainer).toBe('#0D2034');
+      expect(darkColors.pr).toBe('#CBA960');
+      expect(darkColors.onSurface).toBe('#ECEFF2');
+      expect(darkColors.onSurfaceVariant).toBe('#B4B8BC');
+      expect(darkColors.textMuted).toBe('#8C9094');
+      expect(darkColors.surfaceContainerActive).toBe('#20252A');
+      expect(darkColors.surfaceDisabled).toBe('#13161A');
+      expect(darkColors.onSurfaceDisabled).toBe('#5D646C');
+      expect(darkColors.success).toBe('#62AB7D');
+      expect(darkColors.error).toBe('#CE7069');
+      expect(darkColors.overlay).toBe('rgba(2, 3, 5, 0.70)');
     });
 
-    it('deve possuir as cores exatas do tema Warm Light (creme/areia quente, sem branco puro)', () => {
-      expect(lightColors.background).toBe('#F7F3EE');
-      expect(lightColors.surfaceContainerLowest).toBe('#FCF9F5');
-      expect(lightColors.surfaceContainerLow).toBe('#F9F5F0');
-      expect(lightColors.surfaceContainer).toBe('#F4EEE7');
-      expect(lightColors.surfaceContainerHigh).toBe('#EDE5DC');
-      expect(lightColors.surfaceContainerHighest).toBe('#E5DCD1');
-      expect(lightColors.outlineVariant).toBe('#E2D9CF');
-      expect(lightColors.primary).toBe('#FF7A59');
-      expect(lightColors.onPrimary).toBe('#1A1715');
-      expect(lightColors.accentPressed).toBe('#E8654A');
-      expect(lightColors.primaryContainer).toBe('#FFE3D9');
-      expect(lightColors.primaryText).toBe('#B4452B');
-      expect(lightColors.pr).toBe('#FFC46B');
-      expect(lightColors.prText).toBe('#8A5A00');
-      expect(lightColors.onSurface).toBe('#2A231E');
-      expect(lightColors.onSurfaceVariant).toBe('#564D44');
-      expect(lightColors.textMuted).toBe('#6B6056');
-      expect(lightColors.success).toBe('#7BC98F');
-      expect(lightColors.successText).toBe('#266A3A');
-      expect(lightColors.error).toBe('#C23B3B');
-      expect(lightColors.overlay).toBe('rgba(42, 35, 30, 0.45)');
+    it('deve possuir as cores exatas do tema Light (paleta OKLCH hue 250)', () => {
+      expect(lightColors.background).toBe('#EEF2F7');
+      expect(lightColors.surfaceDim).toBe('#DADEE3');
+      expect(lightColors.surfaceContainerLowest).toBe('#FFFFFF');
+      expect(lightColors.surfaceContainerLow).toBe('#F6F9FC');
+      expect(lightColors.surfaceContainer).toBe('#FFFFFF');
+      expect(lightColors.surfaceContainerHigh).toBe('#E4E8ED');
+      expect(lightColors.surfaceContainerHighest).toBe('#DADEE3');
+      expect(lightColors.outline).toBe('#6B727A');
+      expect(lightColors.outlineVariant).toBe('#C7CBD0');
+      expect(lightColors.primary).toBe('#286CAB');
+      expect(lightColors.onPrimary).toBe('#FFFFFF');
+      expect(lightColors.accentPressed).toBe('#0E5794');
+      expect(lightColors.primaryContainer).toBe('#D4E7FC');
+      expect(lightColors.primaryText).toBe('#286CAB');
+      expect(lightColors.pr).toBe('#A77F19');
+      expect(lightColors.prText).toBe('#7D5E07');
+      expect(lightColors.onSurface).toBe('#0F1215');
+      expect(lightColors.onSurfaceVariant).toBe('#3A3D41');
+      expect(lightColors.textMuted).toBe('#5A5E62');
+      expect(lightColors.success).toBe('#267B4C');
+      expect(lightColors.successText).toBe('#267B4C');
+      expect(lightColors.error).toBe('#B54A46');
+      expect(lightColors.overlay).toBe('rgba(15, 18, 21, 0.45)');
     });
 
     it('deve garantir paridade exata de chaves entre darkColors e lightColors', () => {
@@ -99,21 +103,22 @@ describe('Tokens de Design — Volt Precision Warm', () => {
       }
     });
 
-    it('não deve conter preto puro (#000000) nem branco puro (#ffffff) em nenhum tema', () => {
+    it('não deve conter preto puro (#000000) em nenhum tema nem fundo principal branco puro', () => {
       const palettes: [string, ThemeColors][] = [
         ['warm-dark', darkColors],
         ['warm-light', lightColors],
       ];
 
       for (const [, palette] of palettes) {
+        expect(palette.background.toLowerCase()).not.toBe('#000000');
+        expect(palette.background.toLowerCase()).not.toBe('#ffffff');
+
         const hexValues = Object.values(palette).filter(
           (c) => typeof c === 'string' && c.startsWith('#')
         );
 
         for (const hex of hexValues) {
-          const lower = hex.toLowerCase();
-          expect(lower).not.toBe('#000000');
-          expect(lower).not.toBe('#ffffff');
+          expect(hex.toLowerCase()).not.toBe('#000000');
         }
       }
     });

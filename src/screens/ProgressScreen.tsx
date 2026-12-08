@@ -464,7 +464,7 @@ export const ProgressScreen: React.FC = () => {
         </Card>
       );
     },
-    [navigation, unit]
+    [navigation, unit, styles, colors]
   );
 
   const renderHistoryItem = useCallback(
@@ -539,7 +539,7 @@ export const ProgressScreen: React.FC = () => {
         </View>
       );
     },
-    [navigation, unit]
+    [navigation, unit, styles, colors]
   );
 
   const renderPRListItem = useCallback(
@@ -548,7 +548,7 @@ export const ProgressScreen: React.FC = () => {
         {renderPRCard(item, { showDate: true, style: styles.prCard })}
       </View>
     ),
-    [renderPRCard]
+    [renderPRCard, styles]
   );
 
   const historyListHeader = useMemo(() => {
@@ -634,7 +634,7 @@ export const ProgressScreen: React.FC = () => {
         )}
       </View>
     );
-  }, [data, period, routineOptions, selectedRoutineFilter, loadProgressData]);
+  }, [data, period, routineOptions, selectedRoutineFilter, loadProgressData, styles, colors]);
 
   // Estado de erro amigável com botão de retry
   if (hasError) {
@@ -1322,6 +1322,7 @@ export const ProgressScreen: React.FC = () => {
             <View style={styles.flexContainer}>
               <FlashList
                 data={historyListItems}
+                extraData={colors}
                 renderItem={renderHistoryItem}
                 getItemType={(item) => item.type}
                 keyExtractor={(item) => item.id}
@@ -1352,6 +1353,7 @@ export const ProgressScreen: React.FC = () => {
             <View style={styles.flexContainer}>
               <FlashList
                 data={data.prs}
+                extraData={colors}
                 renderItem={renderPRListItem}
                 keyExtractor={(item) => item.exerciseId}
                 ListEmptyComponent={

@@ -76,6 +76,7 @@ import { triggerHaptic } from '../haptics';
 
 const PRESS_DURATION = '120ms';
 const CHECK_STATE_DURATION = '150ms';
+const CHECK_UNCHECK_DURATION = '120ms';
 const ROW_STATE_DURATION = '150ms';
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
@@ -778,6 +779,7 @@ export function SetTable(p: SetTableProps) {
             isManuallySelected={quickSelectedSetId === quickActiveSet.id}
             activeTechniqueSetId={activeTechniqueSetId}
             isNarrow={isNarrow}
+            reducedMotion={reducedMotion}
             onFocusInput={handleSetInputFocus}
             onClearSelection={() => setQuickSelectedSetId(null)}
             onUncheckSet={(setId) => {
@@ -1193,6 +1195,7 @@ interface QuickSetBarProps {
   isManuallySelected: boolean;
   activeTechniqueSetId?: string | null;
   isNarrow: boolean;
+  reducedMotion: boolean;
   onFocusInput?: (setId: string, node: any) => void;
   onClearSelection: () => void;
   onUncheckSet: (setId: string) => void;
@@ -1210,6 +1213,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   isManuallySelected,
   activeTechniqueSetId,
   isNarrow,
+  reducedMotion,
   onFocusInput,
   onClearSelection,
   onUncheckSet,
@@ -1243,7 +1247,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   const indicatorLabel = formatQuickBarIndicator(setIndex, badgeLabel, setType);
 
   const handleConfirm = () => {
-    triggerHaptic('success');
+    triggerHaptic(isDone ? 'light' : 'success');
     onConfirmStandard(set.id, weightText, repsText);
   };
 
@@ -1394,16 +1398,29 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
             <Pressable
               onPress={handleConfirm}
               hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              pressRetentionOffset={16}
               accessibilityRole="button"
               accessibilityLabel={
                 isDone ? `Salvar alterações da ${indicatorLabel}` : `Concluir ${indicatorLabel}`
               }
-              style={({ pressed }) => [
-                s.quickConfirmBtn,
-                pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
-              ]}
             >
-              <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
+              {({ pressed }) => (
+                <Animated.View
+                  style={[
+                    s.quickConfirmBtn,
+                    reducedMotion
+                      ? pressStyles.transitionOpacity
+                      : pressStyles.transitionPress,
+                    pressed
+                      ? reducedMotion
+                        ? pressStyles.pressedOpacityOnly
+                        : pressStyles.pressed
+                      : pressStyles.idle,
+                  ]}
+                >
+                  <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
+                </Animated.View>
+              )}
             </Pressable>
           )}
         </View>
@@ -1413,6 +1430,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
 };
 
 interface AnimatedCheckButtonProps {
+  setId: string;
   done: boolean;
   reducedMotion: boolean;
   disableHeavyMotion?: boolean;
@@ -1423,6 +1441,7 @@ interface AnimatedCheckButtonProps {
 }
 
 const AnimatedCheckButton = memo(function AnimatedCheckButton({
+  setId,
   done,
   reducedMotion,
   disableHeavyMotion = false,
@@ -1433,6 +1452,52 @@ const AnimatedCheckButton = memo(function AnimatedCheckButton({
 }: AnimatedCheckButtonProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
+  const prevStateRef = useRef<{ id: string; done: boolean }>({ id: setId, done });
+  const circleScaleSV = useSharedValue(1);
+  const iconScaleSV = useSharedValue(1);
+
+  useLayoutEffect(() => {
+    const prev = prevStateRef.current;
+    if (prev.id !== setId) {
+      // Célula reciclada pela FlashList: sincroniza silenciosamente sem re-animar
+      prevStateRef.current = { id: setId, done };
+      cancelAnimation(circleScaleSV);
+      cancelAnimation(iconScaleSV);
+      circleScaleSV.set(1);
+      iconScaleSV.set(1);
+      return;
+    }
+
+    if (!prev.done && done && !reducedMotion && !disableHeavyMotion) {
+      cancelAnimation(circleScaleSV);
+      cancelAnimation(iconScaleSV);
+      circleScaleSV.set(0.9);
+      circleScaleSV.set(
+        withSpring(1, {
+          duration: 240,
+          dampingRatio: 0.72,
+          reduceMotion: ReduceMotion.System,
+        })
+      );
+      iconScaleSV.set(0.82);
+      iconScaleSV.set(withTiming(1, { duration: 150, easing: EASE_OUT }));
+    } else if ((prev.done && !done) || reducedMotion || disableHeavyMotion) {
+      cancelAnimation(circleScaleSV);
+      cancelAnimation(iconScaleSV);
+      circleScaleSV.set(1);
+      iconScaleSV.set(1);
+    }
+
+    prevStateRef.current = { id: setId, done };
+  }, [setId, done, reducedMotion, disableHeavyMotion, circleScaleSV, iconScaleSV]);
+
+  const circleConfirmStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: circleScaleSV.get() }],
+  }));
+  const iconConfirmStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: iconScaleSV.get() }],
+  }));
+
   return (
     <Pressable
       hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
@@ -1468,15 +1533,18 @@ const AnimatedCheckButton = memo(function AnimatedCheckButton({
             <Animated.View
               style={[
                 s.checkCircle,
-                pressStyles.transitionCheckState,
+                done ? pressStyles.transitionCheckState : pressStyles.transitionCheckUncheck,
                 done ? s.checkCircleDone : s.checkCirclePending,
+                circleConfirmStyle,
               ]}
             >
-              <Check
-                size={17}
-                color={done ? colors.onSuccess : colors.onSurfaceVariant}
-                strokeWidth={done ? 3 : 2.2}
-              />
+              <Animated.View style={iconConfirmStyle}>
+                <Check
+                  size={17}
+                  color={done ? colors.onSuccess : colors.onSurfaceVariant}
+                  strokeWidth={done ? 3 : 2.2}
+                />
+              </Animated.View>
             </Animated.View>
           </Animated.View>
         )
@@ -1925,6 +1993,7 @@ const SetRow = memo(function SetRow({
               </View>
               <View style={colCheckStyle}>
                 <AnimatedCheckButton
+                  setId={set.id}
                   done={true}
                   reducedMotion={reducedMotion}
                   disableHeavyMotion={disableHeavyMotion}
@@ -2052,6 +2121,7 @@ const SetRow = memo(function SetRow({
           {/* 5. AÇÃO (Checkmark ✓) */}
           <View style={colCheckStyle}>
             <AnimatedCheckButton
+              setId={set.id}
               done={done}
               reducedMotion={reducedMotion}
               disableHeavyMotion={disableHeavyMotion}
@@ -2084,6 +2154,11 @@ const pressStyles = css.create({
   transitionCheckState: {
     transitionProperty: ['backgroundColor', 'opacity'],
     transitionDuration: CHECK_STATE_DURATION,
+    transitionTimingFunction: EASE_OUT_CSS,
+  },
+  transitionCheckUncheck: {
+    transitionProperty: ['backgroundColor', 'opacity'],
+    transitionDuration: CHECK_UNCHECK_DURATION,
     transitionTimingFunction: EASE_OUT_CSS,
   },
   transitionStateOpacity: {
