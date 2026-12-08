@@ -273,4 +273,11 @@ export const migrations: Migration[] = [
       `ALTER TABLE settings ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'warm-dark';`,
     ],
   },
+  {
+    version: 12,
+    name: 'add_weekly_goal_to_settings',
+    sql: [
+      `ALTER TABLE settings ADD COLUMN weekly_goal INTEGER;`,
+    ],
+  },
 ];

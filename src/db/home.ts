@@ -30,16 +30,26 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
   const rawDb = getExpoDb();
   const now = referenceDate.getTime();
 
-  // 1. Configurações de usuário e unidade
+  // 1. Configurações de usuário, unidade e meta semanal
   let userName: string | null = null;
   let unit = 'kg';
+  let customWeeklyGoal: number | null = null;
   try {
-    const sRows = rawDb.getAllSync<{ user_name?: string | null; unit?: string }>(
-      'SELECT user_name, unit FROM settings WHERE id = 1 LIMIT 1'
-    );
+    const sRows = rawDb.getAllSync<{
+      user_name?: string | null;
+      unit?: string;
+      weekly_goal?: number | null;
+    }>('SELECT user_name, unit, weekly_goal FROM settings WHERE id = 1 LIMIT 1');
     if (sRows.length > 0) {
       userName = sRows[0].user_name || null;
       unit = sRows[0].unit || 'kg';
+      if (
+        typeof sRows[0].weekly_goal === 'number' &&
+        Number.isFinite(sRows[0].weekly_goal) &&
+        sRows[0].weekly_goal >= 1
+      ) {
+        customWeeklyGoal = Math.min(7, Math.max(1, Math.floor(sRows[0].weekly_goal)));
+      }
     }
   } catch {
     // fallback
@@ -295,7 +305,7 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
   const completedDaysCount = weekDays.filter((d) => d.hasCompletedWorkout).length;
   const weekStatus: WeekStatusData = {
     completedCount: completedDaysCount,
-    frequencyGoal: activeGroupFrequency,
+    frequencyGoal: customWeeklyGoal ?? activeGroupFrequency,
     days: weekDays,
   };
 

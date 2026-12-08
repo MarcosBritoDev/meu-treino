@@ -31,6 +31,8 @@ import {
   AllExercisesSheet,
   StrengthProgressionRow,
   WorkoutProgressTab,
+  ConsistencyCalendarCard,
+  WeeklyGoalSheet,
   Toast,
   ToastType,
   triggerHaptic,
@@ -59,6 +61,7 @@ import {
   QuickPeriod,
   CustomDateRange,
   isCustomDateRange,
+  updateWeeklyGoal,
 } from '../db/progress';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import { formatMuscleSeriesCount } from '../domain/progressMath';
@@ -197,6 +200,7 @@ export const ProgressScreen: React.FC = () => {
   );
   const [isDateRangeSheetOpen, setIsDateRangeSheetOpen] = useState(false);
   const [isExportAiSheetOpen, setIsExportAiSheetOpen] = useState(false);
+  const [isWeeklyGoalSheetOpen, setIsWeeklyGoalSheetOpen] = useState(false);
   const [toastState, setToastState] = useState<{
     visible: boolean;
     message: string;
@@ -356,6 +360,28 @@ export const ProgressScreen: React.FC = () => {
       };
       setPeriod(customFilter);
       loadProgressData(customFilter);
+    },
+    [loadProgressData]
+  );
+
+  const handleSaveWeeklyGoal = useCallback(
+    (newGoal: number) => {
+      try {
+        updateWeeklyGoal(newGoal);
+        loadProgressData();
+        setToastState({
+          visible: true,
+          message: `Meta atualizada para ${newGoal}×/semana`,
+          type: 'success',
+        });
+      } catch (err) {
+        console.warn('Erro ao salvar meta semanal:', err);
+        setToastState({
+          visible: true,
+          message: 'Não foi possível salvar a meta semanal.',
+          type: 'error',
+        });
+      }
     },
     [loadProgressData]
   );
@@ -998,6 +1024,18 @@ export const ProgressScreen: React.FC = () => {
                   </View>
                 </Card>
 
+                {/* 1.1.5 CALENDÁRIO MENSAL DE CONSISTÊNCIA + STREAK + META */}
+                <ConsistencyCalendarCard
+                  sessions={data.sessions}
+                  frequencyGoal={data.frequencyGoal}
+                  weeklyStreak={data.weeklyStreak}
+                  unit={unit}
+                  onPressGoal={() => setIsWeeklyGoalSheetOpen(true)}
+                  onPressSession={(sessionId) =>
+                    navigation.navigate('SessionDetail', { sessionId })
+                  }
+                />
+
                 {/* 1.2 DIVISOR DE CONTEXTO: Cabeçalho discreto para Resumo por período */}
                 <View style={styles.periodSectionHeader}>
                   <Text variant="labelSmall" color="secondary" style={styles.periodSectionTitle}>
@@ -1580,6 +1618,13 @@ export const ProgressScreen: React.FC = () => {
         onNotify={(message, type = 'success') =>
           setToastState({ visible: true, message, type })
         }
+      />
+
+      <WeeklyGoalSheet
+        visible={isWeeklyGoalSheetOpen}
+        currentGoal={data?.frequencyGoal ?? 3}
+        onClose={() => setIsWeeklyGoalSheetOpen(false)}
+        onSave={handleSaveWeeklyGoal}
       />
 
       <Toast

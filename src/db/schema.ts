@@ -21,6 +21,7 @@ export const settings = sqliteTable('settings', {
   workoutLogMode: text('workout_log_mode').notNull().default('table'),
   themeMode: text('theme_mode').notNull().default('warm-dark'),
   onboarded: integer('onboarded', { mode: 'boolean' }).notNull().default(false),
+  weeklyGoal: integer('weekly_goal'),
 });
 
 /**

@@ -563,13 +563,27 @@ export const HomeScreen: React.FC = () => {
                 <Text variant="headline" style={styles.sectionTitle}>
                   Sua semana
                 </Text>
-                <View style={styles.weekBadge}>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    navigation.navigate('MainTabs', { screen: 'Progresso' });
+                  }}
+                  hitSlop={6}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ver calendário mensal e consistência em Progresso"
+                  style={({ pressed }) => [
+                    styles.weekBadge,
+                    pressed && { transform: [{ scale: 0.96 }], opacity: 0.85 },
+                  ]}
+                >
                   <Text variant="labelSmall" style={styles.weekBadgeText} tabular>
                     {data?.weekStatus
                       ? `${data.weekStatus.completedCount} de ${data.weekStatus.frequencyGoal} treinos`
                       : '0 de 5 treinos'}
                   </Text>
-                </View>
+                  <ChevronRight size={13} color={colors.primaryText} strokeWidth={2.2} />
+                </Pressable>
               </View>
 
               {/* 7 CÍRCULOS SEG A DOM */}
@@ -1202,6 +1216,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     letterSpacing: -0.3,
   },
   weekBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
     backgroundColor: withAlpha(colors.primary, 0.12),
     paddingHorizontal: 10,
     paddingVertical: 4,

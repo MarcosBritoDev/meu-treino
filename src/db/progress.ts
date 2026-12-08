@@ -158,6 +158,16 @@ export interface ProgressFilterParams {
 }
 
 /**
+ * Atualiza a meta semanal de treinos nas configurações (1 a 7 dias).
+ */
+export function updateWeeklyGoal(goal: number): number {
+  const clamped = Math.min(7, Math.max(1, Math.round(goal)));
+  const rawDb = getExpoDb();
+  rawDb.runSync('UPDATE settings SET weekly_goal = ? WHERE id = 1', [clamped]);
+  return clamped;
+}
+
+/**
  * Carrega todos os dados necessários para a tela de Progresso com base no período selecionado.
  */
 export function getProgressScreenData(
@@ -168,30 +178,42 @@ export function getProgressScreenData(
   const rawDb = getExpoDb();
   const now = referenceDate.getTime();
 
-  // 1. Unidade configurada
+  // 1. Unidade configurada e meta semanal explícita
   let unit: WeightUnit = 'kg';
+  let customWeeklyGoal: number | null = null;
   try {
-    const sRows = rawDb.getAllSync<{ unit?: string }>(
-      'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
+    const sRows = rawDb.getAllSync<{ unit?: string; weekly_goal?: number | null }>(
+      'SELECT unit, weekly_goal FROM settings WHERE id = 1 LIMIT 1'
     );
-    if (sRows.length > 0 && sRows[0].unit === 'lb') {
-      unit = 'lb';
+    if (sRows.length > 0) {
+      if (sRows[0].unit === 'lb') {
+        unit = 'lb';
+      }
+      if (
+        typeof sRows[0].weekly_goal === 'number' &&
+        Number.isFinite(sRows[0].weekly_goal) &&
+        sRows[0].weekly_goal >= 1
+      ) {
+        customWeeklyGoal = Math.min(7, Math.max(1, Math.floor(sRows[0].weekly_goal)));
+      }
     }
   } catch {
     // fallback kg
   }
 
-  // 2. Meta de frequência semanal do grupo ativo (padrão 3)
-  let frequencyGoal = 3;
-  try {
-    const gRows = rawDb.getAllSync<{ frequency_days?: number | null }>(
-      'SELECT frequency_days FROM groups WHERE is_active = 1 LIMIT 1'
-    );
-    if (gRows.length > 0 && gRows[0].frequency_days && gRows[0].frequency_days > 0) {
-      frequencyGoal = Math.min(7, Math.max(1, Math.floor(gRows[0].frequency_days)));
+  // 2. Meta de frequência semanal (settings.weekly_goal -> grupo ativo -> padrão 3)
+  let frequencyGoal = customWeeklyGoal ?? 3;
+  if (customWeeklyGoal === null) {
+    try {
+      const gRows = rawDb.getAllSync<{ frequency_days?: number | null }>(
+        'SELECT frequency_days FROM groups WHERE is_active = 1 LIMIT 1'
+      );
+      if (gRows.length > 0 && gRows[0].frequency_days && gRows[0].frequency_days > 0) {
+        frequencyGoal = Math.min(7, Math.max(1, Math.floor(gRows[0].frequency_days)));
+      }
+    } catch {
+      // fallback 3
     }
-  } catch {
-    // fallback 3
   }
 
   // 2.1 Opções de filtro por Grupo e Treino
