@@ -1,10 +1,11 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   ScrollView,
   StyleSheet,
   View,
   Pressable,
   Modal,
+  PanResponder,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +23,9 @@ import {
   Sparkles,
   Pencil,
   Archive,
+  ChevronLeft,
   ChevronRight,
+  X,
   Zap,
   Weight,
   Cable,
@@ -54,8 +57,11 @@ import {
   PRBadge,
   BottomSheet,
   ConfirmModal,
+  DateRangePickerSheet,
+  formatCompactDateRange,
   Toast,
   triggerHaptic,
+  type DateRangeResult,
 } from '../ui';
 import {
   getExerciseById,
@@ -72,21 +78,71 @@ import {
   deriveBodyRegion,
   parseExecutionTips,
   filterEvolutionByPeriod,
+  filterByDateRange,
   formatPtBrDateMedium,
   formatPtBrDateLong,
   formatPtBrDateDayMonth,
   ExerciseItemData,
+  type EvolutionPeriodFilter,
 } from '../domain/search';
 import {
   parseSecondaryMuscles,
   normalizeEquipmentName,
 } from '../domain/exerciseCatalog';
-import { formatarPeso } from '../domain/weight';
+import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
   EXERCISE_DETAIL_FIXTURES,
   type ExerciseDetailFixtureMode,
 } from '../dev/exerciseDetailFixtures';
+
+const ptBrIntFormatter = new Intl.NumberFormat('pt-BR', {
+  maximumFractionDigits: 0,
+});
+const ptBrPercentFormatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+const HISTORY_PAGE_SIZE = 20;
+const CHART_VIEWBOX_WIDTH = 340;
+const CHART_START_X = 50;
+const CHART_END_X = 315;
+
+function formatChartPointDate(timestamp: number | null): string {
+  if (!timestamp) return '—';
+  const base = formatPtBrDateDayMonth(timestamp);
+  const year = new Date(timestamp).getFullYear();
+  if (year !== new Date().getFullYear()) {
+    return `${base} ${year}`;
+  }
+  return base;
+}
+
+function formatWeightNumber(kg: number, unit: 'kg' | 'lb'): string {
+  return formatarPeso(kg, unit).replace(/ (kg|lb)$/, '');
+}
+
+function formatRestDuration(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  if (safe < 60) return `${safe}s`;
+  const mins = Math.floor(safe / 60);
+  const remS = safe % 60;
+  return remS > 0 ? `${mins}m ${remS}s` : `${mins}m`;
+}
+
+function getAnchorIndices(length: number, maxLabels = 4): number[] {
+  if (length <= 0) return [];
+  if (length <= maxLabels) {
+    return Array.from({ length }, (_, i) => i);
+  }
+  const indices = new Set<number>([0]);
+  for (let i = 1; i < maxLabels - 1; i++) {
+    indices.add(Math.round((i * (length - 1)) / (maxLabels - 1)));
+  }
+  indices.add(length - 1);
+  return Array.from(indices).sort((a, b) => a - b);
+}
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -111,7 +167,9 @@ export const ExerciseDetailScreen: React.FC = () => {
 
   const [dbExercise, setDbExercise] = useState<ExerciseItemData | null>(null);
   const exercise = activeFixture ? activeFixture.exercise : dbExercise;
-  const [period, setPeriod] = useState<'4 sem' | '3 meses' | 'tudo'>('4 sem');
+  const [period, setPeriod] = useState<EvolutionPeriodFilter>('4 sem');
+  const [datePickerVisible, setDatePickerVisible] = useState(false);
+  const isCustomPeriod = typeof period === 'object' && period.type === 'custom';
   const [menuVisible, setMenuVisible] = useState(false);
   const [archiveModalVisible, setArchiveModalVisible] = useState(false);
   const [bottomSheetVisible, setBottomSheetVisible] = useState(false);
@@ -119,6 +177,20 @@ export const ExerciseDetailScreen: React.FC = () => {
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(HISTORY_PAGE_SIZE);
+  const [selectedPointIndex, setSelectedPointIndex] = useState<number | null>(null);
+  const [chartWidthPx, setChartWidthPx] = useState(0);
+
+  const selectedPointIndexRef = useRef<number | null>(null);
+  selectedPointIndexRef.current = selectedPointIndex;
+  const chartWidthPxRef = useRef(0);
+  chartWidthPxRef.current = chartWidthPx;
+  const pointCountRef = useRef(0);
+
+  useEffect(() => {
+    setVisibleHistoryCount(HISTORY_PAGE_SIZE);
+    setSelectedPointIndex(null);
+  }, [exerciseId, devFixtureMode, period]);
 
   // Carrega / recarrega os dados do exercício
   const loadExerciseData = useCallback(() => {
@@ -141,7 +213,7 @@ export const ExerciseDetailScreen: React.FC = () => {
     return getExerciseRecords(exerciseId);
   }, [activeFixture, exerciseId, refreshTrigger]);
 
-  const hasRecords = Boolean(records.maxWeight && records.maxWeight.weight > 0);
+  const hasRecords = Boolean(records.maxWeight);
 
   // Consulta pontos brutos de evolução para o gráfico
   const rawEvolutionPoints = useMemo(() => {
@@ -155,12 +227,86 @@ export const ExerciseDetailScreen: React.FC = () => {
     return filterEvolutionByPeriod(rawEvolutionPoints, period);
   }, [rawEvolutionPoints, period]);
 
+  pointCountRef.current = evolutionStats.points.length;
+
+  const getChartIndexFromLocationX = useCallback((locationX: number): number | null => {
+    const count = pointCountRef.current;
+    const widthPx = chartWidthPxRef.current;
+    if (count <= 0 || widthPx <= 0 || !Number.isFinite(locationX)) return null;
+    if (count === 1) return 0;
+
+    const svgX = (locationX / widthPx) * CHART_VIEWBOX_WIDTH;
+    const span = CHART_END_X - CHART_START_X;
+    const ratio = span > 0 ? (svgX - CHART_START_X) / span : 0;
+    const clampedRatio = Math.max(0, Math.min(1, ratio));
+    const idx = Math.round(clampedRatio * (count - 1));
+    return Math.max(0, Math.min(count - 1, idx));
+  }, []);
+
+  const handleStepChartPoint = useCallback((direction: -1 | 1) => {
+    const count = pointCountRef.current;
+    if (count < 2) return;
+    triggerHaptic('selection');
+    setSelectedPointIndex((prev) => {
+      if (prev === null) {
+        return direction === -1 ? count - 1 : 0;
+      }
+      const next = prev + direction;
+      if (next < 0) return 0;
+      if (next >= count) return null;
+      return next;
+    });
+  }, []);
+
+  const handleChartTap = useCallback(
+    (locationX: number) => {
+      const nextIndex = getChartIndexFromLocationX(locationX);
+      if (nextIndex === null) return;
+      triggerHaptic('selection');
+      setSelectedPointIndex((prev) => (prev === nextIndex ? null : nextIndex));
+    },
+    [getChartIndexFromLocationX]
+  );
+
+  const chartPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) =>
+          pointCountRef.current >= 2 &&
+          Math.abs(g.dx) > Math.abs(g.dy) &&
+          Math.abs(g.dx) > 6,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: (e) => {
+          const nextIndex = getChartIndexFromLocationX(e.nativeEvent.locationX);
+          if (nextIndex !== null && nextIndex !== selectedPointIndexRef.current) {
+            triggerHaptic('selection');
+            setSelectedPointIndex(nextIndex);
+          }
+        },
+        onPanResponderMove: (e) => {
+          const nextIndex = getChartIndexFromLocationX(e.nativeEvent.locationX);
+          if (nextIndex !== null && nextIndex !== selectedPointIndexRef.current) {
+            triggerHaptic('selection');
+            setSelectedPointIndex(nextIndex);
+          }
+        },
+      }),
+    [getChartIndexFromLocationX]
+  );
+
   // Consulta histórico de sessões
   const sessionHistory = useMemo(() => {
     if (activeFixture) return activeFixture.sessionHistory;
     if (!exerciseId || !hasRecords) return [];
     return getExerciseSessionHistory(exerciseId, records.maxWeight?.weight);
   }, [activeFixture, exerciseId, hasRecords, records.maxWeight?.weight, refreshTrigger]);
+
+  // Sincroniza o histórico apenas quando um período customizado está ativo
+  const filteredSessionHistory = useMemo(() => {
+    if (!isCustomPeriod) return sessionHistory;
+    return filterByDateRange(sessionHistory, period.startTs, period.endTs);
+  }, [sessionHistory, isCustomPeriod, period]);
 
   // Dicas de execução técnicas a partir das anotações salvas
   const tips = useMemo(() => {
@@ -299,33 +445,52 @@ export const ExerciseDetailScreen: React.FC = () => {
     );
   }
 
-  // Renderização do gráfico SVG vetorial limpo (apenas com >= 2 sessões)
+  // Renderização do gráfico SVG vetorial limpo (mantendo cabeçalho e filtro sempre visíveis quando há >= 2 sessões totais)
   const renderEvolutionChart = () => {
-    const points = evolutionStats.points;
-    if (points.length < 2) return null;
+    if (rawEvolutionPoints.length < 2) return null;
 
-    const weights = points.map((p) => p.weight);
+    const points = evolutionStats.points;
+    const hasEnoughPoints = points.length >= 2;
+
+    const weights = hasEnoughPoints
+      ? points.map((p) => (Number.isFinite(p.weight) ? p.weight : 0))
+      : [0];
     const minW = Math.min(...weights);
     const maxW = Math.max(...weights);
     const diff = maxW - minW;
 
     const yMax = diff === 0 ? maxW + 2 : maxW + diff * 0.15;
     const yMin = diff === 0 ? Math.max(0, minW - 2) : Math.max(0, minW - diff * 0.15);
-    const yRange = yMax - yMin || 1;
+    const rawRange = yMax - yMin;
+    const yRange = Number.isFinite(rawRange) && rawRange > 0 ? rawRange : 1;
 
-    const startX = 45;
-    const endX = 315;
+    const startX = CHART_START_X;
+    const endX = CHART_END_X;
     const topY = 20;
     const bottomY = 110;
     const chartWidth = endX - startX;
     const chartHeight = bottomY - topY;
 
-    const coords = points.map((p, idx) => {
-      const x = startX + (idx / (points.length - 1)) * chartWidth;
-      const normalizedY = (p.weight - yMin) / yRange;
-      const y = bottomY - normalizedY * chartHeight;
-      return { x, y, weight: p.weight, date: p.date };
-    });
+    const coords = hasEnoughPoints
+      ? points.map((p, idx) => {
+          const safeWeight = Number.isFinite(p.weight) ? p.weight : 0;
+          const x = startX + (idx / (points.length - 1)) * chartWidth;
+          const normalizedY = (safeWeight - yMin) / yRange;
+          const y = bottomY - normalizedY * chartHeight;
+          return { x, y, weight: safeWeight, date: p.date };
+        })
+      : [];
+
+    const activeIndex =
+      selectedPointIndex !== null &&
+      selectedPointIndex >= 0 &&
+      selectedPointIndex < coords.length
+        ? selectedPointIndex
+        : null;
+    const activePoint = activeIndex !== null ? coords[activeIndex] : null;
+
+    const showAllCircles = coords.length <= 15;
+    const xAxisIndices = getAnchorIndices(coords.length, 4);
 
     const linePath = coords.reduce(
       (acc, c, idx) => (idx === 0 ? `M ${c.x} ${c.y}` : `${acc} L ${c.x} ${c.y}`),
@@ -337,20 +502,103 @@ export const ExerciseDetailScreen: React.FC = () => {
       : '';
 
     const midWeight = (yMax + yMin) / 2;
+    const customLabel = isCustomPeriod
+      ? period.label || formatCompactDateRange(period.startTs, period.endTs)
+      : 'Datas';
 
     return (
       <View style={styles.chartContainer}>
         <View style={styles.chartHeaderRow}>
-          <View style={styles.chartPeakRow}>
-            <Text variant="labelSmall" color="secondary">
-              Pico atual:
-            </Text>
-            <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
-              {formatarPeso(evolutionStats.peakWeight, unit)}
-            </Text>
+          <View style={styles.chartTopBar}>
+            <View style={styles.chartPeakRow}>
+              {activePoint ? (
+                <>
+                  <Text variant="labelSmall" color="secondary" numberOfLines={1}>
+                    {`${formatChartPointDate(activePoint.date)} ·`}
+                  </Text>
+                  <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
+                    {formatarPeso(activePoint.weight, unit)}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text variant="labelSmall" color="secondary">
+                    Pico atual:
+                  </Text>
+                  <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
+                    {points.length > 0 ? formatarPeso(evolutionStats.peakWeight, unit) : '—'}
+                  </Text>
+                </>
+              )}
+            </View>
+
+            {hasEnoughPoints && (
+              <View style={styles.chartStepperRow}>
+                {activePoint && (
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('light');
+                      setSelectedPointIndex(null);
+                    }}
+                    hitSlop={8}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="Voltar para pico atual"
+                    style={({ pressed }) => [
+                      styles.chartStepperBtn,
+                      pressed && styles.chartStepperBtnPressed,
+                    ]}
+                  >
+                    <X size={14} color={colors.onSurfaceVariant} strokeWidth={2} />
+                  </Pressable>
+                )}
+
+                <Pressable
+                  onPress={() => handleStepChartPoint(-1)}
+                  disabled={activeIndex === 0}
+                  hitSlop={8}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sessão anterior no gráfico"
+                  style={({ pressed }) => [
+                    styles.chartStepperBtn,
+                    activeIndex === 0 && styles.chartStepperBtnDisabled,
+                    pressed && activeIndex !== 0 && styles.chartStepperBtnPressed,
+                  ]}
+                >
+                  <ChevronLeft
+                    size={16}
+                    color={activeIndex === 0 ? colors.textMuted : colors.onSurfaceVariant}
+                    strokeWidth={2}
+                  />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => handleStepChartPoint(1)}
+                  hitSlop={8}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    activeIndex === coords.length - 1
+                      ? 'Voltar para pico atual'
+                      : 'Próxima sessão no gráfico'
+                  }
+                  style={({ pressed }) => [
+                    styles.chartStepperBtn,
+                    pressed && styles.chartStepperBtnPressed,
+                  ]}
+                >
+                  <ChevronRight
+                    size={16}
+                    color={colors.onSurfaceVariant}
+                    strokeWidth={2}
+                  />
+                </Pressable>
+              </View>
+            )}
           </View>
 
-          {/* Seletor de período ergonômico em trilho com alvos >= 48dp */}
+          {/* Seletor de período ergonômico em trilho com 3 presets + Datas */}
           <View style={styles.periodChipsRow}>
             {(['4 sem', '3 meses', 'tudo'] as const).map((p) => {
               const isSelected = period === p;
@@ -362,12 +610,14 @@ export const ExerciseDetailScreen: React.FC = () => {
                     setPeriod(p);
                   }}
                   hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                  style={[
+                  style={({ pressed }) => [
                     styles.periodChip,
                     isSelected && styles.periodChipSelected,
+                    pressed && styles.periodChipPressed,
                   ]}
                   accessible={true}
                   accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
                   accessibilityLabel={`Filtrar por ${p}`}
                 >
                   <Text
@@ -382,12 +632,91 @@ export const ExerciseDetailScreen: React.FC = () => {
                 </Pressable>
               );
             })}
+
+            <Pressable
+              onPress={() => {
+                triggerHaptic('selection');
+                setDatePickerVisible(true);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+              style={({ pressed }) => [
+                styles.periodChip,
+                styles.periodDateChip,
+                isCustomPeriod && styles.periodChipSelected,
+                pressed && styles.periodChipPressed,
+              ]}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isCustomPeriod }}
+              accessibilityLabel={
+                isCustomPeriod
+                  ? `Período personalizado: ${customLabel}. Toque para alterar`
+                  : 'Selecionar intervalo de datas'
+              }
+            >
+              <Calendar
+                size={13}
+                color={isCustomPeriod ? colors.onPrimary : colors.onSurfaceVariant}
+                strokeWidth={2}
+              />
+              <Text
+                variant="labelSmall"
+                numberOfLines={1}
+                style={[
+                  styles.periodChipText,
+                  isCustomPeriod && styles.periodChipTextSelected,
+                ]}
+              >
+                {customLabel}
+              </Text>
+            </Pressable>
           </View>
         </View>
 
-        {/* Gráfico vetorial limpo sem sombras */}
-        <View style={styles.svgWrapper}>
-          <Svg viewBox="0 0 340 130" style={styles.svgStyle}>
+        {!hasEnoughPoints ? (
+          <View style={styles.chartEmptyState}>
+            <Text variant="bodySmall" color="secondary" style={styles.chartEmptyText}>
+              {points.length === 0
+                ? 'Nenhuma sessão registrada neste período.'
+                : 'Apenas 1 sessão neste período. São necessárias pelo menos 2 sessões para traçar a evolução.'}
+            </Text>
+            <Pressable
+              onPress={() => {
+                triggerHaptic('selection');
+                setPeriod('tudo');
+              }}
+              style={({ pressed }) => [
+                styles.chartResetButton,
+                pressed && styles.periodChipPressed,
+              ]}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Voltar para todo o período"
+            >
+              <Text variant="labelSmall" style={styles.chartResetButtonText}>
+                Mostrar tudo
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+
+        {/* Gráfico vetorial interativo (toque ou arraste horizontal para inspecionar pontos) */}
+        <Pressable
+          onLayout={(e) => setChartWidthPx(e.nativeEvent.layout.width)}
+          onPress={(e) => handleChartTap(e.nativeEvent.locationX)}
+          pressRetentionOffset={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          accessible={true}
+          accessibilityRole="adjustable"
+          accessibilityLabel={
+            activePoint
+              ? `${formatChartPointDate(activePoint.date)}: ${formatarPeso(activePoint.weight, unit)}`
+              : 'Gráfico de evolução de carga. Toque ou deslize para inspecionar os treinos.'
+          }
+          style={styles.svgWrapper}
+          {...chartPanResponder.panHandlers}
+        >
+          <Svg viewBox="0 0 340 130" style={styles.svgStyle} pointerEvents="none">
             <Defs>
               <LinearGradient id="evolutionGrad" x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={colors.primary} stopOpacity="0.30" />
@@ -413,7 +742,7 @@ export const ExerciseDetailScreen: React.FC = () => {
               fontFamily="Outfit"
               fontWeight="600"
             >
-              {formatarPeso(yMax, unit)}
+              {formatWeightNumber(yMax, unit)}
             </SvgText>
 
             <Line
@@ -433,7 +762,7 @@ export const ExerciseDetailScreen: React.FC = () => {
               fontFamily="Outfit"
               fontWeight="600"
             >
-              {formatarPeso(midWeight, unit)}
+              {formatWeightNumber(midWeight, unit)}
             </SvgText>
 
             <Line
@@ -452,7 +781,7 @@ export const ExerciseDetailScreen: React.FC = () => {
               fontFamily="Outfit"
               fontWeight="600"
             >
-              {formatarPeso(yMin, unit)}
+              {formatWeightNumber(yMin, unit)}
             </SvgText>
 
             {/* Área sombreada suave */}
@@ -470,12 +799,29 @@ export const ExerciseDetailScreen: React.FC = () => {
               />
             ) : null}
 
-            {/* Pontos nas coordenadas */}
+            {/* Linha guia vertical discreta para o ponto selecionado */}
+            {activePoint && (
+              <Line
+                x1={activePoint.x}
+                x2={activePoint.x}
+                y1={topY}
+                y2={bottomY}
+                stroke={colors.primaryText}
+                strokeWidth={1.25}
+                strokeDasharray="3 3"
+                strokeOpacity={0.55}
+              />
+            )}
+
+            {/* Pontos nas coordenadas (oculta intermediários se > 15 pontos, exceto o ativo) */}
             {coords.map((c, idx) => {
               const isLast = idx === coords.length - 1;
+              const isSelected = activeIndex === idx;
+              const isHighlighted = activeIndex !== null ? isSelected : isLast;
+              if (!showAllCircles && !isLast && !isSelected) return null;
               return (
                 <React.Fragment key={`pt-${idx}`}>
-                  {isLast && (
+                  {isHighlighted && (
                     <Circle
                       cx={c.x}
                       cy={c.y}
@@ -487,26 +833,28 @@ export const ExerciseDetailScreen: React.FC = () => {
                   <Circle
                     cx={c.x}
                     cy={c.y}
-                    r={isLast ? 6 : 4.5}
-                    fill={isLast ? colors.primary : colors.surfaceContainer}
-                    stroke={isLast ? colors.background : colors.primaryText}
-                    strokeWidth={isLast ? 2 : 2.5}
+                    r={isHighlighted ? 6 : 4.5}
+                    fill={isHighlighted ? colors.primary : colors.surfaceContainer}
+                    stroke={isHighlighted ? colors.background : colors.primaryText}
+                    strokeWidth={isHighlighted ? 2 : 2.5}
                   />
                 </React.Fragment>
               );
             })}
           </Svg>
-        </View>
+        </Pressable>
 
-        {/* Eixo X com datas curtas em Outfit tabular */}
+        {/* Eixo X com no máximo 4 datas-âncora em Outfit tabular */}
         <View style={styles.xAxisRow}>
-          {coords.map((c, idx) => {
+          {xAxisIndices.map((idx) => {
+            const c = coords[idx];
             const isLast = idx === coords.length - 1;
             return (
               <Text
                 key={`label-${idx}`}
                 variant="labelSmall"
                 tabular
+                numberOfLines={1}
                 style={[
                   styles.xAxisLabel,
                   isLast && styles.xAxisLabelLast,
@@ -517,6 +865,8 @@ export const ExerciseDetailScreen: React.FC = () => {
             );
           })}
         </View>
+          </>
+        )}
       </View>
     );
   };
@@ -663,9 +1013,12 @@ export const ExerciseDetailScreen: React.FC = () => {
                       tabular
                       numberOfLines={1}
                       adjustsFontSizeToFit
+                      minimumFontScale={0.6}
                       style={[styles.recordNumber, isCompact && styles.recordNumberCompact]}
                     >
-                      {records.maxWeight?.weight ?? '—'}
+                      {records.maxWeight
+                        ? formatWeightNumber(records.maxWeight.weight, unit)
+                        : '—'}
                     </Text>
                     <Text variant="bodyLarge" style={styles.recordUnit}>
                       {unit}
@@ -703,9 +1056,18 @@ export const ExerciseDetailScreen: React.FC = () => {
                       tabular
                       numberOfLines={1}
                       adjustsFontSizeToFit
+                      minimumFontScale={0.6}
                       style={[styles.recordNumber, isCompact && styles.recordNumberCompact]}
                     >
-                      {records.maxVolume ? Math.round(records.maxVolume.volume) : '—'}
+                      {records.maxVolume
+                        ? ptBrIntFormatter.format(
+                            Math.round(
+                              unit === 'lb'
+                                ? records.maxVolume.volume * KG_TO_LB
+                                : records.maxVolume.volume
+                            )
+                          )
+                        : '—'}
                     </Text>
                     <Text variant="bodyLarge" style={styles.recordUnit}>
                       {unit}
@@ -762,8 +1124,8 @@ export const ExerciseDetailScreen: React.FC = () => {
           )}
         </View>
 
-        {/* 4. EVOLUÇÃO DE CARGA (EXIBIDO APENAS QUANDO HOUVER >= 2 SESSÕES) */}
-        {hasRecords && evolutionStats.points.length >= 2 && (
+        {/* 4. EVOLUÇÃO DE CARGA (EXIBIDO APENAS QUANDO HOUVER >= 2 SESSÕES TOTAIS) */}
+        {hasRecords && rawEvolutionPoints.length >= 2 && (
           <View style={styles.sectionContainer}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleLeft}>
@@ -774,14 +1136,16 @@ export const ExerciseDetailScreen: React.FC = () => {
               </View>
 
               {/* Badge de variação no ciclo */}
-              <View style={styles.cycleBadge}>
-                <TrendingUp size={12} color={colors.onPrimary} strokeWidth={2} />
-                <Text variant="labelSmall" style={styles.cycleBadgeText}>
-                  {`${evolutionStats.cycleChangePercent >= 0 ? '+' : ''}${evolutionStats.cycleChangePercent
-                    .toFixed(1)
-                    .replace('.', ',')}% no ciclo`}
-                </Text>
-              </View>
+              {evolutionStats.points.length >= 2 && (
+                <View style={styles.cycleBadge}>
+                  <TrendingUp size={12} color={colors.onPrimary} strokeWidth={2} />
+                  <Text variant="labelSmall" style={styles.cycleBadgeText}>
+                    {`${evolutionStats.cycleChangePercent >= 0 ? '+' : ''}${ptBrPercentFormatter.format(
+                      evolutionStats.cycleChangePercent
+                    )}% no ciclo`}
+                  </Text>
+                </View>
+              )}
             </View>
 
             {renderEvolutionChart()}
@@ -798,15 +1162,49 @@ export const ExerciseDetailScreen: React.FC = () => {
                   Histórico
                 </Text>
               </View>
-              <View style={styles.countBadge}>
-                <Text variant="labelSmall" style={styles.countBadgeText}>
-                  {`${sessionHistory.length} ${sessionHistory.length === 1 ? 'sessão' : 'sessões'}`}
+              <View style={[styles.countBadge, isCustomPeriod && styles.countBadgeFiltered]}>
+                <Text
+                  variant="labelSmall"
+                  style={[styles.countBadgeText, isCustomPeriod && styles.countBadgeTextFiltered]}
+                >
+                  {isCustomPeriod
+                    ? `${ptBrIntFormatter.format(filteredSessionHistory.length)} de ${ptBrIntFormatter.format(
+                        sessionHistory.length
+                      )} • filtrado`
+                    : `${ptBrIntFormatter.format(filteredSessionHistory.length)} ${
+                        filteredSessionHistory.length === 1 ? 'sessão' : 'sessões'
+                      }`}
                 </Text>
               </View>
             </View>
 
             <View style={styles.historyList}>
-              {sessionHistory.map((item) => (
+              {filteredSessionHistory.length === 0 ? (
+                <View style={styles.historyEmptyCard}>
+                  <Text variant="bodySmall" color="secondary">
+                    Nenhuma sessão registrada neste intervalo.
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setPeriod('tudo');
+                    }}
+                    style={({ pressed }) => [
+                      styles.chartResetButton,
+                      pressed && styles.periodChipPressed,
+                    ]}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="Limpar filtro de datas"
+                  >
+                    <Text variant="labelSmall" style={styles.chartResetButtonText}>
+                      Mostrar tudo
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  {filteredSessionHistory.slice(0, visibleHistoryCount).map((item) => (
                 <View key={item.sessionId} style={styles.historyCard}>
                   <View style={styles.historyCardHeader}>
                     <Text variant="bodyMedium" style={styles.historyDate}>
@@ -838,7 +1236,9 @@ export const ExerciseDetailScreen: React.FC = () => {
                       •
                     </Text>
                     <Text variant="labelSmall" tabular color="secondary">
-                      {`${item.setCount} ${item.setCount === 1 ? 'série' : 'séries'}`}
+                      {`${ptBrIntFormatter.format(item.setCount)} ${
+                        item.setCount === 1 ? 'série' : 'séries'
+                      }`}
                     </Text>
                     {exercise.defaultRestS ? (
                       <>
@@ -846,13 +1246,28 @@ export const ExerciseDetailScreen: React.FC = () => {
                           •
                         </Text>
                         <Text variant="labelSmall" tabular color="secondary">
-                          {`${exercise.defaultRestS}s descanso`}
+                          {`${formatRestDuration(exercise.defaultRestS)} descanso`}
                         </Text>
                       </>
                     ) : null}
                   </View>
                 </View>
               ))}
+
+              {filteredSessionHistory.length > visibleHistoryCount && (
+                <Button
+                  title={`Mostrar mais (${ptBrIntFormatter.format(
+                    filteredSessionHistory.length - visibleHistoryCount
+                  )} restantes)`}
+                  variant="secondary"
+                  onPress={() =>
+                    setVisibleHistoryCount((prev) => prev + HISTORY_PAGE_SIZE)
+                  }
+                  style={styles.showMoreButton}
+                />
+              )}
+                </>
+              )}
             </View>
           </View>
         )}
@@ -983,7 +1398,11 @@ export const ExerciseDetailScreen: React.FC = () => {
           </Text>
 
           {workouts.length > 0 ? (
-            <View style={styles.workoutList}>
+            <ScrollView
+              style={styles.workoutListScroll}
+              contentContainerStyle={styles.workoutList}
+              showsVerticalScrollIndicator={false}
+            >
               {workouts.map((w) => (
                 <Pressable
                   key={w.id}
@@ -997,17 +1416,23 @@ export const ExerciseDetailScreen: React.FC = () => {
                     <Dumbbell size={18} color={colors.primaryText} strokeWidth={1.75} />
                   </View>
                   <View style={styles.workoutItemInfo}>
-                    <Text variant="headline" style={styles.workoutItemName}>
+                    <Text
+                      variant="headline"
+                      numberOfLines={2}
+                      style={styles.workoutItemName}
+                    >
                       {w.name}
                     </Text>
                     <Text variant="labelSmall" color="secondary">
-                      {`${w.exerciseCount} ${w.exerciseCount === 1 ? 'exercício' : 'exercícios'}`}
+                      {`${ptBrIntFormatter.format(w.exerciseCount)} ${
+                        w.exerciseCount === 1 ? 'exercício' : 'exercícios'
+                      }`}
                     </Text>
                   </View>
                   <ChevronRight size={18} color={colors.onSurfaceVariant} strokeWidth={1.75} />
                 </Pressable>
               ))}
-            </View>
+            </ScrollView>
           ) : (
             <View style={styles.emptyWorkoutsSheet}>
               <Text variant="bodyMedium" color="secondary" style={styles.emptyWorkoutsText}>
@@ -1023,6 +1448,24 @@ export const ExerciseDetailScreen: React.FC = () => {
           )}
         </View>
       </BottomSheet>
+
+      {/* Seletor de intervalo de datas customizado */}
+      <DateRangePickerSheet
+        visible={datePickerVisible}
+        onClose={() => setDatePickerVisible(false)}
+        initialStartTs={isCustomPeriod ? period.startTs : null}
+        initialEndTs={isCustomPeriod ? period.endTs : null}
+        onApply={(range: DateRangeResult) => {
+          triggerHaptic('selection');
+          setPeriod({
+            type: 'custom',
+            startTs: range.startTs,
+            endTs: range.endTs,
+            label: range.label || formatCompactDateRange(range.startTs, range.endTs),
+          });
+          setDatePickerVisible(false);
+        }}
+      />
 
       {/* Toast de confirmação */}
       <Toast
@@ -1195,14 +1638,17 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
     marginBottom: spacing.sm,
   },
   sectionTitleLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+    flexShrink: 1,
   },
   trophyIconBox: {
     width: 24,
@@ -1259,6 +1705,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: 32,
     lineHeight: 36,
     color: colors.onSurface,
+    flexShrink: 1,
   },
   recordNumberCompact: {
     fontSize: 26,
@@ -1274,6 +1721,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontFamily: fontFamilies.dmSansMedium,
     color: colors.onSurfaceVariant,
     fontWeight: '500',
+    flexShrink: 0,
   },
   recordFooter: {
     marginTop: spacing.md,
@@ -1323,14 +1771,48 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   chartHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
     marginBottom: spacing.sm,
+  },
+  chartTopBar: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   chartPeakRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: spacing.xs,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  chartStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  chartStepperBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chartStepperBtnPressed: {
+    transform: [{ scale: 0.95 }],
+    backgroundColor: colors.surfaceContainerHighest,
+  },
+  chartStepperBtnDisabled: {
+    opacity: 0.4,
   },
   chartPeakValue: {
     fontFamily: fontFamilies.outfitBold,
@@ -1339,6 +1821,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   periodChipsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     backgroundColor: colors.surfaceContainerHigh,
     borderRadius: radii.pill,
@@ -1354,6 +1837,14 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  periodDateChip: {
+    flexDirection: 'row',
+    gap: 5,
+    maxWidth: 140,
+  },
+  periodChipPressed: {
+    transform: [{ scale: 0.97 }],
+  },
   periodChipSelected: {
     backgroundColor: colors.primary,
   },
@@ -1368,6 +1859,32 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontFamily: fontFamilies.dmSansMedium,
     fontWeight: '700',
   },
+  chartEmptyState: {
+    minHeight: 130,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    gap: spacing.sm,
+  },
+  chartEmptyText: {
+    textAlign: 'center',
+  },
+  chartResetButton: {
+    paddingHorizontal: spacing.md,
+    minHeight: 36,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chartResetButtonText: {
+    color: colors.primaryText,
+    fontFamily: fontFamilies.dmSansMedium,
+    fontWeight: '600',
+  },
   svgWrapper: {
     width: '100%',
     height: 130,
@@ -1379,7 +1896,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   xAxisRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs,
     marginTop: spacing.xs,
   },
   xAxisLabel: {
@@ -1402,13 +1919,33 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radii.pill,
   },
+  countBadgeFiltered: {
+    borderColor: withAlpha(colors.primary, 0.45),
+    backgroundColor: withAlpha(colors.primary, 0.1),
+  },
   countBadgeText: {
     color: colors.onSurfaceVariant,
     fontSize: 11,
     fontWeight: '500',
   },
+  countBadgeTextFiltered: {
+    color: colors.primaryText,
+    fontWeight: '600',
+  },
+  historyEmptyCard: {
+    backgroundColor: colors.surfaceContainer,
+    borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    padding: spacing.md,
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
   historyList: {
     gap: spacing.xs,
+  },
+  showMoreButton: {
+    marginTop: spacing.xs,
   },
   historyCard: {
     backgroundColor: colors.surfaceContainer,
@@ -1547,6 +2084,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   sheetSubtitle: {
     marginBottom: spacing.md,
     lineHeight: 18,
+  },
+  workoutListScroll: {
+    maxHeight: 320,
   },
   workoutList: {
     gap: spacing.xs,

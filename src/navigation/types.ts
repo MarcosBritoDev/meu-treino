@@ -4,7 +4,7 @@ export type MainTabParamList = {
   Inicio: undefined;
   Treinos: { importedCount?: number } | undefined;
   Biblioteca: undefined;
-  Progresso: undefined;
+  Progresso: { groupId?: string; workoutId?: string; exerciseId?: string } | undefined;
 };
 
 export type RootStackParamList = {

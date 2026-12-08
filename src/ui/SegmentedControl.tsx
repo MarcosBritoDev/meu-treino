@@ -32,6 +32,8 @@ export function SegmentedControl<T extends string | number>({
 }: SegmentedControlProps<T>) {
   const styles = useThemedStyles(createStyles);
 
+  const isCompact = options.length >= 4;
+
   return (
     <View style={[styles.container, style]}>
       {options.map((option) => {
@@ -51,14 +53,17 @@ export function SegmentedControl<T extends string | number>({
             accessibilityLabel={option.accessibilityLabel || option.label}
             style={({ pressed }) => [
               styles.segment,
+              isCompact && styles.segmentCompact,
               isSelected && styles.segmentSelected,
               pressed && !isSelected && styles.segmentPressed,
             ]}
           >
             <Text
-              variant="bodySmall"
+              variant={isCompact ? 'labelSmall' : 'bodySmall'}
+              numberOfLines={1}
               style={[
                 styles.segmentText,
+                isCompact && styles.segmentTextCompact,
                 isSelected ? styles.textSelected : styles.textUnselected,
               ]}
             >
@@ -90,6 +95,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.sm,
   },
+  segmentCompact: {
+    paddingHorizontal: spacing.xs,
+  },
   segmentSelected: {
     backgroundColor: colors.primary,
   },
@@ -99,6 +107,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   segmentText: {
     fontFamily: typography.labelSmall.fontFamily,
     textAlign: 'center',
+  },
+  segmentTextCompact: {
+    fontSize: 12,
   },
   textUnselected: {
     color: colors.onSurfaceVariant,

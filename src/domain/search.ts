@@ -330,32 +330,76 @@ export interface EvolutionStats {
   peakWeight: number;
 }
 
+export type EvolutionPresetPeriod = '4 sem' | '3 meses' | 'tudo';
+
+export type EvolutionPeriodFilter =
+  | EvolutionPresetPeriod
+  | { type: 'custom'; startTs: number; endTs: number; label?: string };
+
 /**
- * Filtra pontos de evolução por período (4 semanas, 3 meses ou tudo)
- * e calcula a variação percentual no ciclo e o pico de carga.
+ * Normaliza um intervalo de timestamps para cobrir o início do primeiro dia (00:00:00.000)
+ * até o fim do último dia (23:59:59.999) no fuso horário local.
+ */
+export function normalizeLocalDateRange(
+  startTs: number,
+  endTs: number
+): { startTs: number; endTs: number } {
+  const minTs = Math.min(startTs, endTs);
+  const maxTs = Math.max(startTs, endTs);
+  const s = new Date(minTs);
+  const e = new Date(maxTs);
+  return {
+    startTs: new Date(s.getFullYear(), s.getMonth(), s.getDate(), 0, 0, 0, 0).getTime(),
+    endTs: new Date(e.getFullYear(), e.getMonth(), e.getDate(), 23, 59, 59, 999).getTime(),
+  };
+}
+
+/**
+ * Filtra itens com timestamp `date` dentro de um intervalo normalizado por dia local.
+ */
+export function filterByDateRange<T extends { date: number }>(
+  items: T[],
+  startTs: number,
+  endTs: number
+): T[] {
+  if (!items || items.length === 0) return [];
+  const { startTs: normStart, endTs: normEnd } = normalizeLocalDateRange(startTs, endTs);
+  return items.filter((item) => item.date >= normStart && item.date <= normEnd);
+}
+
+/**
+ * Filtra pontos de evolução por período (4 semanas, 3 meses, tudo ou intervalo customizado)
+ * e calcula a variação percentual no ciclo e o pico de carga, sem fallback silencioso.
  */
 export function filterEvolutionByPeriod(
   allPoints: EvolutionPoint[],
-  period: '4 sem' | '3 meses' | 'tudo',
+  period: EvolutionPeriodFilter,
   now: number = Date.now()
 ): EvolutionStats {
   if (!allPoints || allPoints.length === 0) {
     return { points: [], cycleChangePercent: 0, peakWeight: 0 };
   }
 
-  let minDate = 0;
-  if (period === '4 sem') {
-    minDate = now - 28 * 24 * 60 * 60 * 1000;
-  } else if (period === '3 meses') {
-    minDate = now - 90 * 24 * 60 * 60 * 1000;
+  let effectivePoints: EvolutionPoint[];
+
+  if (typeof period === 'object' && period.type === 'custom') {
+    effectivePoints = filterByDateRange(allPoints, period.startTs, period.endTs);
+  } else {
+    let minDate = 0;
+    if (period === '4 sem') {
+      minDate = now - 28 * 24 * 60 * 60 * 1000;
+    } else if (period === '3 meses') {
+      minDate = now - 90 * 24 * 60 * 60 * 1000;
+    }
+
+    effectivePoints = minDate > 0
+      ? allPoints.filter((p) => p.date >= minDate)
+      : allPoints;
   }
 
-  const filtered = minDate > 0
-    ? allPoints.filter((p) => p.date >= minDate)
-    : allPoints;
-
-  // Se o filtro deixou vazio mas há pontos anteriores, mostra os pontos disponíveis
-  const effectivePoints = filtered.length > 0 ? filtered : allPoints.slice(-4);
+  if (effectivePoints.length === 0) {
+    return { points: [], cycleChangePercent: 0, peakWeight: 0 };
+  }
 
   const peakWeight = Math.max(...effectivePoints.map((p) => p.weight));
 
@@ -393,13 +437,17 @@ export function formatPtBrDateMedium(timestamp: number | null): string {
 }
 
 /**
- * Formata data no estilo "24 de outubro"
+ * Formata data no estilo "24 de outubro" (ou "24 de outubro de 2024" se for de outro ano)
  */
 export function formatPtBrDateLong(timestamp: number | null): string {
   if (!timestamp) return '—';
   const d = new Date(timestamp);
   const day = d.getDate();
   const month = LONG_MONTHS[d.getMonth()] || '';
+  const currentYear = new Date().getFullYear();
+  if (d.getFullYear() !== currentYear) {
+    return `${day} de ${month} de ${d.getFullYear()}`;
+  }
   return `${day} de ${month}`;
 }
 

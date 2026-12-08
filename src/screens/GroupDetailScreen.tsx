@@ -23,6 +23,7 @@ import {
   ArrowDown,
   Check,
   Share2,
+  TrendingUp,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, spacing, typography, withAlpha, type ThemeColors } from '../theme';
@@ -345,22 +346,44 @@ export const GroupDetailScreen: React.FC = () => {
         title="Grupo"
         onBack={() => navigation.goBack()}
         rightAction={
-          <Pressable
-            onPress={() => {
-              triggerHaptic('light');
-              setGroupMenuVisible(true);
-            }}
-            style={({ pressed }) => [
-              styles.iconButton,
-              pressed && styles.iconButtonPressed,
-            ]}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Opções do grupo"
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-          >
-            <MoreVertical size={22} color={colors.onSurfaceVariant} strokeWidth={1.75} />
-          </Pressable>
+          <View style={styles.headerActionsRow}>
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                navigation.navigate('MainTabs', {
+                  screen: 'Progresso',
+                  params: { groupId: group.id },
+                });
+              }}
+              style={({ pressed }) => [
+                styles.iconButton,
+                pressed && styles.iconButtonPressed,
+              ]}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Ver progresso do grupo"
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            >
+              <TrendingUp size={20} color={colors.primary} strokeWidth={1.85} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setGroupMenuVisible(true);
+              }}
+              style={({ pressed }) => [
+                styles.iconButton,
+                pressed && styles.iconButtonPressed,
+              ]}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Opções do grupo"
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+            >
+              <MoreVertical size={22} color={colors.onSurfaceVariant} strokeWidth={1.75} />
+            </Pressable>
+          </View>
         }
       />
 
@@ -994,6 +1017,11 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   notFoundButton: {
     marginTop: spacing.md,
   },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
   iconButton: {
     width: 44,
     height: 44,
@@ -1003,6 +1031,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   iconButtonPressed: {
     backgroundColor: colors.surfaceContainerHigh,
+    transform: [{ scale: 0.97 }],
   },
 
   // Identidade do Grupo

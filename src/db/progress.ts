@@ -52,11 +52,43 @@ export function isCustomDateRange(filter: PeriodFilter): filter is CustomDateRan
 export interface SessionHistoryItem {
   id: string;
   name: string;
+  workoutId?: string | null;
+  groupId?: string | null;
   startedAt: number;
   endedAt: number;
   durationMin: number;
   volumeKg: number;
   hasPr: boolean;
+}
+
+export interface ProgressGroupFilterOption {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+export interface ProgressWorkoutFilterOption {
+  id: string;
+  groupId: string;
+  name: string;
+}
+
+export interface ProgressExerciseFilterOption {
+  id: string;
+  name: string;
+  muscleGroup: string;
+  workoutIds: string[];
+  groupIds: string[];
+}
+
+export interface ProgressEvolutionPoint {
+  sessionId: string;
+  workoutId: string | null;
+  workoutName: string;
+  date: number;
+  durationMin: number;
+  volumeKg: number;
+  validSetsCount: number;
 }
 
 export interface PRItem {
@@ -112,6 +144,17 @@ export interface ProgressScreenData {
   muscleDistribution: MuscleDistributionItem[];
   // Evolução de força (1RM estimado)
   strengthProgression: StrengthProgressionItem[];
+  // Filtro e gráfico de evolução por Grupo / Treino / Exercício
+  groupFilterOptions?: ProgressGroupFilterOption[];
+  workoutFilterOptions?: ProgressWorkoutFilterOption[];
+  exerciseFilterOptions?: ProgressExerciseFilterOption[];
+  evolutionPoints?: ProgressEvolutionPoint[];
+}
+
+export interface ProgressFilterParams {
+  groupId?: string | null;
+  workoutId?: string | null;
+  exerciseId?: string | null;
 }
 
 /**
@@ -119,7 +162,8 @@ export interface ProgressScreenData {
  */
 export function getProgressScreenData(
   period: PeriodFilter = '7d',
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  filters?: ProgressFilterParams
 ): ProgressScreenData {
   const rawDb = getExpoDb();
   const now = referenceDate.getTime();
@@ -150,9 +194,52 @@ export function getProgressScreenData(
     // fallback 3
   }
 
+  // 2.1 Opções de filtro por Grupo e Treino
+  let groupFilterOptions: ProgressGroupFilterOption[] = [];
+  let workoutFilterOptions: ProgressWorkoutFilterOption[] = [];
+  try {
+    const grpRows = rawDb.getAllSync<{
+      id: string;
+      name: string;
+      is_active: number | null;
+    }>(
+      `SELECT id, name, is_active
+       FROM groups
+       ORDER BY is_active DESC, position ASC, name ASC`
+    );
+    groupFilterOptions = grpRows.map((g) => ({
+      id: g.id,
+      name: sanitizeLabel(g.name, 'Grupo sem nome'),
+      isActive: Boolean(g.is_active),
+    }));
+
+    const wrkRows = rawDb.getAllSync<{
+      id: string;
+      group_id: string | null;
+      name: string;
+    }>(
+      `SELECT id, group_id, name
+       FROM workouts
+       WHERE group_id IS NOT NULL AND is_active = 1
+       ORDER BY position ASC, name ASC`
+    );
+    workoutFilterOptions = wrkRows
+      .filter((w): w is { id: string; group_id: string; name: string } => Boolean(w.group_id))
+      .map((w) => ({
+        id: w.id,
+        groupId: w.group_id,
+        name: sanitizeLabel(w.name, 'Treino sem nome'),
+      }));
+  } catch {
+    groupFilterOptions = [];
+    workoutFilterOptions = [];
+  }
+
   // 3. Buscar todas as sessões concluídas
   const sessionRows = rawDb.getAllSync<{
     id: string;
+    workout_id: string | null;
+    group_id: string | null;
     name_snapshot: string;
     started_at: number;
     ended_at: number | null;
@@ -160,6 +247,8 @@ export function getProgressScreenData(
   }>(
     `SELECT 
       s.id,
+      s.workout_id,
+      w.group_id,
       s.name_snapshot,
       s.started_at,
       s.ended_at,
@@ -174,6 +263,7 @@ export function getProgressScreenData(
           AND st.completed_at IS NOT NULL
       ) AS has_pr
      FROM sessions s
+     LEFT JOIN workouts w ON s.workout_id = w.id
      WHERE s.status = 'completed'
      ORDER BY COALESCE(s.ended_at, s.started_at) DESC`
   );
@@ -181,6 +271,11 @@ export function getProgressScreenData(
   // 4. Buscar todas as séries concluídas válidas para volume (Halteres = 2×)
   const setRows = rawDb.getAllSync<{
     session_id: string;
+    workout_id: string | null;
+    group_id: string | null;
+    exercise_id: string;
+    exercise_name: string;
+    muscle_group: string;
     equipment: string;
     weight: number;
     reps: number;
@@ -189,6 +284,11 @@ export function getProgressScreenData(
   }>(
     `SELECT 
       se.session_id,
+      s.workout_id,
+      w.group_id,
+      se.exercise_id,
+      e.name AS exercise_name,
+      e.muscle_group,
       e.equipment,
       st.weight,
       st.reps,
@@ -198,6 +298,7 @@ export function getProgressScreenData(
      JOIN exercises e ON se.exercise_id = e.id
      JOIN sets st ON st.session_exercise_id = se.id
      JOIN sessions s ON se.session_id = s.id
+     LEFT JOIN workouts w ON s.workout_id = w.id
      WHERE s.status = 'completed'
        AND st.completed_at IS NOT NULL
        AND (st.is_warmup = 0 OR st.is_warmup IS NULL)
@@ -205,24 +306,97 @@ export function getProgressScreenData(
   );
 
   // Mapa de volume total por sessão (Halteres multiplicam por 2)
-  // E contagem de séries válidas por sessão
+  // E contagem de séries válidas por sessão + por (sessão, exercício)
   const sessionVolumeMap = new Map<string, number>();
   const sessionValidSetsMap = new Map<string, number>();
+  const sessionExerciseVolumeMap = new Map<string, number>();
+  const sessionExerciseSetsMap = new Map<string, number>();
+  const exerciseFilterBuilder = new Map<
+    string,
+    { name: string; muscleGroup: string; workoutIds: Set<string>; groupIds: Set<string> }
+  >();
 
   for (const r of setRows) {
     const isDumbbell = isDumbbellEquipment(r.equipment);
     const multiplier = isDumbbell ? 2 : 1;
     const w = Number(r.weight) || 0;
     const reps = Number(r.reps) || 0;
-    if (w > 0 && reps > 0) {
-      const setVol = w * multiplier * reps;
-      const current = sessionVolumeMap.get(r.session_id) || 0;
-      sessionVolumeMap.set(r.session_id, current + setVol);
-    }
+    const setVol = w > 0 && reps > 0 ? w * multiplier * reps : 0;
 
-    const curSets = sessionValidSetsMap.get(r.session_id) || 0;
-    sessionValidSetsMap.set(r.session_id, curSets + 1);
+    if (setVol > 0) {
+      sessionVolumeMap.set(r.session_id, (sessionVolumeMap.get(r.session_id) || 0) + setVol);
+    }
+    sessionValidSetsMap.set(r.session_id, (sessionValidSetsMap.get(r.session_id) || 0) + 1);
+
+    const exKey = `${r.session_id}::${r.exercise_id}`;
+    if (setVol > 0) {
+      sessionExerciseVolumeMap.set(exKey, (sessionExerciseVolumeMap.get(exKey) || 0) + setVol);
+    }
+    sessionExerciseSetsMap.set(exKey, (sessionExerciseSetsMap.get(exKey) || 0) + 1);
+
+    let exEntry = exerciseFilterBuilder.get(r.exercise_id);
+    if (!exEntry) {
+      exEntry = {
+        name: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
+        muscleGroup: normalizeMuscleName(r.muscle_group),
+        workoutIds: new Set<string>(),
+        groupIds: new Set<string>(),
+      };
+      exerciseFilterBuilder.set(r.exercise_id, exEntry);
+    }
+    if (r.workout_id) exEntry.workoutIds.add(r.workout_id);
+    if (r.group_id) exEntry.groupIds.add(r.group_id);
   }
+
+  // Também inclui exercícios planejados nos treinos ativos (mesmo sem sessões concluídas ainda)
+  try {
+    const plannedExRows = rawDb.getAllSync<{
+      exercise_id: string;
+      exercise_name: string;
+      muscle_group: string;
+      workout_id: string;
+      group_id: string | null;
+    }>(
+      `SELECT 
+        we.exercise_id,
+        e.name AS exercise_name,
+        e.muscle_group,
+        we.workout_id,
+        w.group_id
+       FROM workout_exercises we
+       JOIN exercises e ON we.exercise_id = e.id
+       JOIN workouts w ON we.workout_id = w.id
+       WHERE w.is_active = 1`
+    );
+    for (const r of plannedExRows) {
+      let exEntry = exerciseFilterBuilder.get(r.exercise_id);
+      if (!exEntry) {
+        exEntry = {
+          name: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
+          muscleGroup: normalizeMuscleName(r.muscle_group),
+          workoutIds: new Set<string>(),
+          groupIds: new Set<string>(),
+        };
+        exerciseFilterBuilder.set(r.exercise_id, exEntry);
+      }
+      if (r.workout_id) exEntry.workoutIds.add(r.workout_id);
+      if (r.group_id) exEntry.groupIds.add(r.group_id);
+    }
+  } catch {
+    // ignora falha opcional
+  }
+
+  const exerciseFilterOptions: ProgressExerciseFilterOption[] = Array.from(
+    exerciseFilterBuilder.entries()
+  )
+    .map(([id, info]) => ({
+      id,
+      name: info.name,
+      muscleGroup: info.muscleGroup,
+      workoutIds: Array.from(info.workoutIds),
+      groupIds: Array.from(info.groupIds),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
   const sessionList: SessionHistoryItem[] = sessionRows.map((s) => {
     const started = resolveValidTimestamp(s.started_at);
@@ -236,6 +410,8 @@ export function getProgressScreenData(
     return {
       id: s.id,
       name: sanitizeLabel(s.name_snapshot, 'Treino sem nome'),
+      workoutId: s.workout_id ?? null,
+      groupId: s.group_id ?? null,
       startedAt: started,
       endedAt: ended,
       durationMin: durMin,
@@ -291,6 +467,38 @@ export function getProgressScreenData(
     if (endTs !== null && s.endedAt > endTs) return false;
     return true;
   });
+
+  // 5.1 Pontos de evolução filtrados por Grupo, Treino e Exercício (ordem cronológica crescente)
+  const activeGroupId = filters?.groupId ?? null;
+  const activeWorkoutId = filters?.workoutId ?? null;
+  const activeExerciseId = filters?.exerciseId ?? null;
+  const evolutionPoints: ProgressEvolutionPoint[] = periodSessions
+    .filter((s) => {
+      if (activeGroupId && s.groupId !== activeGroupId) return false;
+      if (activeWorkoutId && s.workoutId !== activeWorkoutId) return false;
+      if (activeExerciseId && !sessionExerciseSetsMap.has(`${s.id}::${activeExerciseId}`)) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => (a.endedAt || a.startedAt) - (b.endedAt || b.startedAt))
+    .map((s) => {
+      const exKey = activeExerciseId ? `${s.id}::${activeExerciseId}` : null;
+      const vol = exKey ? sessionExerciseVolumeMap.get(exKey) || 0 : s.volumeKg;
+      const setsCount = exKey
+        ? sessionExerciseSetsMap.get(exKey) || 0
+        : sessionValidSetsMap.get(s.id) || 0;
+      return {
+        sessionId: s.id,
+        workoutId: s.workoutId ?? null,
+        workoutName: s.name,
+        date: s.endedAt || s.startedAt,
+        durationMin: s.durationMin,
+        volumeKg: Math.round(vol * 100) / 100,
+        validSetsCount: setsCount,
+      };
+    });
 
   const periodVolumeKg = periodSessions.reduce((acc, curr) => acc + curr.volumeKg, 0);
   const periodDurationMin = periodSessions.reduce((acc, curr) => acc + curr.durationMin, 0);
@@ -579,5 +787,680 @@ export function getProgressScreenData(
     periodWorkoutCount,
     muscleDistribution,
     strengthProgression,
+    groupFilterOptions,
+    workoutFilterOptions,
+    exerciseFilterOptions,
+    evolutionPoints,
+  };
+}
+
+export interface AiExportSetItem {
+  index: number;
+  weightKg: number;
+  reps: number;
+  rpe: number | null;
+  isWarmup: boolean;
+  type: string;
+  dropPercent: number | null;
+  techniqueConfig: string | null;
+  subReps: string | null;
+  isPrWeight: boolean;
+  isPrVolume: boolean;
+}
+
+export interface AiExportExerciseItem {
+  exerciseId: string;
+  name: string;
+  muscleGroup: string;
+  equipment: string;
+  restS: number;
+  note: string | null;
+  supersetId: string | null;
+  supersetType: string | null;
+  sets: AiExportSetItem[];
+}
+
+export interface AiExportSessionItem {
+  id: string;
+  name: string;
+  startedAt: number;
+  endedAt: number;
+  durationMin: number;
+  totalVolumeKg: number;
+  validSetsCount: number;
+  exercises: AiExportExerciseItem[];
+}
+
+export interface AiExportMuscleVolumeRow {
+  muscleGroup: string;
+  validSets: number;
+  avgSetsPerWeek: number;
+  volumeKg: number;
+  percentOfTotal: number;
+}
+
+export interface AiExportBestSet {
+  weightKg: number;
+  reps: number;
+  e1rmKg: number;
+}
+
+export type AiProgressionStatus = 'Evoluindo' | 'Estagnado' | 'Queda' | '1 sessão';
+
+export interface AiExportExerciseProgressionRow {
+  exerciseId: string;
+  name: string;
+  muscleGroup: string;
+  equipment: string;
+  sessionCount: number;
+  firstBestSet: AiExportBestSet;
+  lastBestSet: AiExportBestSet;
+  e1rmKg: number | null;
+  status: AiProgressionStatus;
+}
+
+export interface AiExportPrItem {
+  exerciseName: string;
+  muscleGroup: string;
+  equipment: string;
+  weightKg: number;
+  reps: number;
+  date: number;
+  e1rmKg: number | null;
+  isPrWeight: boolean;
+  isPrVolume: boolean;
+}
+
+export interface AiWorkoutExportData {
+  unit: WeightUnit;
+  periodLabel: string;
+  comparisonLabel: string | null;
+  startDateTs: number;
+  endDateTs: number;
+  durationDays: number;
+  activeFilterLabel: string;
+  sessionCount: number;
+  avgFrequencyPerWeek: number;
+  avgDurationMin: number;
+  totalVolumeKg: number;
+  totalValidSets: number;
+  previousPeriodVolumeKg: number | null;
+  previousPeriodValidSets: number | null;
+  volumeDeltaPercent: number | null;
+  setsDeltaPercent: number | null;
+  prs: AiExportPrItem[];
+  muscleVolume: AiExportMuscleVolumeRow[];
+  exerciseProgression: AiExportExerciseProgressionRow[];
+  sessions: AiExportSessionItem[];
+}
+
+function getPeriodLabel(period: PeriodFilter): string {
+  if (isCustomDateRange(period)) return period.label;
+  if (period === '7d') return 'Últimos 7 dias';
+  if (period === '30d') return 'Últimos 30 dias';
+  if (period === '90d') return 'Últimos 90 dias';
+  return 'Todo o histórico';
+}
+
+function getBestSetScore(set: { weightKg: number; reps: number }): number {
+  if (set.weightKg > 0 && set.reps <= 12) {
+    return calcEpley1RM(set.weightKg, set.reps);
+  }
+  if (set.weightKg > 0) {
+    return set.weightKg * set.reps;
+  }
+  return set.reps;
+}
+
+function computeProgressionStatus(
+  sessionCount: number,
+  first: AiExportBestSet,
+  last: AiExportBestSet
+): AiProgressionStatus {
+  if (sessionCount <= 1) return '1 sessão';
+
+  if (first.weightKg > 0 && last.weightKg > 0 && first.reps <= 12 && last.reps <= 12) {
+    const diff = last.e1rmKg - first.e1rmKg;
+    if (diff >= 0.5) return 'Evoluindo';
+    if (diff <= -0.5) return 'Queda';
+    return 'Estagnado';
+  }
+
+  const firstScore = getBestSetScore(first);
+  const lastScore = getBestSetScore(last);
+  if (lastScore > firstScore) return 'Evoluindo';
+  if (lastScore < firstScore) return 'Queda';
+  return 'Estagnado';
+}
+
+/**
+ * Carrega opções de Grupo e Treino para o filtro de escopo da exportação IA.
+ */
+export function getExportScopeOptions(): {
+  groups: ProgressGroupFilterOption[];
+  workouts: ProgressWorkoutFilterOption[];
+} {
+  const rawDb = getExpoDb();
+  let groups: ProgressGroupFilterOption[] = [];
+  let workouts: ProgressWorkoutFilterOption[] = [];
+
+  try {
+    const grpRows = rawDb.getAllSync<{
+      id: string;
+      name: string;
+      is_active: number | null;
+    }>(
+      `SELECT id, name, is_active
+       FROM groups
+       ORDER BY is_active DESC, position ASC, name ASC`
+    );
+    groups = grpRows.map((g) => ({
+      id: g.id,
+      name: sanitizeLabel(g.name, 'Grupo sem nome'),
+      isActive: Boolean(g.is_active),
+    }));
+
+    const wrkRows = rawDb.getAllSync<{
+      id: string;
+      group_id: string | null;
+      name: string;
+    }>(
+      `SELECT id, group_id, name
+       FROM workouts
+       WHERE group_id IS NOT NULL AND is_active = 1
+       ORDER BY position ASC, name ASC`
+    );
+    workouts = wrkRows
+      .filter((w): w is { id: string; group_id: string; name: string } => Boolean(w.group_id))
+      .map((w) => ({
+        id: w.id,
+        groupId: w.group_id,
+        name: sanitizeLabel(w.name, 'Treino sem nome'),
+      }));
+  } catch {
+    groups = [];
+    workouts = [];
+  }
+
+  return { groups, workouts };
+}
+
+/**
+ * Carrega todos os dados necessários para gerar a exportação completa em Markdown para IA.
+ */
+export function getAiWorkoutExportData(
+  period: PeriodFilter = '30d',
+  filters?: { groupId?: string | null; workoutId?: string | null },
+  referenceDate: Date = new Date()
+): AiWorkoutExportData {
+  const rawDb = getExpoDb();
+  const now = referenceDate.getTime();
+  const MS_DAY = 24 * 60 * 60 * 1000;
+
+  let unit: WeightUnit = 'kg';
+  try {
+    const sRows = rawDb.getAllSync<{ unit?: string }>(
+      'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
+    );
+    if (sRows.length > 0 && sRows[0].unit === 'lb') {
+      unit = 'lb';
+    }
+  } catch {
+    // fallback kg
+  }
+
+  const activeGroupId = filters?.groupId ?? null;
+  const activeWorkoutId = filters?.workoutId ?? null;
+
+  let groupName: string | null = null;
+  let workoutName: string | null = null;
+  try {
+    if (activeGroupId) {
+      const gRows = rawDb.getAllSync<{ name: string }>(
+        'SELECT name FROM groups WHERE id = ? LIMIT 1',
+        [activeGroupId]
+      );
+      if (gRows.length > 0) {
+        groupName = sanitizeLabel(gRows[0].name, 'Grupo');
+      }
+    }
+    if (activeWorkoutId) {
+      const wRows = rawDb.getAllSync<{ name: string }>(
+        'SELECT name FROM workouts WHERE id = ? LIMIT 1',
+        [activeWorkoutId]
+      );
+      if (wRows.length > 0) {
+        workoutName = sanitizeLabel(wRows[0].name, 'Treino');
+      }
+    }
+  } catch {
+    // ignora falha opcional
+  }
+
+  const activeFilterLabel =
+    groupName && workoutName
+      ? `${groupName} · ${workoutName}`
+      : workoutName || groupName || 'Todos os treinos';
+
+  let startTs: number | null = null;
+  let endTs: number | null = null;
+  let prevStartTs: number | null = null;
+  let prevEndTs: number | null = null;
+  let comparisonLabel: string | null = null;
+  let durationDays = 1;
+
+  if (isCustomDateRange(period)) {
+    startTs = period.startTs;
+    endTs = period.endTs;
+    durationDays = Math.max(1, Math.round((endTs - startTs) / MS_DAY));
+    prevStartTs = startTs - durationDays * MS_DAY;
+    prevEndTs = startTs;
+    comparisonLabel = `${durationDays}d ant.`;
+  } else if (period === '7d') {
+    startTs = now - 7 * MS_DAY;
+    endTs = now;
+    durationDays = 7;
+    prevStartTs = now - 14 * MS_DAY;
+    prevEndTs = startTs;
+    comparisonLabel = '7d ant.';
+  } else if (period === '30d') {
+    startTs = now - 30 * MS_DAY;
+    endTs = now;
+    durationDays = 30;
+    prevStartTs = now - 60 * MS_DAY;
+    prevEndTs = startTs;
+    comparisonLabel = '30d ant.';
+  } else if (period === '90d') {
+    startTs = now - 90 * MS_DAY;
+    endTs = now;
+    durationDays = 90;
+    prevStartTs = now - 180 * MS_DAY;
+    prevEndTs = startTs;
+    comparisonLabel = '90d ant.';
+  }
+
+  const allSessionRows = rawDb.getAllSync<{
+    id: string;
+    workout_id: string | null;
+    group_id: string | null;
+    name_snapshot: string;
+    started_at: number;
+    ended_at: number | null;
+  }>(
+    `SELECT
+      s.id,
+      s.workout_id,
+      w.group_id,
+      s.name_snapshot,
+      s.started_at,
+      s.ended_at
+     FROM sessions s
+     LEFT JOIN workouts w ON s.workout_id = w.id
+     WHERE s.status = 'completed'
+     ORDER BY COALESCE(s.ended_at, s.started_at) ASC`
+  );
+
+  const filteredBySplit = allSessionRows
+    .filter((s) => {
+      if (activeGroupId && s.group_id !== activeGroupId) return false;
+      if (activeWorkoutId && s.workout_id !== activeWorkoutId) return false;
+      return true;
+    })
+    .map((s) => {
+      const started = resolveValidTimestamp(s.started_at);
+      const rawEnded = resolveValidTimestamp(s.ended_at, started);
+      const ended = started > 0 && rawEnded < started ? started : rawEnded;
+      const durMin =
+        started > 0 && ended >= started
+          ? Math.max(1, Math.round(Math.max(60000, ended - started) / 60000))
+          : 1;
+      return {
+        id: s.id,
+        name: sanitizeLabel(s.name_snapshot, 'Treino sem nome'),
+        startedAt: started,
+        endedAt: ended,
+        durationMin: durMin,
+      };
+    });
+
+  const currentRawSessions = filteredBySplit.filter((s) => {
+    const time = s.endedAt || s.startedAt;
+    if (startTs !== null && time < startTs) return false;
+    if (endTs !== null && time > endTs) return false;
+    return true;
+  });
+
+  const previousRawSessions =
+    prevStartTs !== null && prevEndTs !== null
+      ? filteredBySplit.filter((s) => {
+          const time = s.endedAt || s.startedAt;
+          return time >= prevStartTs! && time < prevEndTs!;
+        })
+      : [];
+
+  let actualStartTs = startTs ?? now;
+  let actualEndTs = endTs ?? now;
+  if (startTs === null) {
+    if (currentRawSessions.length > 0) {
+      actualStartTs = currentRawSessions[0].startedAt || currentRawSessions[0].endedAt;
+      actualEndTs =
+        currentRawSessions[currentRawSessions.length - 1].endedAt ||
+        currentRawSessions[currentRawSessions.length - 1].startedAt;
+      durationDays = Math.max(1, Math.round((actualEndTs - actualStartTs) / MS_DAY) + 1);
+    } else {
+      durationDays = 1;
+    }
+  }
+
+  const relevantIds = new Set<string>([
+    ...currentRawSessions.map((s) => s.id),
+    ...previousRawSessions.map((s) => s.id),
+  ]);
+
+  const detailRows =
+    relevantIds.size > 0
+      ? rawDb.getAllSync<{
+          session_id: string;
+          session_exercise_id: string;
+          exercise_id: string;
+          exercise_position: number;
+          rest_s: number | null;
+          note: string | null;
+          superset_id: string | null;
+          superset_type: string | null;
+          exercise_name: string;
+          muscle_group: string;
+          equipment: string;
+          set_index: number;
+          weight: number;
+          reps: number;
+          rpe: number | null;
+          is_warmup: number | null;
+          type: string | null;
+          drop_percent: number | null;
+          technique_config: string | null;
+          sub_reps: string | null;
+          is_pr_weight: number | null;
+          is_pr_volume: number | null;
+        }>(
+          `SELECT
+            se.session_id,
+            se.id AS session_exercise_id,
+            se.exercise_id,
+            se.position AS exercise_position,
+            se.rest_s,
+            se.note,
+            se.superset_id,
+            se.superset_type,
+            e.name AS exercise_name,
+            e.muscle_group,
+            e.equipment,
+            st."index" AS set_index,
+            st.weight,
+            st.reps,
+            st.rpe,
+            st.is_warmup,
+            st.type,
+            st.drop_percent,
+            st.technique_config,
+            st.sub_reps,
+            st.is_pr_weight,
+            st.is_pr_volume
+           FROM session_exercises se
+           JOIN exercises e ON se.exercise_id = e.id
+           JOIN sets st ON st.session_exercise_id = se.id
+           WHERE st.completed_at IS NOT NULL
+           ORDER BY se.position ASC, st."index" ASC`
+        )
+      : [];
+
+  const sessionExerciseMap = new Map<string, Map<string, AiExportExerciseItem>>();
+  const sessionVolumeMap = new Map<string, number>();
+  const sessionValidSetsMap = new Map<string, number>();
+
+  for (const row of detailRows) {
+    if (!relevantIds.has(row.session_id)) continue;
+
+    const isWarmup = Boolean(row.is_warmup) || row.type === 'warmup';
+    const equipment = sanitizeOptionalEquipment(row.equipment);
+    const weightKg = Number(row.weight) || 0;
+    const reps = Number(row.reps) || 0;
+    const multiplier = isDumbbellEquipment(equipment) ? 2 : 1;
+    const setVol = !isWarmup && weightKg > 0 && reps > 0 ? weightKg * multiplier * reps : 0;
+
+    if (!isWarmup) {
+      sessionValidSetsMap.set(row.session_id, (sessionValidSetsMap.get(row.session_id) || 0) + 1);
+      if (setVol > 0) {
+        sessionVolumeMap.set(row.session_id, (sessionVolumeMap.get(row.session_id) || 0) + setVol);
+      }
+    }
+
+    let exMap = sessionExerciseMap.get(row.session_id);
+    if (!exMap) {
+      exMap = new Map();
+      sessionExerciseMap.set(row.session_id, exMap);
+    }
+
+    let exItem = exMap.get(row.session_exercise_id);
+    if (!exItem) {
+      exItem = {
+        exerciseId: row.exercise_id,
+        name: sanitizeLabel(row.exercise_name, 'Exercício sem nome'),
+        muscleGroup: normalizeMuscleName(row.muscle_group),
+        equipment,
+        restS: row.rest_s ?? 90,
+        note: row.note && row.note.trim().length > 0 ? row.note.trim() : null,
+        supersetId: row.superset_id ?? null,
+        supersetType: row.superset_type ?? null,
+        sets: [],
+      };
+      exMap.set(row.session_exercise_id, exItem);
+    }
+
+    exItem.sets.push({
+      index: row.set_index,
+      weightKg,
+      reps,
+      rpe: row.rpe ?? null,
+      isWarmup,
+      type: row.type || 'normal',
+      dropPercent: row.drop_percent ?? null,
+      techniqueConfig: row.technique_config ?? null,
+      subReps: row.sub_reps ?? null,
+      isPrWeight: Boolean(row.is_pr_weight),
+      isPrVolume: Boolean(row.is_pr_volume),
+    });
+  }
+
+  const sessions: AiExportSessionItem[] = currentRawSessions.map((s) => {
+    const exMap = sessionExerciseMap.get(s.id);
+    return {
+      id: s.id,
+      name: s.name,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      durationMin: s.durationMin,
+      totalVolumeKg: Math.round((sessionVolumeMap.get(s.id) || 0) * 100) / 100,
+      validSetsCount: sessionValidSetsMap.get(s.id) || 0,
+      exercises: exMap ? Array.from(exMap.values()) : [],
+    };
+  });
+
+  const sessionCount = sessions.length;
+  const totalVolumeKg = Math.round(
+    sessions.reduce((acc, s) => acc + s.totalVolumeKg, 0) * 100
+  ) / 100;
+  const totalValidSets = sessions.reduce((acc, s) => acc + s.validSetsCount, 0);
+  const totalDurationMin = sessions.reduce((acc, s) => acc + s.durationMin, 0);
+  const avgDurationMin = sessionCount > 0 ? Math.round(totalDurationMin / sessionCount) : 0;
+  const weeks = Math.max(1 / 7, durationDays / 7);
+  const avgFrequencyPerWeek = Math.round((sessionCount / weeks) * 10) / 10;
+
+  let previousPeriodVolumeKg: number | null = null;
+  let previousPeriodValidSets: number | null = null;
+  let volumeDeltaPercent: number | null = null;
+  let setsDeltaPercent: number | null = null;
+
+  if (prevStartTs !== null && prevEndTs !== null) {
+    previousPeriodVolumeKg =
+      Math.round(
+        previousRawSessions.reduce((acc, s) => acc + (sessionVolumeMap.get(s.id) || 0), 0) * 100
+      ) / 100;
+    previousPeriodValidSets = previousRawSessions.reduce(
+      (acc, s) => acc + (sessionValidSetsMap.get(s.id) || 0),
+      0
+    );
+    volumeDeltaPercent = calcVolumeDeltaPercent(totalVolumeKg, previousPeriodVolumeKg);
+    setsDeltaPercent = calcVolumeDeltaPercent(totalValidSets, previousPeriodValidSets);
+  }
+
+  // Volume e séries por grupo muscular
+  const muscleAcc = new Map<string, { validSets: number; volumeKg: number }>();
+  const prs: AiExportPrItem[] = [];
+  const progressionAcc = new Map<
+    string,
+    {
+      exerciseId: string;
+      name: string;
+      muscleGroup: string;
+      equipment: string;
+      sessionBests: Map<string, { sessionTime: number; best: AiExportBestSet; score: number }>;
+    }
+  >();
+
+  for (const sess of sessions) {
+    const sessTime = sess.endedAt || sess.startedAt;
+    for (const ex of sess.exercises) {
+      const multiplier = isDumbbellEquipment(ex.equipment) ? 2 : 1;
+
+      for (const st of ex.sets) {
+        if (st.isWarmup) continue;
+
+        const mEntry = muscleAcc.get(ex.muscleGroup) ?? { validSets: 0, volumeKg: 0 };
+        mEntry.validSets += 1;
+        if (st.weightKg > 0 && st.reps > 0) {
+          mEntry.volumeKg += st.weightKg * multiplier * st.reps;
+        }
+        muscleAcc.set(ex.muscleGroup, mEntry);
+
+        if ((st.isPrWeight || st.isPrVolume) && st.type !== 'drop' && st.reps >= 1) {
+          const e1rm =
+            st.weightKg > 0 && st.reps <= 12 ? calcEpley1RM(st.weightKg, st.reps) : null;
+          prs.push({
+            exerciseName: ex.name,
+            muscleGroup: ex.muscleGroup,
+            equipment: ex.equipment,
+            weightKg: st.weightKg,
+            reps: st.reps,
+            date: sessTime,
+            e1rmKg: e1rm && e1rm > 0 ? e1rm : null,
+            isPrWeight: st.isPrWeight,
+            isPrVolume: st.isPrVolume,
+          });
+        }
+
+        if (st.type === 'drop' || st.reps < 1) continue;
+
+        let progEntry = progressionAcc.get(ex.exerciseId);
+        if (!progEntry) {
+          progEntry = {
+            exerciseId: ex.exerciseId,
+            name: ex.name,
+            muscleGroup: ex.muscleGroup,
+            equipment: ex.equipment,
+            sessionBests: new Map(),
+          };
+          progressionAcc.set(ex.exerciseId, progEntry);
+        }
+
+        const score = getBestSetScore({ weightKg: st.weightKg, reps: st.reps });
+        const existingBest = progEntry.sessionBests.get(sess.id);
+        if (!existingBest || score > existingBest.score) {
+          const e1rm =
+            st.weightKg > 0 && st.reps <= 12 ? calcEpley1RM(st.weightKg, st.reps) : 0;
+          progEntry.sessionBests.set(sess.id, {
+            sessionTime: sessTime,
+            best: {
+              weightKg: st.weightKg,
+              reps: st.reps,
+              e1rmKg: e1rm,
+            },
+            score,
+          });
+        }
+      }
+    }
+  }
+
+  const muscleVolume: AiExportMuscleVolumeRow[] = Array.from(muscleAcc.entries())
+    .map(([muscleGroup, info]) => {
+      const vol = Math.round(info.volumeKg * 100) / 100;
+      const pct =
+        totalVolumeKg > 0
+          ? Math.round((vol / totalVolumeKg) * 1000) / 10
+          : totalValidSets > 0
+          ? Math.round((info.validSets / totalValidSets) * 1000) / 10
+          : 0;
+      return {
+        muscleGroup,
+        validSets: info.validSets,
+        avgSetsPerWeek: Math.round((info.validSets / weeks) * 10) / 10,
+        volumeKg: vol,
+        percentOfTotal: pct,
+      };
+    })
+    .sort((a, b) => b.validSets - a.validSets || b.volumeKg - a.volumeKg);
+
+  const exerciseProgression: AiExportExerciseProgressionRow[] = Array.from(
+    progressionAcc.values()
+  )
+    .map((entry) => {
+      const ordered = Array.from(entry.sessionBests.values()).sort(
+        (a, b) => a.sessionTime - b.sessionTime
+      );
+      const firstBestSet = ordered[0].best;
+      const lastBestSet = ordered[ordered.length - 1].best;
+      const sessionCountForEx = ordered.length;
+      const e1rmKg =
+        lastBestSet.weightKg > 0 && lastBestSet.reps <= 12 && lastBestSet.e1rmKg > 0
+          ? lastBestSet.e1rmKg
+          : null;
+      const status = computeProgressionStatus(sessionCountForEx, firstBestSet, lastBestSet);
+
+      return {
+        exerciseId: entry.exerciseId,
+        name: entry.name,
+        muscleGroup: entry.muscleGroup,
+        equipment: entry.equipment,
+        sessionCount: sessionCountForEx,
+        firstBestSet,
+        lastBestSet,
+        e1rmKg,
+        status,
+      };
+    })
+    .sort((a, b) => b.sessionCount - a.sessionCount || a.name.localeCompare(b.name, 'pt-BR'));
+
+  return {
+    unit,
+    periodLabel: getPeriodLabel(period),
+    comparisonLabel,
+    startDateTs: actualStartTs,
+    endDateTs: actualEndTs,
+    durationDays,
+    activeFilterLabel,
+    sessionCount,
+    avgFrequencyPerWeek,
+    avgDurationMin,
+    totalVolumeKg,
+    totalValidSets,
+    previousPeriodVolumeKg,
+    previousPeriodValidSets,
+    volumeDeltaPercent,
+    setsDeltaPercent,
+    prs: prs.sort((a, b) => b.date - a.date),
+    muscleVolume,
+    exerciseProgression,
+    sessions,
   };
 }

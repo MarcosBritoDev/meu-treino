@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -10,9 +10,9 @@ import {
 } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../navigation/types';
+import { RootStackParamList, MainTabParamList } from '../navigation/types';
 import { radii, spacing, fontFamilies, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
@@ -27,8 +27,15 @@ import {
   MuscleIcon,
   DateRangePickerSheet,
   DateRangeResult,
+  ExportAiSummarySheet,
+  AllExercisesSheet,
+  StrengthProgressionRow,
+  WorkoutProgressTab,
+  Toast,
+  ToastType,
   triggerHaptic,
 } from '../ui';
+import { startWorkoutSession } from '../db/workouts';
 import {
   TrendingUp,
   Clock,
@@ -39,6 +46,8 @@ import {
   RotateCcw,
   Flame,
   X,
+  Share2,
+  Settings,
 } from 'lucide-react-native';
 import {
   getProgressScreenData,
@@ -53,6 +62,7 @@ import {
 } from '../db/progress';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import { formatMuscleSeriesCount } from '../domain/progressMath';
+import { normalizeMuscleName } from '../domain/exerciseCatalog';
 import {
   BreakUIToggle,
   getInitialDevFixtureMode,
@@ -62,18 +72,13 @@ import type { DevFixtureMode } from '../dev/activeSessionFixtures';
 import { getProgressFixture } from '../dev/progressFixtures';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
-type TabView = 'resumo' | 'historico' | 'recordes';
+type TabView = 'resumo' | 'treinos' | 'historico' | 'recordes';
 type HistoryListItem =
   | { type: 'header'; id: string; title: string }
   | { type: 'session'; id: string; session: SessionHistoryItem };
 
 const ptBrIntFormatter = new Intl.NumberFormat('pt-BR', {
   maximumFractionDigits: 0,
-});
-
-const ptBrDecimal1Formatter = new Intl.NumberFormat('pt-BR', {
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 1,
 });
 
 function formatPtBrInt(value: number): string {
@@ -170,16 +175,37 @@ function formatPrDate(timestamp: number): string {
 
 export const ProgressScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
+  const route = useRoute<RouteProp<MainTabParamList, 'Progresso'>>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
 
-  const [selectedTab, setSelectedTab] = useState<TabView>('resumo');
+  const [selectedTab, setSelectedTab] = useState<TabView>(
+    route.params?.groupId || route.params?.workoutId || route.params?.exerciseId
+      ? 'treinos'
+      : 'resumo'
+  );
   const [period, setPeriod] = useState<PeriodFilter>('7d');
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
+    route.params?.groupId ?? null
+  );
+  const [selectedWorkoutId, setSelectedWorkoutId] = useState<string | null>(
+    route.params?.workoutId ?? null
+  );
+  const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(
+    route.params?.exerciseId ?? null
+  );
   const [isDateRangeSheetOpen, setIsDateRangeSheetOpen] = useState(false);
+  const [isExportAiSheetOpen, setIsExportAiSheetOpen] = useState(false);
+  const [toastState, setToastState] = useState<{
+    visible: boolean;
+    message: string;
+    type: ToastType;
+  }>({ visible: false, message: '', type: 'success' });
   const [data, setData] = useState<ProgressScreenData | null>(null);
   const [showAllMuscles, setShowAllMuscles] = useState(false);
-  const [showAllExercises, setShowAllExercises] = useState(false);
+  const [selectedMuscleFilter, setSelectedMuscleFilter] = useState<string | null>(null);
+  const [isAllExercisesSheetOpen, setIsAllExercisesSheetOpen] = useState(false);
   const [selectedRoutineFilter, setSelectedRoutineFilter] = useState<string>('Todos');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -189,13 +215,23 @@ export const ProgressScreen: React.FC = () => {
   );
 
   const loadProgressData = useCallback(
-    (activePeriod: PeriodFilter = period, activeFixtureMode: DevFixtureMode = devFixtureMode) => {
+    (
+      activePeriod: PeriodFilter = period,
+      activeFixtureMode: DevFixtureMode = devFixtureMode,
+      activeGroupId: string | null = selectedGroupId,
+      activeWorkoutId: string | null = selectedWorkoutId,
+      activeExerciseId: string | null = selectedExerciseId
+    ) => {
       setHasError(false);
       try {
         const result =
           __DEV__ && activeFixtureMode !== 'live'
             ? getProgressFixture(activeFixtureMode, activePeriod)
-            : getProgressScreenData(activePeriod);
+            : getProgressScreenData(activePeriod, new Date(), {
+                groupId: activeGroupId,
+                workoutId: activeWorkoutId,
+                exerciseId: activeExerciseId,
+              });
         setData(result);
       } catch (error) {
         console.error('Erro ao carregar dados de progresso:', error);
@@ -205,7 +241,75 @@ export const ProgressScreen: React.FC = () => {
         setRefreshing(false);
       }
     },
-    [period, devFixtureMode]
+    [period, devFixtureMode, selectedGroupId, selectedWorkoutId, selectedExerciseId]
+  );
+
+  // Navegação contextual vinda de GroupDetailScreen (abre aba "Treinos" com filtro aplicado)
+  const routeGroupId = route.params?.groupId;
+  const routeWorkoutId = route.params?.workoutId;
+  const routeExerciseId = route.params?.exerciseId;
+  useEffect(() => {
+    if (
+      routeGroupId !== undefined ||
+      routeWorkoutId !== undefined ||
+      routeExerciseId !== undefined
+    ) {
+      const nextGroupId = routeGroupId ?? null;
+      const nextWorkoutId = routeWorkoutId ?? null;
+      const nextExerciseId = routeExerciseId ?? null;
+      setSelectedTab('treinos');
+      setSelectedGroupId(nextGroupId);
+      setSelectedWorkoutId(nextWorkoutId);
+      setSelectedExerciseId(nextExerciseId);
+      loadProgressData(period, devFixtureMode, nextGroupId, nextWorkoutId, nextExerciseId);
+    }
+  }, [routeGroupId, routeWorkoutId, routeExerciseId]);
+
+  const handleSelectGroupFilter = useCallback(
+    (groupId: string | null) => {
+      setSelectedGroupId(groupId);
+      setSelectedWorkoutId(null);
+      setSelectedExerciseId(null);
+      loadProgressData(period, devFixtureMode, groupId, null, null);
+    },
+    [loadProgressData, period, devFixtureMode]
+  );
+
+  const handleSelectWorkoutFilter = useCallback(
+    (workoutId: string | null) => {
+      setSelectedWorkoutId(workoutId);
+      setSelectedExerciseId(null);
+      loadProgressData(period, devFixtureMode, selectedGroupId, workoutId, null);
+    },
+    [loadProgressData, period, devFixtureMode, selectedGroupId]
+  );
+
+  const handleSelectExerciseFilter = useCallback(
+    (exerciseId: string | null) => {
+      setSelectedExerciseId(exerciseId);
+      loadProgressData(period, devFixtureMode, selectedGroupId, selectedWorkoutId, exerciseId);
+    },
+    [loadProgressData, period, devFixtureMode, selectedGroupId, selectedWorkoutId]
+  );
+
+  const handleResetEvolutionFilters = useCallback(() => {
+    setSelectedGroupId(null);
+    setSelectedWorkoutId(null);
+    setSelectedExerciseId(null);
+    loadProgressData(period, devFixtureMode, null, null, null);
+  }, [loadProgressData, period, devFixtureMode]);
+
+  const handleStartFilteredWorkout = useCallback(
+    (workoutId: string, workoutName: string) => {
+      try {
+        triggerHaptic('medium');
+        const sessionId = startWorkoutSession(workoutId, workoutName);
+        navigation.navigate('ActiveSession', { sessionId, workoutId });
+      } catch (error) {
+        console.error('Erro ao iniciar treino pelo gráfico:', error);
+      }
+    },
+    [navigation]
   );
 
   const handleChangeDevFixture = useCallback(
@@ -214,7 +318,8 @@ export const ProgressScreen: React.FC = () => {
       persistDevFixtureMode(next);
       setSelectedRoutineFilter('Todos');
       setShowAllMuscles(false);
-      setShowAllExercises(false);
+      setSelectedMuscleFilter(null);
+      setIsAllExercisesSheetOpen(false);
       loadProgressData(period, next);
     },
     [loadProgressData, period]
@@ -257,6 +362,7 @@ export const ProgressScreen: React.FC = () => {
 
   const tabOptions: SegmentOption<TabView>[] = [
     { label: 'Resumo', value: 'resumo' },
+    { label: 'Treinos', value: 'treinos' },
     { label: 'Histórico', value: 'historico' },
     { label: 'Recordes', value: 'recordes' },
   ];
@@ -304,12 +410,28 @@ export const ProgressScreen: React.FC = () => {
     return data.muscleDistribution.slice(0, 4);
   }, [data, showAllMuscles]);
 
-  // Exercícios visíveis na evolução de força: 3 principais por padrão ou todos se expandido
-  const visibleStrengthProgression = useMemo(() => {
+  // Exercícios filtrados pelo cross-filter de músculo (quando ativo)
+  const filteredStrengthProgression = useMemo(() => {
     if (!data) return [];
-    if (showAllExercises) return data.strengthProgression;
-    return data.strengthProgression.slice(0, 3);
-  }, [data, showAllExercises]);
+    if (!selectedMuscleFilter) return data.strengthProgression;
+    const normalizedFilter = normalizeMuscleName(selectedMuscleFilter);
+    return data.strengthProgression.filter(
+      (item) => normalizeMuscleName(item.muscleGroup) === normalizedFilter
+    );
+  }, [data, selectedMuscleFilter]);
+
+  // Máximo de 4 exercícios visíveis na aba Resumo; o restante abre na AllExercisesSheet
+  const visibleStrengthProgression = useMemo(
+    () => filteredStrengthProgression.slice(0, 4),
+    [filteredStrengthProgression]
+  );
+
+  const handleOpenExerciseDetail = useCallback(
+    (exerciseId: string) => {
+      navigation.navigate('ExerciseDetail', { exerciseId });
+    },
+    [navigation]
+  );
 
   // Lista de rotinas únicas para filtro no histórico (ignora nomes vazios/só com espaços)
   const routineOptions = useMemo(() => {
@@ -700,7 +822,36 @@ export const ProgressScreen: React.FC = () => {
     <SafeAreaView style={styles.safeArea}>
       <ScreenHeader
         title="Progresso"
-        onOpenSettings={() => navigation.navigate('Ajustes')}
+        rightAction={
+          <View style={styles.headerActionsRow}>
+            {hasAnySession ? (
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  setIsExportAiSheetOpen(true);
+                }}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Exportar resumo para IA"
+                style={styles.headerIconButton}
+              >
+                <Share2 size={20} color={colors.onSurfaceVariant} strokeWidth={1.75} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                navigation.navigate('Ajustes');
+              }}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Ajustes e configurações"
+              style={styles.headerIconButton}
+            >
+              <Settings size={22} color={colors.onSurfaceVariant} strokeWidth={1.75} />
+            </Pressable>
+          </View>
+        }
       />
 
       {!hasAnySession ? (
@@ -1074,10 +1225,43 @@ export const ProgressScreen: React.FC = () => {
                           6,
                           Math.min(100, Math.round((item.sets / maxMuscleSets) * 100))
                         );
+                        const isMuscleSelected =
+                          selectedMuscleFilter !== null &&
+                          normalizeMuscleName(selectedMuscleFilter) ===
+                            normalizeMuscleName(item.muscle);
 
                         return (
-                          <View key={item.muscle} style={styles.muscleRow}>
-                            <View style={styles.muscleIconContainer}>
+                          <Pressable
+                            key={item.muscle}
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setSelectedMuscleFilter((prev) =>
+                                prev !== null &&
+                                normalizeMuscleName(prev) === normalizeMuscleName(item.muscle)
+                                  ? null
+                                  : item.muscle
+                              );
+                            }}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: isMuscleSelected }}
+                            accessibilityLabel={
+                              isMuscleSelected
+                                ? `Remover filtro de ${item.muscle}`
+                                : `Filtrar evolução de força por ${item.muscle}`
+                            }
+                            style={({ pressed }) => [
+                              styles.muscleRow,
+                              isMuscleSelected && styles.muscleRowSelected,
+                              pressed && styles.muscleRowPressed,
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.muscleIconContainer,
+                                isMuscleSelected && styles.muscleIconContainerSelected,
+                              ]}
+                            >
                               <MuscleIcon muscle={item.muscle} size={22} />
                             </View>
 
@@ -1086,7 +1270,10 @@ export const ProgressScreen: React.FC = () => {
                                 <Text
                                   variant="bodyMedium"
                                   numberOfLines={1}
-                                  style={styles.muscleName}
+                                  style={[
+                                    styles.muscleName,
+                                    isMuscleSelected && styles.muscleNameSelected,
+                                  ]}
                                 >
                                   {item.muscle}
                                 </Text>
@@ -1094,7 +1281,10 @@ export const ProgressScreen: React.FC = () => {
                                   variant="bodyMedium"
                                   tabular
                                   numberOfLines={1}
-                                  style={styles.muscleSetsText}
+                                  style={[
+                                    styles.muscleSetsText,
+                                    isMuscleSelected && styles.muscleNameSelected,
+                                  ]}
                                 >
                                   {formatMuscleSeriesCount(item.sets)}
                                 </Text>
@@ -1110,7 +1300,7 @@ export const ProgressScreen: React.FC = () => {
                                 />
                               </View>
                             </View>
-                          </View>
+                          </Pressable>
                         );
                       })}
 
@@ -1141,142 +1331,99 @@ export const ProgressScreen: React.FC = () => {
                   )}
                 </Card>
 
-                {/* 1.6 BLOCO: Evolução de força (e1RM - limpo sem repetição de texto) */}
-                {data.strengthProgression.length > 0 && (
+                {/* 1.6 BLOCO: Evolução de força (e1RM - cross-filter por músculo + Bottom Sheet) */}
+                {(data.strengthProgression.length > 0 || selectedMuscleFilter !== null) && (
                   <View style={styles.strengthSection}>
-                    <View style={styles.sectionHeaderCol}>
-                      <Text variant="headline">Evolução de força</Text>
-                      <Text variant="bodySmall" color="secondary">
-                        1RM estimado nos exercícios principais
-                      </Text>
-                    </View>
+                    <View style={styles.strengthHeaderRow}>
+                      <View style={styles.sectionHeaderCol}>
+                        <Text variant="headline">Evolução de força</Text>
+                        <Text variant="bodySmall" color="secondary">
+                          1RM estimado nos exercícios principais
+                        </Text>
+                      </View>
 
-                    <Card variant="surface" style={styles.strengthCard}>
-                      {visibleStrengthProgression.map((item, idx) => {
-                        const isLast = idx === visibleStrengthProgression.length - 1;
-                        const exerciseName = sanitizeDisplayText(item.name, 'Exercício sem nome');
-                        const e1rmFormatted = formatarPeso(item.currentE1rmKg, unit);
-
-                        const rawDelta =
-                          unit === 'lb' ? item.deltaKg * KG_TO_LB : item.deltaKg;
-                        const safeDelta = Number.isFinite(rawDelta) ? rawDelta : 0;
-                        const roundedDelta = Math.round(safeDelta * 10) / 10;
-                        const normalizedDelta = Object.is(roundedDelta, -0) ? 0 : roundedDelta;
-                        const deltaFormatted = ptBrDecimal1Formatter.format(
-                          Math.abs(normalizedDelta)
-                        );
-
-                        const deltaText =
-                          normalizedDelta > 0
-                            ? `+${deltaFormatted} ${unit}`
-                            : normalizedDelta < 0
-                            ? `-${deltaFormatted} ${unit}`
-                            : `0 ${unit}`;
-
-                        const bestSetText = `${formatarPeso(item.bestWeightKg, unit)} × ${formatPtBrInt(
-                          item.bestReps
-                        )}`;
-
-                        return (
-                          <React.Fragment key={item.exerciseId}>
-                            <Pressable
-                              onPress={() => {
-                                triggerHaptic('light');
-                                navigation.navigate('ExerciseDetail', {
-                                  exerciseId: item.exerciseId,
-                                });
-                              }}
-                              accessible={true}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Evolução em ${exerciseName}: ${e1rmFormatted}, variação ${deltaText}`}
-                              style={({ pressed }) => [
-                                styles.strengthRow,
-                                pressed && styles.strengthRowPressed,
-                              ]}
-                            >
-                              <View style={styles.muscleIconContainer}>
-                                <MuscleIcon muscle={item.muscleGroup} size={22} />
-                              </View>
-
-                              <View style={styles.strengthInfoCol}>
-                                <Text
-                                  variant="bodyLarge"
-                                  numberOfLines={2}
-                                  style={styles.strengthName}
-                                >
-                                  {exerciseName}
-                                </Text>
-                                <Text
-                                  variant="bodySmall"
-                                  color="secondary"
-                                  numberOfLines={1}
-                                  style={styles.strengthBestSet}
-                                >
-                                  Melhor série: {bestSetText}
-                                </Text>
-                              </View>
-
-                              <View style={styles.strengthRightCol}>
-                                {/* Carga limpa com vírgula pt-BR sem poluição visual de "1RM est." */}
-                                <Text
-                                  variant="headline"
-                                  tabular
-                                  style={styles.strength1RmText}
-                                >
-                                  {e1rmFormatted}
-                                </Text>
-                                <View style={styles.strengthDeltaRow}>
-                                  <Text
-                                    variant="labelSmall"
-                                    tabular
-                                    style={[
-                                      styles.strengthDeltaText,
-                                      normalizedDelta > 0
-                                        ? styles.deltaPositive
-                                        : normalizedDelta < 0
-                                        ? styles.deltaNegative
-                                        : styles.deltaZero,
-                                    ]}
-                                  >
-                                    {deltaText}
-                                  </Text>
-                                  <ChevronRight
-                                    size={16}
-                                    color={colors.onSurfaceVariant}
-                                    strokeWidth={1.75}
-                                    style={styles.chevronFixed}
-                                  />
-                                </View>
-                              </View>
-                            </Pressable>
-
-                            {!isLast && <View style={styles.strengthDivider} />}
-                          </React.Fragment>
-                        );
-                      })}
-
-                      {/* Botão Ver todos / Mostrar menos exercícios na evolução de força */}
-                      {data.strengthProgression.length > 3 && (
+                      {selectedMuscleFilter !== null && (
                         <Pressable
                           onPress={() => {
                             triggerHaptic('light');
-                            setShowAllExercises((prev) => !prev);
+                            setSelectedMuscleFilter(null);
                           }}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                           accessible={true}
                           accessibilityRole="button"
-                          accessibilityLabel={
-                            showAllExercises
-                              ? 'Mostrar menos exercícios'
-                              : `Ver todos os ${formatPtBrInt(data.strengthProgression.length)} exercícios na evolução de força`
-                          }
-                          style={styles.showMoreMusclesButton}
+                          accessibilityLabel={`Remover filtro de músculo ${selectedMuscleFilter}`}
+                          style={({ pressed }) => [
+                            styles.strengthFilterChip,
+                            pressed && styles.strengthFilterChipPressed,
+                          ]}
                         >
-                          <Text variant="bodySmall" color="coral" style={styles.showMoreMusclesText}>
-                            {showAllExercises
-                              ? 'Mostrar menos'
-                              : `Ver todos os exercícios (${formatPtBrInt(data.strengthProgression.length)})`}
+                          <Text
+                            variant="labelSmall"
+                            color="coral"
+                            numberOfLines={1}
+                            style={styles.strengthFilterChipText}
+                          >
+                            {selectedMuscleFilter}
                           </Text>
+                          <X size={14} color={colors.primaryText} strokeWidth={2} />
                         </Pressable>
+                      )}
+                    </View>
+
+                    <Card variant="surface" style={styles.strengthCard}>
+                      {filteredStrengthProgression.length === 0 ? (
+                        <View style={styles.emptyStrengthContainer}>
+                          <Text
+                            variant="bodySmall"
+                            color="secondary"
+                            style={styles.emptyStrengthText}
+                          >
+                            {`Nenhum exercício de ${selectedMuscleFilter} registrado neste período.`}
+                          </Text>
+                          <Button
+                            title="Limpar filtro"
+                            variant="secondary"
+                            onPress={() => {
+                              triggerHaptic('light');
+                              setSelectedMuscleFilter(null);
+                            }}
+                            style={styles.clearStrengthFilterButton}
+                          />
+                        </View>
+                      ) : (
+                        <>
+                          {visibleStrengthProgression.map((item, idx) => (
+                            <StrengthProgressionRow
+                              key={item.exerciseId}
+                              item={item}
+                              unit={unit}
+                              onPress={handleOpenExerciseDetail}
+                              showDivider={idx < visibleStrengthProgression.length - 1}
+                            />
+                          ))}
+
+                          {/* Botão Ver todos os exercícios -> abre AllExercisesSheet */}
+                          {filteredStrengthProgression.length > 4 && (
+                            <Pressable
+                              onPress={() => {
+                                triggerHaptic('light');
+                                setIsAllExercisesSheetOpen(true);
+                              }}
+                              accessible={true}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Ver todos os ${formatPtBrInt(
+                                filteredStrengthProgression.length
+                              )} exercícios na evolução de força`}
+                              style={styles.showMoreMusclesButton}
+                            >
+                              <Text variant="bodySmall" color="coral" style={styles.showMoreMusclesText}>
+                                {`Ver todos os exercícios (${formatPtBrInt(
+                                  filteredStrengthProgression.length
+                                )})`}
+                              </Text>
+                            </Pressable>
+                          )}
+                        </>
                       )}
                     </Card>
                   </View>
@@ -1316,7 +1463,35 @@ export const ProgressScreen: React.FC = () => {
           )}
 
           {/* ========================================================
-              ABA 2: HISTÓRICO DE SESSÕES (FlashList virtualizada)
+              ABA 2: TREINOS (Evolução filtrada por Grupo e Treino)
+             ======================================================== */}
+          {selectedTab === 'treinos' && data && (
+            <WorkoutProgressTab
+              unit={data.unit}
+              period={period}
+              periodLabel={periodLabel}
+              customRangeLabel={customRangeLabel}
+              onQuickPeriodChange={handleQuickPeriodChange}
+              onOpenDateRangeSheet={() => setIsDateRangeSheetOpen(true)}
+              groups={data.groupFilterOptions ?? []}
+              workouts={data.workoutFilterOptions ?? []}
+              exercises={data.exerciseFilterOptions ?? []}
+              selectedGroupId={selectedGroupId}
+              selectedWorkoutId={selectedWorkoutId}
+              selectedExerciseId={selectedExerciseId}
+              onSelectGroup={handleSelectGroupFilter}
+              onSelectWorkout={handleSelectWorkoutFilter}
+              onSelectExercise={handleSelectExerciseFilter}
+              onResetFilters={handleResetEvolutionFilters}
+              onStartWorkout={handleStartFilteredWorkout}
+              points={data.evolutionPoints ?? []}
+              bottomContentPadding={bottomContentPadding}
+              refreshControl={refreshControlElement}
+            />
+          )}
+
+          {/* ========================================================
+              ABA 3: HISTÓRICO DE SESSÕES (FlashList virtualizada)
              ======================================================== */}
           {selectedTab === 'historico' && data && (
             <View style={styles.flexContainer}>
@@ -1385,6 +1560,35 @@ export const ProgressScreen: React.FC = () => {
         initialEndTs={isCustomDateRange(period) ? period.endTs : null}
       />
 
+      {/* Bottom Sheet com busca e filtro por músculo para todos os exercícios */}
+      <AllExercisesSheet
+        visible={isAllExercisesSheetOpen}
+        onClose={() => setIsAllExercisesSheetOpen(false)}
+        exercises={data?.strengthProgression ?? []}
+        unit={unit}
+        initialMuscleFilter={selectedMuscleFilter}
+        onSelectExercise={handleOpenExerciseDetail}
+      />
+
+      {/* Bottom Sheet de exportação em Markdown para análise por IA */}
+      <ExportAiSummarySheet
+        visible={isExportAiSheetOpen}
+        onClose={() => setIsExportAiSheetOpen(false)}
+        initialPeriod={period}
+        groupId={selectedGroupId}
+        workoutId={selectedWorkoutId}
+        onNotify={(message, type = 'success') =>
+          setToastState({ visible: true, message, type })
+        }
+      />
+
+      <Toast
+        visible={toastState.visible}
+        message={toastState.message}
+        type={toastState.type}
+        onDismiss={() => setToastState((prev) => ({ ...prev, visible: false }))}
+      />
+
       {__DEV__ && (
         <BreakUIToggle
           value={devFixtureMode}
@@ -1401,6 +1605,18 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  headerIconButton: {
+    minWidth: spacing.touchTargetMin,
+    minHeight: spacing.touchTargetMin,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.input,
   },
   flexContainer: {
     flex: 1,
@@ -1720,6 +1936,23 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    padding: spacing.xs,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  muscleRowSelected: {
+    backgroundColor: colors.primaryContainer,
+    borderColor: colors.primaryText,
+  },
+  muscleRowPressed: {
+    transform: [{ scale: 0.98 }],
+  },
+  muscleIconContainerSelected: {
+    backgroundColor: withAlpha(colors.primary, 0.16),
+  },
+  muscleNameSelected: {
+    color: colors.primaryText,
   },
   muscleIconContainer: {
     width: 40,
@@ -1781,70 +2014,54 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   strengthSection: {
     gap: spacing.xs,
   },
+  strengthHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
   sectionHeaderCol: {
+    flex: 1,
+    minWidth: 0,
     gap: 2,
     paddingHorizontal: 2,
     marginBottom: spacing.xs,
   },
+  strengthFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryContainer,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.primaryText,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 5,
+    flexShrink: 0,
+  },
+  strengthFilterChipPressed: {
+    transform: [{ scale: 0.97 }],
+  },
+  strengthFilterChipText: {
+    fontFamily: fontFamilies.dmSansMedium,
+    maxWidth: 130,
+  },
+  emptyStrengthContainer: {
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  emptyStrengthText: {
+    textAlign: 'center',
+  },
+  clearStrengthFilterButton: {
+    marginTop: spacing.xs,
+  },
   strengthCard: {
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.md,
-  },
-  strengthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 64,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.xs,
-    gap: spacing.sm,
-  },
-  strengthRowPressed: {
-    backgroundColor: colors.surfaceContainerHigh,
-    borderRadius: radii.sm,
-  },
-  strengthInfoCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  strengthName: {
-    fontSize: 16,
-    color: colors.onSurface,
-  },
-  strengthBestSet: {
-    fontSize: 13,
-  },
-  strengthRightCol: {
-    alignItems: 'flex-end',
-    flexShrink: 0,
-    gap: 2,
-  },
-  strength1RmText: {
-    fontSize: 16,
-    fontFamily: fontFamilies.outfitBold,
-    color: colors.onSurface,
-  },
-  strengthDeltaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  strengthDeltaText: {
-    fontFamily: fontFamilies.outfitSemiBold,
-    fontSize: 12,
-  },
-  deltaPositive: {
-    color: colors.successText,
-  },
-  deltaNegative: {
-    color: colors.error,
-  },
-  deltaZero: {
-    color: colors.onSurfaceVariant,
-  },
-  strengthDivider: {
-    height: 1,
-    backgroundColor: colors.outlineVariant,
   },
 
   // Bloco: Recordes recentes
