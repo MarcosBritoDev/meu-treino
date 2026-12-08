@@ -83,6 +83,10 @@ import {
 } from '../domain/exerciseCatalog';
 import { formatarPeso } from '../domain/weight';
 import { useSettingsStore } from '../store/useSettingsStore';
+import {
+  EXERCISE_DETAIL_FIXTURES,
+  type ExerciseDetailFixtureMode,
+} from '../dev/exerciseDetailFixtures';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -99,7 +103,14 @@ export const ExerciseDetailScreen: React.FC = () => {
   const unit = useSettingsStore((state) => state.unit);
 
   // Estados locais
-  const [exercise, setExercise] = useState<ExerciseItemData | null>(null);
+  const [devFixtureMode, setDevFixtureMode] = useState<ExerciseDetailFixtureMode>('live');
+  const activeFixture =
+    __DEV__ && devFixtureMode !== 'live'
+      ? EXERCISE_DETAIL_FIXTURES[devFixtureMode]
+      : null;
+
+  const [dbExercise, setDbExercise] = useState<ExerciseItemData | null>(null);
+  const exercise = activeFixture ? activeFixture.exercise : dbExercise;
   const [period, setPeriod] = useState<'4 sem' | '3 meses' | 'tudo'>('4 sem');
   const [menuVisible, setMenuVisible] = useState(false);
   const [archiveModalVisible, setArchiveModalVisible] = useState(false);
@@ -113,7 +124,7 @@ export const ExerciseDetailScreen: React.FC = () => {
   const loadExerciseData = useCallback(() => {
     if (!exerciseId) return;
     const ex = getExerciseById(exerciseId);
-    setExercise(ex);
+    setDbExercise(ex);
     setRefreshTrigger((prev) => prev + 1);
   }, [exerciseId]);
 
@@ -125,17 +136,19 @@ export const ExerciseDetailScreen: React.FC = () => {
 
   // Consulta recordes pessoais (Maior carga e Melhor volume)
   const records = useMemo(() => {
+    if (activeFixture) return activeFixture.records;
     if (!exerciseId) return { maxWeight: null, maxVolume: null };
     return getExerciseRecords(exerciseId);
-  }, [exerciseId, refreshTrigger]);
+  }, [activeFixture, exerciseId, refreshTrigger]);
 
   const hasRecords = Boolean(records.maxWeight && records.maxWeight.weight > 0);
 
   // Consulta pontos brutos de evolução para o gráfico
   const rawEvolutionPoints = useMemo(() => {
+    if (activeFixture) return activeFixture.evolutionPoints;
     if (!exerciseId || !hasRecords) return [];
     return getExerciseEvolutionPoints(exerciseId);
-  }, [exerciseId, hasRecords, refreshTrigger]);
+  }, [activeFixture, exerciseId, hasRecords, refreshTrigger]);
 
   // Estatísticas e pontos filtrados conforme período selecionado
   const evolutionStats = useMemo(() => {
@@ -144,9 +157,10 @@ export const ExerciseDetailScreen: React.FC = () => {
 
   // Consulta histórico de sessões
   const sessionHistory = useMemo(() => {
+    if (activeFixture) return activeFixture.sessionHistory;
     if (!exerciseId || !hasRecords) return [];
     return getExerciseSessionHistory(exerciseId, records.maxWeight?.weight);
-  }, [exerciseId, hasRecords, records.maxWeight?.weight, refreshTrigger]);
+  }, [activeFixture, exerciseId, hasRecords, records.maxWeight?.weight, refreshTrigger]);
 
   // Dicas de execução técnicas a partir das anotações salvas
   const tips = useMemo(() => {
@@ -186,10 +200,10 @@ export const ExerciseDetailScreen: React.FC = () => {
   // Abre bottom sheet para escolher treino
   const handleOpenAddToWorkout = useCallback(() => {
     triggerHaptic('light');
-    const active = getActiveWorkouts();
+    const active = activeFixture ? activeFixture.workouts : getActiveWorkouts();
     setWorkouts(active);
     setBottomSheetVisible(true);
-  }, []);
+  }, [activeFixture]);
 
   // Adiciona exercício ao treino selecionado
   const handleSelectWorkout = useCallback(
@@ -1017,6 +1031,52 @@ export const ExerciseDetailScreen: React.FC = () => {
         type="success"
         onDismiss={() => setToastVisible(false)}
       />
+
+      {/* Dev-only fixture toggle (break-ui) */}
+      {__DEV__ && (
+        <View
+          style={[
+            devToggleStyles.track,
+            { bottom: Math.max(spacing.md, insets.bottom + 8) + 68 },
+          ]}
+          pointerEvents="box-none"
+        >
+          <View style={devToggleStyles.pillBar}>
+            {(
+              [
+                ['live', 'Live'],
+                ['demo', 'Demo'],
+                ['worst', 'Worst'],
+                ['empty', 'Empty'],
+                ['one', 'One'],
+                ['huge', '1k'],
+              ] as const
+            ).map(([mode, label]) => {
+              const active = devFixtureMode === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => setDevFixtureMode(mode)}
+                  style={[
+                    devToggleStyles.segment,
+                    active && devToggleStyles.segmentActive,
+                  ]}
+                >
+                  <Text
+                    variant="labelSmall"
+                    style={[
+                      devToggleStyles.segmentText,
+                      active && devToggleStyles.segmentTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
     </SafeAreaView>
   );
 };
@@ -1524,5 +1584,42 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   createWorkoutButton: {
     minWidth: 220,
+  },
+});
+
+const devToggleStyles = StyleSheet.create({
+  track: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 999,
+  },
+  pillBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E5E7EB',
+    borderRadius: 999,
+    padding: 3,
+    gap: 2,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  segment: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  segmentActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  segmentText: {
+    color: '#4B5563',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  segmentTextActive: {
+    color: '#111827',
+    fontWeight: '700',
   },
 });

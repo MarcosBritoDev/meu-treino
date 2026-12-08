@@ -94,7 +94,7 @@ export interface ExerciseCardProps {
   onPairBadgePress?: (exerciseId: string) => void;
 }
 
-export const ExerciseCard: React.FC<ExerciseCardProps> = ({
+export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   index,
   exercise,
   mode = 'preview',
@@ -624,7 +624,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       )}
     </View>
   );
-};
+});
 
 const pressStyles = css.create({
   transitionPress: {

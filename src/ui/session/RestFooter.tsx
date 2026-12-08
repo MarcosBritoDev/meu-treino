@@ -24,10 +24,12 @@ const ENTER_OFFSET_Y = 20;
 
 interface Props {
   visible?: boolean;
-  remainingS: number;
+  restActive: boolean;
+  restEndTimestamp: number;
   totalS: number;
   onAdjust: (deltaS: number) => void;
   onSkip: () => void;
+  onRestFinished: () => void;
   /** Distância da borda inferior (safe area + TabBar, se houver). */
   bottomOffset?: number;
   label?: string;
@@ -35,12 +37,14 @@ interface Props {
 }
 
 /** Rodapé fixo do descanso: −15 s · 01:22 · +30 s · Pular. */
-export function RestFooter({
+export const RestFooter = React.memo(function RestFooter({
   visible = true,
-  remainingS,
+  restActive,
+  restEndTimestamp,
   totalS,
   onAdjust,
   onSkip,
+  onRestFinished,
   bottomOffset = 12,
   label = 'Descanso',
   onHeightChange,
@@ -50,7 +54,40 @@ export function RestFooter({
   const isNarrow = windowWidth <= 360;
   const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
+  const [remainingS, setRemainingS] = useState(() =>
+    restActive ? Math.max(0, Math.ceil((restEndTimestamp - Date.now()) / 1000)) : 0
+  );
   const wasVisibleRef = useRef(false);
+  const onRestFinishedRef = useRef(onRestFinished);
+  onRestFinishedRef.current = onRestFinished;
+
+  useEffect(() => {
+    if (!restActive) {
+      setRemainingS(0);
+      return;
+    }
+
+    const syncRemaining = () => {
+      const remaining = Math.ceil((restEndTimestamp - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setRemainingS(0);
+        onRestFinishedRef.current();
+        return false;
+      }
+      setRemainingS(remaining);
+      return true;
+    };
+
+    if (!syncRemaining()) return;
+
+    const interval = setInterval(() => {
+      if (!syncRemaining()) {
+        clearInterval(interval);
+      }
+    }, 500);
+
+    return () => clearInterval(interval);
+  }, [restActive, restEndTimestamp]);
 
   const containerOpacity = useSharedValue(visible ? 1 : 0);
   const containerTranslateY = useSharedValue(visible || reducedMotion ? 0 : ENTER_OFFSET_Y);
@@ -269,7 +306,7 @@ export function RestFooter({
       </View>
     </Animated.View>
   );
-}
+});
 
 const pressStyles = css.create({
   transitionPress: {

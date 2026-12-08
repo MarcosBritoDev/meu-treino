@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
+  AppState,
   View,
   StyleSheet,
   Pressable,
@@ -17,7 +18,6 @@ import Animated, {
   cancelAnimation,
   css,
   cubicBezier,
-  interpolateColor,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -30,8 +30,6 @@ import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   Timer,
-  Pause,
-  Play,
   Check,
   Plus,
   Calculator,
@@ -64,7 +62,7 @@ import { PlateCalculatorSheet } from '../ui/PlateCalculatorSheet';
 import { ActiveExerciseActionSheet } from '../ui/ActiveExerciseActionSheet';
 import { EditSessionExerciseSheet } from '../ui/EditSessionExerciseSheet';
 import { QuickNumberPadSheet } from '../ui/QuickNumberPadSheet';
-import { ExerciseCard } from '../ui/ExerciseCard';
+import { ExerciseCard, type ExerciseCardProps } from '../ui/ExerciseCard';
 import { SetTypeSheet, SetTypeOptionKey } from '../ui/SetTypeSheet';
 import { triggerHaptic } from '../ui/haptics';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -78,8 +76,9 @@ import {
   getInitialDevFixtureMode,
   persistDevFixtureMode,
 } from '../dev/BreakUIToggle';
-import { SetTable } from '../ui/session/SetTable';
+import { SetTable, type SetMenuAction, type SetVM } from '../ui/session/SetTable';
 import { RestFooter } from '../ui/session/RestFooter';
+import { SessionTimerPill } from '../ui/session/SessionTimerPill';
 import { TechniqueDock } from '../ui/session/TechniqueDock';
 import {
   Unit,
@@ -89,7 +88,6 @@ import {
   displayToKg,
   detectarPR,
   cycleRest,
-  adjustRest,
   defaultRestFor,
   suggestDropWeightKg,
   calcDropFromWeightKg,
@@ -213,14 +211,12 @@ export const ActiveSessionScreen: React.FC = () => {
     return getExpoDb();
   }, [isDevFixtureActive]);
 
-  const {
-    unit,
-    defaultIncrement,
-    defaultRestS,
-    autoRestTimer,
-    restAlert,
-    workoutLogMode,
-  } = useSettingsStore();
+  const unit = useSettingsStore((s) => s.unit);
+  const defaultIncrement = useSettingsStore((s) => s.defaultIncrement);
+  const defaultRestS = useSettingsStore((s) => s.defaultRestS);
+  const autoRestTimer = useSettingsStore((s) => s.autoRestTimer);
+  const restAlert = useSettingsStore((s) => s.restAlert);
+  const workoutLogMode = useSettingsStore((s) => s.workoutLogMode);
 
   // Estados principais da sessão
   const [sessionName, setSessionName] = useState('Treino em andamento');
@@ -232,9 +228,10 @@ export const ActiveSessionScreen: React.FC = () => {
   const [totalPausedS, setTotalPausedS] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [pausedAt, setPausedAt] = useState<number | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const [exercises, setExercises] = useState<ActiveExerciseItem[]>([]);
+  const exercisesRef = useRef<ActiveExerciseItem[]>(exercises);
+  exercisesRef.current = exercises;
   const [refExerciseNamesMap, setRefExerciseNamesMap] = useState<Record<string, string>>({});
   const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
@@ -243,7 +240,6 @@ export const ActiveSessionScreen: React.FC = () => {
   const [restActive, setRestActive] = useState(false);
   const [restEndTimestamp, setRestEndTimestamp] = useState<number>(0);
   const [restTotalSeconds, setRestTotalSeconds] = useState<number>(90);
-  const [restRemaining, setRestRemaining] = useState<number>(0);
   const [restTriggeredBySetId, setRestTriggeredBySetId] = useState<string | null>(null);
   const [measuredRestHeight, setMeasuredRestHeight] = useState<number>(0);
 
@@ -268,15 +264,53 @@ export const ActiveSessionScreen: React.FC = () => {
   const hasHydratedProgressRef = useRef(false);
   const pendingInitialProgressSnapRef = useRef(false);
   const setToggleSeqRef = useRef<Map<string, number>>(new Map());
-  const scheduleDeferredDb = useCallback((task: () => void) => {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
+  const pendingDbTasksRef = useRef<(() => void)[]>([]);
+  const dbFlushScheduledRef = useRef<boolean>(false);
+
+  const flushDeferredDb = useCallback(() => {
+    dbFlushScheduledRef.current = false;
+    const tasks = pendingDbTasksRef.current;
+    if (tasks.length === 0) return;
+    pendingDbTasksRef.current = [];
+    for (const task of tasks) {
+      try {
         task();
-      });
-    } else {
-      setTimeout(task, 0);
+      } catch (err) {
+        console.warn('Erro ao persistir tarefa pendente no SQLite:', err);
+      }
     }
   }, []);
+
+  const scheduleDeferredDb = useCallback(
+    (task: () => void) => {
+      pendingDbTasksRef.current.push(task);
+      if (dbFlushScheduledRef.current) return;
+      dbFlushScheduledRef.current = true;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          flushDeferredDb();
+        });
+      } else {
+        setTimeout(flushDeferredDb, 0);
+      }
+    },
+    [flushDeferredDb]
+  );
+
+  useEffect(() => {
+    return () => {
+      flushDeferredDb();
+    };
+  }, [flushDeferredDb]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        flushDeferredDb();
+      }
+    });
+    return () => subscription.remove();
+  }, [flushDeferredDb]);
   const nextSetToggleSeq = useCallback((setId: string) => {
     const next = (setToggleSeqRef.current.get(setId) ?? 0) + 1;
     setToggleSeqRef.current.set(setId, next);
@@ -377,7 +411,7 @@ export const ActiveSessionScreen: React.FC = () => {
       setIsPaused(false);
       setPausedAt(null);
       setRestActive(false);
-      setRestRemaining(0);
+      
       setRestTotalSeconds(0);
       setRestTriggeredBySetId(null);
       setActiveTechniqueSetIdState(null);
@@ -485,38 +519,64 @@ export const ActiveSessionScreen: React.FC = () => {
 
       const items: ActiveExerciseItem[] = [];
 
-      for (const ex of exRows) {
-        // Histórico anterior deste exercício para a coluna "Anterior" (todas as séries sem aquecimento da última sessão concluída)
-        const lastSessRow = rawDb.getAllSync<{ id: string }>(
-          `SELECT s.id
+      if (exRows.length > 0) {
+        const sessionExerciseIds = exRows.map((ex) => ex.id);
+        const uniqueExerciseIds = Array.from(new Set(exRows.map((ex) => ex.exercise_id)));
+        const exPlaceholders = uniqueExerciseIds.map(() => '?').join(',');
+        const sePlaceholders = sessionExerciseIds.map(() => '?').join(',');
+
+        const lastSessRows = rawDb.getAllSync<{
+          exercise_id: string;
+          session_id: string;
+          ended_at: number;
+        }>(
+          `SELECT se.exercise_id, s.id AS session_id, s.ended_at
            FROM sessions s
            JOIN session_exercises se ON se.session_id = s.id
-           WHERE se.exercise_id = ? AND s.status = 'completed'
-           ORDER BY s.ended_at DESC
-           LIMIT 1`,
-          [ex.exercise_id]
+           WHERE se.exercise_id IN (${exPlaceholders}) AND s.status = 'completed'
+           ORDER BY s.ended_at DESC`,
+          uniqueExerciseIds
         );
 
-        let previousSets: { weight: number; reps: number }[] = [];
-        if (lastSessRow.length > 0) {
-          const prevRows = rawDb.getAllSync<{ weight: number; reps: number }>(
-            `SELECT st.weight, st.reps
-             FROM sets st
-             JOIN session_exercises se ON st.session_exercise_id = se.id
-             WHERE se.exercise_id = ? AND se.session_id = ? AND st.completed_at IS NOT NULL AND st.is_warmup = 0
-             ORDER BY st."index" ASC`,
-            [ex.exercise_id, lastSessRow[0].id]
-          );
-          previousSets = prevRows.map((r) => ({ weight: r.weight, reps: r.reps }));
+        const lastSessionByExerciseId = new Map<string, string>();
+        for (const row of lastSessRows) {
+          if (!lastSessionByExerciseId.has(row.exercise_id)) {
+            lastSessionByExerciseId.set(row.exercise_id, row.session_id);
+          }
         }
 
-        const previousLog =
-          previousSets.length > 0
-            ? `${formatWeight(previousSets[0].weight, unit)} ${unit} × ${previousSets[0].reps}`
-            : '—';
+        const lastSessionIds = Array.from(new Set(lastSessionByExerciseId.values()));
+        const previousSetsByExerciseId = new Map<string, { weight: number; reps: number }[]>();
+        if (lastSessionIds.length > 0) {
+          const lastSessPlaceholders = lastSessionIds.map(() => '?').join(',');
+          const prevRows = rawDb.getAllSync<{
+            exercise_id: string;
+            session_id: string;
+            weight: number;
+            reps: number;
+          }>(
+            `SELECT se.exercise_id, se.session_id, st.weight, st.reps
+             FROM sets st
+             JOIN session_exercises se ON st.session_exercise_id = se.id
+             WHERE se.exercise_id IN (${exPlaceholders})
+               AND se.session_id IN (${lastSessPlaceholders})
+               AND st.completed_at IS NOT NULL
+               AND st.is_warmup = 0
+             ORDER BY st."index" ASC`,
+            [...uniqueExerciseIds, ...lastSessionIds]
+          );
+          for (const row of prevRows) {
+            if (lastSessionByExerciseId.get(row.exercise_id) !== row.session_id) continue;
+            const list = previousSetsByExerciseId.get(row.exercise_id);
+            if (list) {
+              list.push({ weight: row.weight, reps: row.reps });
+            } else {
+              previousSetsByExerciseId.set(row.exercise_id, [{ weight: row.weight, reps: row.reps }]);
+            }
+          }
+        }
 
-        // Séries salvas desta sessão
-        let setRows = rawDb.getAllSync<{
+        type DbSetRow = {
           id: string;
           session_exercise_id: string;
           index: number;
@@ -540,96 +600,127 @@ export const ActiveSessionScreen: React.FC = () => {
           drop_percent?: number | null;
           technique_config?: string | null;
           sub_reps?: string | null;
-        }>(
+        };
+
+        const allSetRows = rawDb.getAllSync<DbSetRow>(
           `SELECT id, session_exercise_id, "index", weight, reps, rpe, is_warmup, completed_at, is_pr_weight, is_pr_volume,
                   type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
                   technique_config, sub_reps
            FROM sets
-           WHERE session_exercise_id = ?
+           WHERE session_exercise_id IN (${sePlaceholders})
            ORDER BY "index" ASC`,
-          [ex.id]
+          sessionExerciseIds
         );
 
-        // Se nenhuma série existia ainda, inicializa com target_sets
-        if (setRows.length === 0) {
-          const setsCount = ex.target_sets || 3;
-          const initialWeight = previousSets.length > 0 ? previousSets[0].weight : 20.0;
-          const initialReps = previousSets.length > 0 ? previousSets[0].reps : (ex.rep_min || 10);
+        const setsBySessionExerciseId = new Map<string, DbSetRow[]>();
+        for (const row of allSetRows) {
+          const list = setsBySessionExerciseId.get(row.session_exercise_id);
+          if (list) {
+            list.push(row);
+          } else {
+            setsBySessionExerciseId.set(row.session_exercise_id, [row]);
+          }
+        }
 
-          for (let idx = 1; idx <= setsCount; idx++) {
-            const newSetId = `set_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
-            rawDb.runSync(
-              `INSERT INTO sets (id, session_exercise_id, "index", weight, reps, is_warmup, is_pr_weight, is_pr_volume, type, reps_mode, min_reps, max_reps, effort_mode, is_session_only, drop_percent)
-               VALUES (?, ?, ?, ?, ?, 0, 0, 0, 'normal', 'reps_range', ?, ?, 'none', 0, NULL)`,
-              [newSetId, ex.id, idx, initialWeight, initialReps, ex.rep_min || 8, ex.rep_max || 12]
+        const prevManualBySetId = new Map<string, boolean>();
+        for (const prevEx of exercisesRef.current) {
+          for (const prevSet of prevEx.sets) {
+            if (prevSet.manual_weight !== undefined) {
+              prevManualBySetId.set(prevSet.id, prevSet.manual_weight);
+            }
+          }
+        }
+
+        for (const ex of exRows) {
+          const previousSets = previousSetsByExerciseId.get(ex.exercise_id) ?? [];
+          const previousLog =
+            previousSets.length > 0
+              ? `${formatWeight(previousSets[0].weight, unit)} ${unit} × ${previousSets[0].reps}`
+              : '—';
+
+          let setRows = setsBySessionExerciseId.get(ex.id) ?? [];
+
+          // Se nenhuma série existia ainda, inicializa com target_sets
+          if (setRows.length === 0) {
+            const setsCount = ex.target_sets || 3;
+            const initialWeight = previousSets.length > 0 ? previousSets[0].weight : 20.0;
+            const initialReps = previousSets.length > 0 ? previousSets[0].reps : (ex.rep_min || 10);
+
+            for (let idx = 1; idx <= setsCount; idx++) {
+              const newSetId = `set_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+              rawDb.runSync(
+                `INSERT INTO sets (id, session_exercise_id, "index", weight, reps, is_warmup, is_pr_weight, is_pr_volume, type, reps_mode, min_reps, max_reps, effort_mode, is_session_only, drop_percent)
+                 VALUES (?, ?, ?, ?, ?, 0, 0, 0, 'normal', 'reps_range', ?, ?, 'none', 0, NULL)`,
+                [newSetId, ex.id, idx, initialWeight, initialReps, ex.rep_min || 8, ex.rep_max || 12]
+              );
+            }
+
+            setRows = rawDb.getAllSync<DbSetRow>(
+              `SELECT id, session_exercise_id, "index", weight, reps, rpe, is_warmup, completed_at, is_pr_weight, is_pr_volume,
+                      type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
+                      technique_config, sub_reps
+               FROM sets
+               WHERE session_exercise_id = ?
+               ORDER BY "index" ASC`,
+              [ex.id]
             );
           }
 
-          setRows = rawDb.getAllSync(
-            `SELECT id, session_exercise_id, "index", weight, reps, rpe, is_warmup, completed_at, is_pr_weight, is_pr_volume,
-                    type, reps_mode, min_reps, max_reps, effort_mode, effort_value, effort_value_max, effort_ref_exercise_id, rest_s, is_session_only, drop_percent,
-                    technique_config, sub_reps
-             FROM sets
-             WHERE session_exercise_id = ?
-             ORDER BY "index" ASC`,
-            [ex.id]
-          );
+          const sets: SetItem[] = setRows.map((r) => {
+            const prevManual = prevManualBySetId.get(r.id);
+            const setType = (r.type as SetType) || (r.is_warmup ? 'warmup' : 'normal');
+            const derivedReps = isMicroPauseTechnique(setType)
+              ? sumSubReps(parseSubReps(r.sub_reps))
+              : r.reps;
+            return {
+              id: r.id,
+              sessionExerciseId: r.session_exercise_id,
+              index: r.index,
+              weight: r.weight,
+              reps: derivedReps,
+              rpe: r.rpe,
+              isWarmup: Boolean(r.is_warmup || r.type === 'warmup'),
+              completedAt: r.completed_at,
+              isPrWeight: Boolean(r.is_pr_weight),
+              isPrVolume: Boolean(r.is_pr_volume),
+              type: setType,
+              repsMode: (r.reps_mode as RepsMode) || 'reps_range',
+              minReps: r.min_reps,
+              maxReps: r.max_reps,
+              effortMode: (r.effort_mode as EffortMode) || 'none',
+              effortValue: r.effort_value,
+              effortValueMax: r.effort_value_max,
+              effortRefExerciseId: r.effort_ref_exercise_id,
+              restS: r.rest_s,
+              is_session_only: Boolean(r.is_session_only),
+              drop_percent: r.drop_percent,
+              manual_weight: prevManual ?? false,
+              technique_config: r.technique_config,
+              techniqueConfig: r.technique_config,
+              sub_reps: r.sub_reps,
+              subReps: r.sub_reps,
+            };
+          });
+
+          items.push({
+            id: ex.id,
+            exerciseId: ex.exercise_id,
+            name: ex.name,
+            muscleGroup: ex.muscle_group,
+            equipment: ex.equipment,
+            defaultIncrement: ex.default_increment ?? defaultIncrement,
+            targetSets: ex.target_sets,
+            repMin: ex.rep_min,
+            repMax: ex.rep_max,
+            restS: ex.rest_s,
+            note: ex.note,
+            previousLog,
+            previousSets,
+            sets,
+            supersetId: ex.superset_id,
+            supersetType: (ex.superset_type as SupersetType) || null,
+          });
         }
-
-        const sets: SetItem[] = setRows.map((r) => {
-          const prevManual = exercises.find((e) => e.id === ex.id)?.sets.find((s) => s.id === r.id)?.manual_weight;
-          const setType = (r.type as SetType) || (r.is_warmup ? 'warmup' : 'normal');
-          const derivedReps = isMicroPauseTechnique(setType)
-            ? sumSubReps(parseSubReps(r.sub_reps))
-            : r.reps;
-          return {
-            id: r.id,
-            sessionExerciseId: r.session_exercise_id,
-            index: r.index,
-            weight: r.weight,
-            reps: derivedReps,
-            rpe: r.rpe,
-            isWarmup: Boolean(r.is_warmup || r.type === 'warmup'),
-            completedAt: r.completed_at,
-            isPrWeight: Boolean(r.is_pr_weight),
-            isPrVolume: Boolean(r.is_pr_volume),
-            type: setType,
-            repsMode: (r.reps_mode as RepsMode) || 'reps_range',
-            minReps: r.min_reps,
-            maxReps: r.max_reps,
-            effortMode: (r.effort_mode as EffortMode) || 'none',
-            effortValue: r.effort_value,
-            effortValueMax: r.effort_value_max,
-            effortRefExerciseId: r.effort_ref_exercise_id,
-            restS: r.rest_s,
-            is_session_only: Boolean(r.is_session_only),
-            drop_percent: r.drop_percent,
-            manual_weight: prevManual ?? false,
-            technique_config: r.technique_config,
-            techniqueConfig: r.technique_config,
-            sub_reps: r.sub_reps,
-            subReps: r.sub_reps,
-          };
-        });
-
-        items.push({
-          id: ex.id,
-          exerciseId: ex.exercise_id,
-          name: ex.name,
-          muscleGroup: ex.muscle_group,
-          equipment: ex.equipment,
-          defaultIncrement: ex.default_increment ?? defaultIncrement,
-          targetSets: ex.target_sets,
-          repMin: ex.rep_min,
-          repMax: ex.rep_max,
-          restS: ex.rest_s,
-          note: ex.note,
-          previousLog,
-          previousSets,
-          sets,
-          supersetId: ex.superset_id,
-          supersetType: (ex.superset_type as SupersetType) || null,
-        });
       }
 
       if (!hasHydratedProgressRef.current) {
@@ -739,42 +830,8 @@ export const ActiveSessionScreen: React.FC = () => {
   }, [loadSession]);
 
   // 2. CRONÔMETRO RESILIENTE CALCULADO POR TIMESTAMPS
-  useEffect(() => {
-    const updateTimer = () => {
-      const now = Date.now();
-      if (isPaused && pausedAt) {
-        const currentElapsed = Math.floor((pausedAt - startedAt - totalPausedS * 1000) / 1000);
-        setElapsedSeconds(Math.max(0, currentElapsed));
-      } else {
-        const currentElapsed = Math.floor((now - startedAt - totalPausedS * 1000) / 1000);
-        setElapsedSeconds(Math.max(0, currentElapsed));
-      }
-    };
-
-    updateTimer();
-    const interval = setInterval(updateTimer, 1000);
-    return () => clearInterval(interval);
-  }, [startedAt, totalPausedS, isPaused, pausedAt]);
-
-  const formattedTimer = useMemo(() => {
-    const mins = Math.floor(elapsedSeconds / 60);
-    const secs = elapsedSeconds % 60;
-    const pad = (n: number) => String(n).padStart(2, '0');
-    if (mins >= 60) {
-      const hours = Math.floor(mins / 60);
-      if (hours >= 24) {
-        const days = Math.floor(hours / 24);
-        const remHours = hours % 24;
-        return `${days}d ${remHours}h`;
-      }
-      const remMins = mins % 60;
-      return `${pad(hours)}:${pad(remMins)}:${pad(secs)}`;
-    }
-    return `${pad(mins)}:${pad(secs)}`;
-  }, [elapsedSeconds]);
-
   // Pausar / Retomar treino
-  const handleTogglePause = () => {
+  const handleTogglePause = useCallback(() => {
     triggerHaptic('light');
     const now = Date.now();
     if (!isPaused) {
@@ -796,65 +853,48 @@ export const ActiveSessionScreen: React.FC = () => {
       setIsPaused(false);
       setPausedAt(null);
     }
-  };
-
-  // 3. CRONÔMETRO DE DESCANSO REGRESSIVO
-  useEffect(() => {
-    if (!restActive) return;
-
-    const interval = setInterval(() => {
-      const remaining = Math.ceil((restEndTimestamp - Date.now()) / 1000);
-      if (remaining <= 0) {
-        setRestActive(false);
-        setRestRemaining(0);
-        setRestTriggeredBySetId(null);
-        triggerHaptic('light');
-      } else {
-        setRestRemaining(remaining);
-      }
-    }, 500);
-
-    return () => clearInterval(interval);
-  }, [restActive, restEndTimestamp]);
+  }, [isPaused, pausedAt, totalPausedS, getSessionDb, sessionId]);
 
   const [restLabel, setRestLabel] = useState<string>('Descanso');
 
-  const formattedRest = useMemo(() => {
-    const m = Math.floor(restRemaining / 60);
-    const s = restRemaining % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }, [restRemaining]);
+  const startRestTimer = useCallback(
+    (
+      seconds: number,
+      label = 'Descanso',
+      minFloor = 15,
+      triggeredBySetId: string | null = null
+    ) => {
+      const total = Math.max(minFloor, seconds || defaultRestS || 90);
+      setRestLabel(label);
+      setRestTotalSeconds(total);
+      setRestEndTimestamp(Date.now() + total * 1000);
+      setRestTriggeredBySetId(triggeredBySetId);
+      setRestActive(true);
+    },
+    [defaultRestS]
+  );
 
-  const restProgress = useMemo(() => {
-    if (restTotalSeconds <= 0) return 0;
-    const passed = restTotalSeconds - restRemaining;
-    return Math.min(1, Math.max(0, passed / restTotalSeconds));
-  }, [restTotalSeconds, restRemaining]);
-
-  const startRestTimer = (
-    seconds: number,
-    label = 'Descanso',
-    minFloor = 15,
-    triggeredBySetId: string | null = null
-  ) => {
-    const total = Math.max(minFloor, seconds || defaultRestS || 90);
-    setRestLabel(label);
-    setRestTotalSeconds(total);
-    setRestRemaining(total);
-    setRestEndTimestamp(Date.now() + total * 1000);
-    setRestTriggeredBySetId(triggeredBySetId);
-    setRestActive(true);
-  };
-
-  const handleAdjustRest = (deltaSeconds: number) => {
+  const handleAdjustRest = useCallback((deltaSeconds: number) => {
     triggerHaptic('light');
-    const newEnd = restEndTimestamp + deltaSeconds * 1000;
-    setRestEndTimestamp(newEnd);
-    setRestRemaining((prev) => adjustRest(prev, deltaSeconds));
+    setRestEndTimestamp((prev) => prev + deltaSeconds * 1000);
     if (deltaSeconds > 0) {
       setRestTotalSeconds((prev) => prev + deltaSeconds);
     }
-  };
+  }, []);
+
+  const handleRestFinished = useCallback(() => {
+    setRestActive(false);
+    setRestEndTimestamp(0);
+    setRestTriggeredBySetId(null);
+    triggerHaptic('light');
+  }, []);
+
+  const handleSkipRest = useCallback(() => {
+    triggerHaptic('light');
+    setRestActive(false);
+    setRestEndTimestamp(0);
+    setRestTriggeredBySetId(null);
+  }, []);
 
   const evaluateSetPR = (
     rawDb: ReturnType<typeof getSessionDb>,
@@ -905,7 +945,7 @@ export const ActiveSessionScreen: React.FC = () => {
       // Desmarca a série (haptic leve disparado no toque em SetTable)
       if (restActive && restTriggeredBySetId === setItem.id) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setRestEndTimestamp(0);
         setRestTriggeredBySetId(null);
@@ -975,7 +1015,7 @@ export const ActiveSessionScreen: React.FC = () => {
       if (isNextDrop) {
         // Se a próxima série for drop: NÃO inicia o cronômetro, zera descanso ativo e exibe toast único
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setToastMessage('Sem descanso! Reduza a carga para o Drop');
         setToastVisible(true);
@@ -997,7 +1037,7 @@ export const ActiveSessionScreen: React.FC = () => {
         if (pairSkip.skip) {
           // Se for Exercício A com série correspondente em B: NÃO dispara descanso, zera timer ativo e exibe toast único
           setRestActive(false);
-          setRestRemaining(0);
+          
           setRestTotalSeconds(0);
           setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
           setToastVisible(true);
@@ -1134,7 +1174,7 @@ export const ActiveSessionScreen: React.FC = () => {
         exercise.sets.some((s) => s.id === restTriggeredBySetId)
       ) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setRestEndTimestamp(0);
         setRestTriggeredBySetId(null);
@@ -1285,97 +1325,107 @@ export const ActiveSessionScreen: React.FC = () => {
   };
 
   // Atualiza carga de série com suporte a cascata de Drop Sets e trava manual
-  const updateExerciseSetWeight = (
-    exerciseId: string,
-    setId: string,
-    weightKg: number | null,
-    isClear = false
-  ) => {
-    const rawDb = getSessionDb();
-    setExercises((prev) => {
-      const exIdx = prev.findIndex((e) => e.id === exerciseId);
-      if (exIdx === -1) return prev;
-      const ex = prev[exIdx];
-      const setIdx = ex.sets.findIndex((s) => s.id === setId);
-      if (setIdx === -1) return prev;
+  const updateExerciseSetWeight = useCallback(
+    (exerciseId: string, setId: string, weightKg: number | null, isClear = false) => {
+      const pendingUpdates: { id: string; weight: number }[] = [];
+      setExercises((prev) => {
+        const exIdx = prev.findIndex((e) => e.id === exerciseId);
+        if (exIdx === -1) return prev;
+        const ex = prev[exIdx];
+        const setIdx = ex.sets.findIndex((s) => s.id === setId);
+        if (setIdx === -1) return prev;
 
-      const targetSet = ex.sets[setIdx];
-      const updatedSets = ex.sets.map((s) => ({ ...s }));
+        const targetSet = ex.sets[setIdx];
+        const updatedSets = ex.sets.map((s) => ({ ...s }));
 
-      if (isClear) {
-        if (targetSet.type === 'drop') {
-          updatedSets[setIdx].manual_weight = false;
+        if (isClear) {
+          if (targetSet.type === 'drop') {
+            updatedSets[setIdx].manual_weight = false;
+            const cascaded = recalculateDropCascade(
+              updatedSets,
+              setIdx - 1,
+              ex.defaultIncrement ?? defaultIncrement ?? 2.5
+            );
+            for (let i = setIdx; i < cascaded.length; i++) {
+              pendingUpdates.push({ id: cascaded[i].id, weight: cascaded[i].weight });
+            }
+            return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: cascaded } : e));
+          }
+          return prev;
+        }
+
+        if (weightKg !== null) {
+          const finalKg = Math.max(0, Number(weightKg.toFixed(2)));
+          updatedSets[setIdx].weight = finalKg;
+          if (targetSet.type === 'drop') {
+            updatedSets[setIdx].manual_weight = true;
+          }
+
           const cascaded = recalculateDropCascade(
             updatedSets,
-            setIdx - 1,
+            setIdx,
             ex.defaultIncrement ?? defaultIncrement ?? 2.5
           );
+
           for (let i = setIdx; i < cascaded.length; i++) {
-            const s = cascaded[i];
-            rawDb.runSync(`UPDATE sets SET weight = ? WHERE id = ?`, [s.weight, s.id]);
+            pendingUpdates.push({ id: cascaded[i].id, weight: cascaded[i].weight });
           }
+
           return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: cascaded } : e));
         }
+
         return prev;
+      });
+
+      if (pendingUpdates.length > 0) {
+        scheduleDeferredDb(() => {
+          const rawDb = getSessionDb();
+          for (const item of pendingUpdates) {
+            rawDb.runSync(`UPDATE sets SET weight = ? WHERE id = ?`, [item.weight, item.id]);
+          }
+        });
       }
-
-      if (weightKg !== null) {
-        const finalKg = Math.max(0, Number(weightKg.toFixed(2)));
-        updatedSets[setIdx].weight = finalKg;
-        if (targetSet.type === 'drop') {
-          updatedSets[setIdx].manual_weight = true;
-        }
-
-        const cascaded = recalculateDropCascade(
-          updatedSets,
-          setIdx,
-          ex.defaultIncrement ?? defaultIncrement ?? 2.5
-        );
-
-        for (let i = setIdx; i < cascaded.length; i++) {
-          const s = cascaded[i];
-          rawDb.runSync(`UPDATE sets SET weight = ? WHERE id = ?`, [s.weight, s.id]);
-        }
-
-        return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: cascaded } : e));
-      }
-
-      return prev;
-    });
-  };
+    },
+    [defaultIncrement, getSessionDb, scheduleDeferredDb]
+  );
 
   // Alteração direta de carga ou repetições
-  const handleActiveChange = (exerciseId: string, setId: string, field: string, value: any) => {
-    const rawDb = getSessionDb();
-    if (field === 'weight') {
-      if (value === '' || value === null || (typeof value === 'string' && value.trim() === '')) {
-        updateExerciseSetWeight(exerciseId, setId, null, true);
-      } else {
-        const parsed = typeof value === 'number' ? value : parseNumber(String(value));
-        if (parsed !== null) {
-          const clampedDisplay = Math.min(2000, Math.max(0, parsed));
-          const kg = unit === 'kg' ? clampedDisplay : displayToKg(clampedDisplay, unit);
-          updateExerciseSetWeight(exerciseId, setId, Math.min(2000, kg), false);
+  const handleActiveChange = useCallback(
+    (exerciseId: string, setId: string, field: string, value: any) => {
+      if (field === 'weight') {
+        if (value === '' || value === null || (typeof value === 'string' && value.trim() === '')) {
+          updateExerciseSetWeight(exerciseId, setId, null, true);
+        } else {
+          const parsed = typeof value === 'number' ? value : parseNumber(String(value));
+          if (parsed !== null) {
+            const clampedDisplay = Math.min(2000, Math.max(0, parsed));
+            const kg = unit === 'kg' ? clampedDisplay : displayToKg(clampedDisplay, unit);
+            updateExerciseSetWeight(exerciseId, setId, Math.min(2000, kg), false);
+          }
+        }
+      } else if (field === 'reps') {
+        const parsed = typeof value === 'number' ? value : parseInt(String(value), 10);
+        if (!isNaN(parsed) && parsed >= 0) {
+          const clampedReps = Math.min(9999, Math.max(0, Math.round(parsed)));
+          setExercises((prev) =>
+            prev.map((ex) =>
+              ex.id === exerciseId
+                ? {
+                    ...ex,
+                    sets: ex.sets.map((s) => (s.id === setId ? { ...s, reps: clampedReps } : s)),
+                  }
+                : ex
+            )
+          );
+          scheduleDeferredDb(() => {
+            const rawDb = getSessionDb();
+            rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [clampedReps, setId]);
+          });
         }
       }
-    } else if (field === 'reps') {
-      const parsed = typeof value === 'number' ? value : parseInt(String(value), 10);
-      if (!isNaN(parsed) && parsed >= 0) {
-        const clampedReps = Math.min(9999, Math.max(0, Math.round(parsed)));
-        rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [clampedReps, setId]);
-        setExercises((prev) =>
-          prev.map((ex) =>
-            ex.id === exerciseId
-              ? {
-                  ...ex,
-                  sets: ex.sets.map((s) => (s.id === setId ? { ...s, reps: clampedReps } : s)),
-                }
-              : ex
-          )
-        );
-      }
-    }
-  };
+    },
+    [unit, updateExerciseSetWeight, getSessionDb, scheduleDeferredDb]
+  );
 
   // Confirmação atômica no Modo Rápido: salva peso/reps, conclui (se pendente) e dispara descanso/PR
   const handleQuickConfirmSet = (
@@ -1546,7 +1596,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
     if (isNextDrop) {
       setRestActive(false);
-      setRestRemaining(0);
+      
       setRestTotalSeconds(0);
       setToastMessage('Sem descanso! Reduza a carga para o Drop');
       setToastVisible(true);
@@ -1566,7 +1616,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
       if (pairSkip.skip) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
         setToastVisible(true);
@@ -1834,7 +1884,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
       if (restActive && restTriggeredBySetId === setId) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setRestEndTimestamp(0);
         setRestTriggeredBySetId(null);
@@ -1912,7 +1962,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
     if (isTruncatedReset && wasAlreadyCompleted && restActive && restTriggeredBySetId === setId) {
       setRestActive(false);
-      setRestRemaining(0);
+      
       setRestTotalSeconds(0);
       setRestEndTimestamp(0);
       setRestTriggeredBySetId(null);
@@ -2002,7 +2052,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
     if (nextSet && nextSet.type === 'drop') {
       setRestActive(false);
-      setRestRemaining(0);
+      
       setRestTotalSeconds(0);
       setRestTriggeredBySetId(null);
       setToastMessage(`${dockSummary} · Sem descanso! Reduza a carga para o Drop`);
@@ -2023,7 +2073,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
       if (pairSkip.skip) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setRestTriggeredBySetId(null);
         setToastMessage(`${dockSummary} · Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
@@ -2087,7 +2137,7 @@ export const ActiveSessionScreen: React.FC = () => {
     // 2. Cancela o timer de descanso geral caso tenha sido disparado por essa série
     if (restActive && restTriggeredBySetId === targetSetId) {
       setRestActive(false);
-      setRestRemaining(0);
+      
       setRestTotalSeconds(0);
       setRestEndTimestamp(0);
       setRestTriggeredBySetId(null);
@@ -2215,15 +2265,18 @@ export const ActiveSessionScreen: React.FC = () => {
     }
   };
 
-  const handleUpdateExerciseNote = (sessionExerciseId: string, note: string) => {
-    try {
-      const rawDb = getSessionDb();
-      rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [note, sessionExerciseId]);
+  const handleUpdateExerciseNote = useCallback(
+    (sessionExerciseId: string, note: string) => {
       setExercises((prev) =>
         prev.map((e) => (e.id === sessionExerciseId ? { ...e, note } : e))
       );
-    } catch {}
-  };
+      scheduleDeferredDb(() => {
+        const rawDb = getSessionDb();
+        rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [note, sessionExerciseId]);
+      });
+    },
+    [getSessionDb, scheduleDeferredDb]
+  );
 
   const handleMoveExercise = (sessionExerciseId: string, direction: 'up' | 'down') => {
     const idx = exercises.findIndex((e) => e.id === sessionExerciseId);
@@ -2264,7 +2317,7 @@ export const ActiveSessionScreen: React.FC = () => {
       }
       if (restActive && restTriggeredBySetId === setId) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setRestEndTimestamp(0);
         setRestTriggeredBySetId(null);
@@ -2328,47 +2381,54 @@ export const ActiveSessionScreen: React.FC = () => {
   };
 
   // Ajustes de carga e reps (steppers)
-  const handleUpdateWeight = (exerciseId: string, setId: string, newWeight: number) => {
-    updateExerciseSetWeight(exerciseId, setId, newWeight, false);
-  };
+  const handleUpdateWeight = useCallback(
+    (exerciseId: string, setId: string, newWeight: number) => {
+      updateExerciseSetWeight(exerciseId, setId, newWeight, false);
+    },
+    [updateExerciseSetWeight]
+  );
 
-  const handleUpdateReps = (exerciseId: string, setId: string, newReps: number) => {
-    const finalReps = Math.max(1, Math.round(newReps));
-    try {
-      const rawDb = getSessionDb();
-      rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [finalReps, setId]);
-    } catch {}
+  const handleUpdateReps = useCallback(
+    (exerciseId: string, setId: string, newReps: number) => {
+      const finalReps = Math.max(1, Math.round(newReps));
+      setExercises((prev) =>
+        prev.map((ex) =>
+          ex.id === exerciseId
+            ? {
+                ...ex,
+                sets: ex.sets.map((s) => (s.id === setId ? { ...s, reps: finalReps } : s)),
+              }
+            : ex
+        )
+      );
+      scheduleDeferredDb(() => {
+        const rawDb = getSessionDb();
+        rawDb.runSync(`UPDATE sets SET reps = ? WHERE id = ?`, [finalReps, setId]);
+      });
+    },
+    [getSessionDb, scheduleDeferredDb]
+  );
 
-    setExercises((prev) =>
-      prev.map((ex) =>
-        ex.id === exerciseId
-          ? {
-              ...ex,
-              sets: ex.sets.map((s) => (s.id === setId ? { ...s, reps: finalReps } : s)),
-            }
-          : ex
-      )
-    );
-  };
-
-  const handleUpdateRpe = (exerciseId: string, setId: string, rpe: number) => {
-    triggerHaptic('selection');
-    try {
-      const rawDb = getSessionDb();
-      rawDb.runSync(`UPDATE sets SET rpe = ? WHERE id = ?`, [rpe, setId]);
-    } catch {}
-
-    setExercises((prev) =>
-      prev.map((ex) =>
-        ex.id === exerciseId
-          ? {
-              ...ex,
-              sets: ex.sets.map((s) => (s.id === setId ? { ...s, rpe } : s)),
-            }
-          : ex
-      )
-    );
-  };
+  const handleUpdateRpe = useCallback(
+    (exerciseId: string, setId: string, rpe: number) => {
+      triggerHaptic('selection');
+      setExercises((prev) =>
+        prev.map((ex) =>
+          ex.id === exerciseId
+            ? {
+                ...ex,
+                sets: ex.sets.map((s) => (s.id === setId ? { ...s, rpe } : s)),
+              }
+            : ex
+        )
+      );
+      scheduleDeferredDb(() => {
+        const rawDb = getSessionDb();
+        rawDb.runSync(`UPDATE sets SET rpe = ? WHERE id = ?`, [rpe, setId]);
+      });
+    },
+    [getSessionDb, scheduleDeferredDb]
+  );
 
   // Adicionar série ao fim do exercício
   const handleAddSet = (exercise: ActiveExerciseItem) => {
@@ -2467,7 +2527,7 @@ export const ActiveSessionScreen: React.FC = () => {
       }
       if (restActive && restTriggeredBySetId === set.id) {
         setRestActive(false);
-        setRestRemaining(0);
+        
         setRestTotalSeconds(0);
         setRestEndTimestamp(0);
         setRestTriggeredBySetId(null);
@@ -2485,22 +2545,16 @@ export const ActiveSessionScreen: React.FC = () => {
   // Salvar nota rápida do exercício
   const handleSaveNote = () => {
     if (!selectedExerciseForNote) return;
+    const targetId = selectedExerciseForNote.id;
     const noteVal = noteModalValue.trim() || null;
-    try {
+    setExercises((prev) =>
+      prev.map((ex) => (ex.id === targetId ? { ...ex, note: noteVal } : ex))
+    );
+    scheduleDeferredDb(() => {
       const rawDb = getSessionDb();
-      rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [
-        noteVal,
-        selectedExerciseForNote.id,
-      ]);
-      setExercises((prev) =>
-        prev.map((ex) =>
-          ex.id === selectedExerciseForNote.id ? { ...ex, note: noteVal } : ex
-        )
-      );
-      triggerHaptic('success');
-    } catch (err) {
-      console.warn('Erro ao salvar nota:', err);
-    }
+      rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [noteVal, targetId]);
+    });
+    triggerHaptic('success');
     setNoteModalVisible(false);
     setSelectedExerciseForNote(null);
   };
@@ -2509,45 +2563,44 @@ export const ActiveSessionScreen: React.FC = () => {
   const handleSaveSessionNote = () => {
     if (!sessionId && !isDevFixtureActive) return;
     triggerHaptic('light');
-    try {
+    const trimmed = sessionNoteInput.trim();
+    setSessionNote(trimmed);
+    setToastMessage('Anotações do treino salvas');
+    setToastVisible(true);
+    scheduleDeferredDb(() => {
       const rawDb = getSessionDb();
-      const trimmed = sessionNoteInput.trim();
       rawDb.runSync(`UPDATE sessions SET note = ? WHERE id = ?`, [
         trimmed || null,
         sessionId || '',
       ]);
-      setSessionNote(trimmed);
-      setToastMessage('Anotações do treino salvas');
-      setToastVisible(true);
-    } catch (err) {
-      console.warn('Erro ao salvar notas da sessão:', err);
-    }
+    });
     setSessionNoteModalVisible(false);
   };
 
   // Ciclar descanso pré-definido só deste exercício
-  const handleCycleExerciseRest = (exercise: ActiveExerciseItem) => {
-    triggerHaptic('selection');
-    const nextRest = cycleRest(exercise.restS);
-    try {
-      const rawDb = getSessionDb();
-      rawDb.runSync(`UPDATE session_exercises SET rest_s = ? WHERE id = ?`, [
-        nextRest,
-        exercise.id,
-      ]);
+  const handleCycleExerciseRest = useCallback(
+    (exercise: ActiveExerciseItem) => {
+      triggerHaptic('selection');
+      const nextRest = cycleRest(exercise.restS);
       setExercises((prev) =>
         prev.map((ex) => (ex.id === exercise.id ? { ...ex, restS: nextRest } : ex))
       );
+      scheduleDeferredDb(() => {
+        const rawDb = getSessionDb();
+        rawDb.runSync(`UPDATE session_exercises SET rest_s = ? WHERE id = ?`, [
+          nextRest,
+          exercise.id,
+        ]);
+      });
       const formatted =
         nextRest >= 60
           ? `${Math.floor(nextRest / 60)} min${nextRest % 60 ? ` ${nextRest % 60}s` : ''}`
           : `${nextRest}s`;
       setToastMessage(`Descanso de ${exercise.name}: ${formatted}`);
       setToastVisible(true);
-    } catch (err) {
-      console.warn('Erro ao atualizar descanso:', err);
-    }
-  };
+    },
+    [getSessionDb, scheduleDeferredDb]
+  );
 
   const findSet = (exercise: ActiveExerciseItem, setId: string) => {
     return exercise.sets.find((s) => s.id === setId)!;
@@ -2610,13 +2663,13 @@ export const ActiveSessionScreen: React.FC = () => {
     }
   };
 
-  const handleToggleExerciseExpand = (exerciseId: string) => {
+  const handleToggleExerciseExpand = useCallback((exerciseId: string) => {
     setExpandedMap((prev) => ({
       ...prev,
       [exerciseId]: prev[exerciseId] === false ? true : false,
     }));
     setExpandedExerciseId(exerciseId);
-  };
+  }, []);
 
   const handleRemoveExercise = () => {
     if (!selectedExerciseForAction) return;
@@ -2728,6 +2781,7 @@ export const ActiveSessionScreen: React.FC = () => {
     }
     if (!sessionId) return;
     try {
+      flushDeferredDb();
       const rawDb = getExpoDb();
       rawDb.runSync(`UPDATE sessions SET status = 'completed', ended_at = ? WHERE id = ?`, [
         Date.now(),
@@ -2756,6 +2810,7 @@ export const ActiveSessionScreen: React.FC = () => {
     }
     if (!sessionId) return;
     try {
+      flushDeferredDb();
       const rawDb = getExpoDb();
       rawDb.runSync(`UPDATE sessions SET status = 'discarded', ended_at = ? WHERE id = ?`, [
         Date.now(),
@@ -3052,11 +3107,187 @@ export const ActiveSessionScreen: React.FC = () => {
     layout.span = 1;
   }, []);
 
-  const flashDrawDistance = Math.max(1200, Math.round(windowHeight * 2));
+  // Valor anterior para comparação no Profiler: Math.max(1200, Math.round(windowHeight * 2))
+  const flashDrawDistance = Math.round(windowHeight);
 
   const flashExtraData = useMemo(
-    () => ({ expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId }),
-    [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId]
+    () => ({
+      expandedMap,
+      activeTechniqueSetId,
+      unit,
+      isNarrow,
+      refExerciseNamesMap,
+      themeId,
+      exercisesLength: exercises.length,
+    }),
+    [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId, exercises.length]
+  );
+
+  const cardExerciseCacheRef = useRef(
+    new WeakMap<ActiveExerciseItem, ExerciseCardProps['exercise']>()
+  );
+
+  const getCardExercise = useCallback((exercise: ActiveExerciseItem): ExerciseCardProps['exercise'] => {
+    const cache = cardExerciseCacheRef.current;
+    const cached = cache.get(exercise);
+    if (cached) return cached;
+
+    const normalized: ExerciseCardProps['exercise'] = {
+      id: exercise.id,
+      exerciseId: exercise.exerciseId,
+      name: exercise.name,
+      restS: exercise.restS,
+      defaultRest: exercise.restS,
+      defaultRestS: exercise.restS,
+      note: exercise.note,
+      supersetId: exercise.supersetId,
+      supersetType: exercise.supersetType,
+      sets: exercise.sets.map((s, sIdx) => ({
+        id: s.id,
+        weightKg: s.weight,
+        reps: s.reps,
+        rpe: s.rpe,
+        isWarmup: s.isWarmup,
+        isFailure: s.type === 'failure',
+        completedAt: s.completedAt,
+        isPr: s.isPrWeight || s.isPrVolume,
+        type: s.type,
+        repsMode: s.repsMode,
+        minReps: s.minReps,
+        maxReps: s.maxReps,
+        effortMode: s.effortMode,
+        effortValue: s.effortValue,
+        effortValueMax: s.effortValueMax,
+        effortRefExerciseId: s.effortRefExerciseId,
+        rest_s: s.restS,
+        is_session_only: s.is_session_only,
+        completed: s.completedAt !== null,
+        manual_weight: s.manual_weight,
+        drop_percent: s.drop_percent,
+        dropPercent: s.drop_percent,
+        technique_config: s.technique_config,
+        techniqueConfig: s.techniqueConfig ?? s.technique_config,
+        sub_reps: s.sub_reps,
+        subReps: s.subReps ?? s.sub_reps,
+        previous: exercise.previousSets?.[sIdx]
+          ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
+          : null,
+      })),
+    };
+    cache.set(exercise, normalized);
+    return normalized;
+  }, []);
+
+  const handleToggleSetCheckRef = useRef(handleToggleSetCheck);
+  handleToggleSetCheckRef.current = handleToggleSetCheck;
+  const handleToggleAllCompleteRef = useRef(handleToggleAllComplete);
+  handleToggleAllCompleteRef.current = handleToggleAllComplete;
+  const handleQuickConfirmSetRef = useRef(handleQuickConfirmSet);
+  handleQuickConfirmSetRef.current = handleQuickConfirmSet;
+  const handleUpdateSubRepsRef = useRef(handleUpdateSubReps);
+  handleUpdateSubRepsRef.current = handleUpdateSubReps;
+  const handleMenuActionRef = useRef(handleMenuAction);
+  handleMenuActionRef.current = handleMenuAction;
+  const handleRemoveExerciseByIdRef = useRef(handleRemoveExerciseById);
+  handleRemoveExerciseByIdRef.current = handleRemoveExerciseById;
+  const handleMoveExerciseRef = useRef(handleMoveExercise);
+  handleMoveExerciseRef.current = handleMoveExercise;
+  const handleCycleExerciseRestRef = useRef(handleCycleExerciseRest);
+  handleCycleExerciseRestRef.current = handleCycleExerciseRest;
+
+  const handleCycleExerciseRestCard = useCallback((exerciseId: string) => {
+    const ex = exercisesRef.current.find((e) => e.id === exerciseId);
+    if (ex) handleCycleExerciseRestRef.current(ex);
+  }, []);
+
+  const handleOpenAddSetCard = useCallback((exerciseId: string) => {
+    setAddSetExerciseId(exerciseId);
+    setSetTypeSheetVisible(true);
+  }, []);
+
+  const handleSwapExerciseCard = useCallback(
+    (exerciseId: string) => {
+      const currentExercises = exercisesRef.current;
+      const target = currentExercises.find((e) => e.id === exerciseId);
+      navigation.navigate('AddExercises', {
+        sessionId,
+        replaceTargetWorkoutExerciseId: exerciseId,
+        existingExerciseIds: currentExercises
+          .map((e) => e.exerciseId)
+          .filter((id) => id !== target?.exerciseId),
+        fromScreen: 'ActiveSession',
+      });
+    },
+    [navigation, sessionId]
+  );
+
+  const handleRemoveExerciseCard = useCallback((exerciseId: string) => {
+    handleRemoveExerciseByIdRef.current(exerciseId);
+  }, []);
+
+  const handleMoveExerciseUpCard = useCallback((exerciseId: string) => {
+    handleMoveExerciseRef.current(exerciseId, 'up');
+  }, []);
+
+  const handleMoveExerciseDownCard = useCallback((exerciseId: string) => {
+    handleMoveExerciseRef.current(exerciseId, 'down');
+  }, []);
+
+  const handleOpenPlateCalculatorCard = useCallback((exId: string) => {
+    const ex = exercisesRef.current.find((e) => e.id === exId);
+    const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
+    setPlateExerciseName(ex?.name || 'Exercício com barra');
+    setPlateInitialWeight(currentSet ? currentSet.weight : 60);
+    setPlateSheetVisible(true);
+  }, []);
+
+  const handleToggleCompleteCard = useCallback((exId: string, setVm: SetVM) => {
+    const ex = exercisesRef.current.find((e) => e.id === exId);
+    const found = ex?.sets.find((s) => s.id === setVm.id);
+    if (ex && found) handleToggleSetCheckRef.current(ex, found);
+  }, []);
+
+  const handleToggleAllCompleteCard = useCallback((exId: string) => {
+    handleToggleAllCompleteRef.current(exId);
+  }, []);
+
+  const handleQuickConfirmSetCard = useCallback(
+    (exId: string, setId: string, weightText: string, repsText: string) => {
+      handleQuickConfirmSetRef.current(exId, setId, weightText, repsText);
+    },
+    []
+  );
+
+  const handleUpdateSubRepsCard = useCallback(
+    (_exId: string, setId: string, newSub: number[], isComplete: boolean) => {
+      handleUpdateSubRepsRef.current(setId, newSub, isComplete);
+    },
+    []
+  );
+
+  const handleOpenTechniqueDockCard = useCallback(
+    (exId: string, setId: string) => {
+      setExpandedMap((prev) =>
+        prev[exId] === false ? { ...prev, [exId]: true } : prev
+      );
+      setActiveTechniqueSetId(setId);
+      setTechniqueDockMode('sheet');
+    },
+    [setActiveTechniqueSetId, setTechniqueDockMode]
+  );
+
+  const handleHeaderPressCard = useCallback((exerciseId: string) => {
+    const ex = exercisesRef.current.find((e) => e.id === exerciseId);
+    if (!ex) return;
+    setSelectedExerciseForAction(ex);
+    setActionSheetVisible(true);
+  }, []);
+
+  const handleMenuActionCard = useCallback(
+    (exId: string, action: SetMenuAction, setId: string) => {
+      handleMenuActionRef.current(exId, action, setId);
+    },
+    []
   );
 
   const listContentContainerStyle = useMemo(
@@ -3067,6 +3298,29 @@ export const ActiveSessionScreen: React.FC = () => {
     }),
     [isNarrow, dynamicBottomPadding]
   );
+
+  const editSheetCompletedSetsCount = useMemo(() => {
+    if (!editSheetVisible || !selectedExerciseForAction) return 0;
+    return selectedExerciseForAction.sets.filter((s) => s.completedAt !== null).length;
+  }, [editSheetVisible, selectedExerciseForAction]);
+
+  const setTypeSheetTargetExercise = useMemo(() => {
+    if (!setTypeSheetVisible || !addSetExerciseId) return null;
+    return exercises.find((e) => e.id === addSetExerciseId) ?? null;
+  }, [setTypeSheetVisible, addSetExerciseId, exercises]);
+
+  const setTypeSheetSets = useMemo<SetItem[]>(() => {
+    if (!setTypeSheetVisible || !setTypeSheetTargetExercise) return [];
+    return setTypeSheetTargetExercise.sets;
+  }, [setTypeSheetVisible, setTypeSheetTargetExercise]);
+
+  const setTypeSheetSuggestedDropKg = useMemo(() => {
+    if (!setTypeSheetVisible || !setTypeSheetTargetExercise) return null;
+    return suggestDropWeightKg(
+      setTypeSheetTargetExercise.sets,
+      setTypeSheetTargetExercise.defaultIncrement ?? 2.5
+    );
+  }, [setTypeSheetVisible, setTypeSheetTargetExercise]);
 
   const displaySessionName = sessionName.trim() || 'Treino sem nome';
   const getRefExerciseName = useCallback(
@@ -3101,34 +3355,6 @@ export const ActiveSessionScreen: React.FC = () => {
       transform: [{ scaleX: p }],
     };
   });
-
-  // Transição sutil do estado pausado no timer pill
-  const pausedProgressSV = useSharedValue(isPaused ? 1 : 0);
-
-  useEffect(() => {
-    cancelAnimation(pausedProgressSV);
-    pausedProgressSV.set(
-      withTiming(isPaused ? 1 : 0, {
-        duration: 160,
-        easing: EASE_OUT,
-      })
-    );
-  }, [isPaused, pausedProgressSV]);
-
-  const pausedBorderIdle = withAlpha(colors.primary, 0);
-  const pausedBorderActive = withAlpha(colors.primary, 0.35);
-
-  const pausedPillAnimatedStyle = useAnimatedStyle(() => ({
-    borderColor: interpolateColor(
-      pausedProgressSV.get(),
-      [0, 1],
-      [pausedBorderIdle, pausedBorderActive]
-    ),
-  }), [pausedBorderIdle, pausedBorderActive]);
-
-  const pausedTimerTextAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: 1 - pausedProgressSV.get() * 0.28,
-  }));
 
   const listHeaderElement = useMemo(
     () => (
@@ -3217,6 +3443,169 @@ export const ActiveSessionScreen: React.FC = () => {
     ]
   );
 
+  const listEmptyElement = useMemo(
+    () => (
+      <Card variant="surface" style={styles.emptySessionCard}>
+        <Dumbbell size={36} color={colors.primaryText} strokeWidth={1.75} style={{ marginBottom: 8 }} />
+        <Text variant="headline" style={styles.emptySessionTitle}>
+          Nenhum exercício adicionado
+        </Text>
+        <Text variant="bodySmall" color="secondary" style={styles.emptySessionSubtitle}>
+          Monte sua sessão livre adicionando os exercícios que deseja registrar hoje.
+        </Text>
+        <Button
+          title="Adicionar exercício"
+          variant="primary"
+          icon={<Plus size={20} color={colors.onPrimary} strokeWidth={2.4} />}
+          onPress={() =>
+            navigation.navigate('AddExercises', {
+              sessionId,
+              existingExerciseIds: [],
+              fromScreen: 'ActiveSession',
+            })
+          }
+          style={{ marginTop: 12, height: 48, borderRadius: radii.pill, backgroundColor: colors.primary }}
+        />
+      </Card>
+    ),
+    [styles, colors.primaryText, colors.onPrimary, colors.primary, navigation, sessionId]
+  );
+
+  const hasExercises = exercises.length > 0;
+  const exercisesLength = exercises.length;
+
+  const listFooterElement = useMemo(
+    () =>
+      hasExercises ? (
+        <Pressable
+          onPress={() =>
+            navigation.navigate('AddExercises', {
+              sessionId,
+              existingExerciseIds: exercisesRef.current.map((e) => e.exerciseId),
+              fromScreen: 'ActiveSession',
+            })
+          }
+          pressRetentionOffset={16}
+          accessibilityRole="button"
+          accessibilityLabel="Adicionar exercício a este treino"
+        >
+          {({ pressed }) => (
+            <Animated.View
+              style={[
+                styles.addExerciseFooterButton,
+                reducedMotion
+                  ? pressStyles.transitionOpacity
+                  : pressStyles.transitionPress,
+                pressed
+                  ? reducedMotion
+                    ? pressStyles.pressedOpacityOnly
+                    : pressStyles.widePressed
+                  : pressStyles.idle,
+              ]}
+            >
+              <Plus size={18} color={colors.primaryText} strokeWidth={2.4} />
+              <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
+                Adicionar exercício
+              </Text>
+            </Animated.View>
+          )}
+        </Pressable>
+      ) : null,
+    [hasExercises, navigation, sessionId, styles.addExerciseFooterButton, styles.addExerciseFooterText, reducedMotion, colors.primaryText]
+  );
+
+  const renderExerciseItem = useCallback(
+    ({ item: exercise, index: exIndex }: { item: ActiveExerciseItem; index: number }) => {
+      const currentExercises = exercisesRef.current;
+      const nextEx = exIndex < currentExercises.length - 1 ? currentExercises[exIndex + 1] : null;
+      const prevEx = exIndex > 0 ? currentExercises[exIndex - 1] : null;
+      const isPaired = Boolean(exercise.supersetId);
+      const isFirstOfPair = isPaired && nextEx?.supersetId === exercise.supersetId;
+      const isSecondOfPair = isPaired && prevEx?.supersetId === exercise.supersetId;
+      const pairPosition = isFirstOfPair ? 'first' : isSecondOfPair ? 'second' : 'none';
+      const pairType = exercise.supersetType || null;
+      const cardExercise = getCardExercise(exercise);
+
+      return (
+        <View
+          onLayout={(e) => {
+            const { y, height } = e.nativeEvent.layout;
+            const prev = exerciseLayoutsRef.current[exercise.id];
+            if (!prev || Math.abs(prev.y - y) > 1 || Math.abs(prev.height - height) > 1) {
+              exerciseLayoutsRef.current[exercise.id] = { y, height };
+              if (pendingScrollSetIdRef.current) {
+                setLayoutTick((t) => t + 1);
+              }
+            }
+          }}
+          style={styles.exerciseBlockContainer}
+        >
+          <ExerciseCard
+            index={exIndex}
+            exercise={cardExercise}
+            mode="active"
+            logMode={workoutLogMode}
+            unit={unit}
+            isExpanded={expandedMap[exercise.id] !== false}
+            onToggleExpand={handleToggleExerciseExpand}
+            canMoveUp={exIndex > 0}
+            canMoveDown={exIndex < exercisesLength - 1}
+            onCycleRest={handleCycleExerciseRestCard}
+            onUpdateNote={handleUpdateExerciseNote}
+            onOpenAddSet={handleOpenAddSetCard}
+            onSwapExercise={handleSwapExerciseCard}
+            onRemoveExercise={handleRemoveExerciseCard}
+            onMoveUp={handleMoveExerciseUpCard}
+            onMoveDown={handleMoveExerciseDownCard}
+            onOpenPlateCalculator={handleOpenPlateCalculatorCard}
+            onToggleComplete={handleToggleCompleteCard}
+            onToggleAllComplete={handleToggleAllCompleteCard}
+            onActiveChange={handleActiveChange}
+            onQuickConfirmSet={handleQuickConfirmSetCard}
+            onUpdateSubReps={handleUpdateSubRepsCard}
+            activeDockSetId={activeTechniqueSetId}
+            onOpenTechniqueDock={handleOpenTechniqueDockCard}
+            onFocusSetInput={handleFocusSetInput}
+            refExerciseName={getRefExerciseName}
+            onHeaderPress={handleHeaderPressCard}
+            onMenuAction={handleMenuActionCard}
+            isPaired={isPaired}
+            pairPosition={pairPosition}
+            pairType={pairType}
+          />
+        </View>
+      );
+    },
+    [
+      getCardExercise,
+      styles.exerciseBlockContainer,
+      workoutLogMode,
+      unit,
+      expandedMap,
+      handleToggleExerciseExpand,
+      exercisesLength,
+      handleCycleExerciseRestCard,
+      handleUpdateExerciseNote,
+      handleOpenAddSetCard,
+      handleSwapExerciseCard,
+      handleRemoveExerciseCard,
+      handleMoveExerciseUpCard,
+      handleMoveExerciseDownCard,
+      handleOpenPlateCalculatorCard,
+      handleToggleCompleteCard,
+      handleToggleAllCompleteCard,
+      handleActiveChange,
+      handleQuickConfirmSetCard,
+      handleUpdateSubRepsCard,
+      activeTechniqueSetId,
+      handleOpenTechniqueDockCard,
+      handleFocusSetInput,
+      getRefExerciseName,
+      handleHeaderPressCard,
+      handleMenuActionCard,
+    ]
+  );
+
   return (
     <View style={styles.screenRoot}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -3254,45 +3643,15 @@ export const ActiveSessionScreen: React.FC = () => {
 
         {/* Direita: Pílula de Tempo + Botão Finalizar Coral com separação segura */}
         <View style={[styles.topBarRightControls, isNarrow && styles.topBarRightControlsNarrow]}>
-          <Pressable
-            onPress={handleTogglePause}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            pressRetentionOffset={16}
-            accessibilityRole="button"
-            accessibilityLabel={isPaused ? 'Retomar treino' : 'Pausar treino'}
-          >
-            {({ pressed }) => (
-              <Animated.View
-                style={[
-                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : pressStyles.pressed
-                    : pressStyles.idle,
-                ]}
-              >
-                <Animated.View
-                  style={[
-                    styles.liveTimerPill,
-                    isNarrow && styles.liveTimerPillNarrow,
-                    pausedPillAnimatedStyle,
-                  ]}
-                >
-                  {isPaused ? (
-                    <Play size={13} color={colors.primaryText} fill={colors.primaryText} />
-                  ) : (
-                    <Pause size={13} color={colors.onSurface} strokeWidth={2.4} />
-                  )}
-                  <Animated.View style={pausedTimerTextAnimatedStyle}>
-                    <Text numberOfLines={1} style={styles.liveTimerText}>
-                      {formattedTimer}
-                    </Text>
-                  </Animated.View>
-                </Animated.View>
-              </Animated.View>
-            )}
-          </Pressable>
+          <SessionTimerPill
+            startedAt={startedAt}
+            totalPausedS={totalPausedS}
+            isPaused={isPaused}
+            pausedAt={pausedAt}
+            isNarrow={isNarrow}
+            reducedMotion={reducedMotion}
+            onTogglePause={handleTogglePause}
+          />
 
           <Pressable
             onPress={() => setFinishModalVisible(true)}
@@ -3349,222 +3708,21 @@ export const ActiveSessionScreen: React.FC = () => {
         contentContainerStyle={listContentContainerStyle}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={listHeaderElement}
-        ListEmptyComponent={
-          <Card variant="surface" style={styles.emptySessionCard}>
-            <Dumbbell size={36} color={colors.primaryText} strokeWidth={1.75} style={{ marginBottom: 8 }} />
-            <Text variant="headline" style={styles.emptySessionTitle}>
-              Nenhum exercício adicionado
-            </Text>
-            <Text variant="bodySmall" color="secondary" style={styles.emptySessionSubtitle}>
-              Monte sua sessão livre adicionando os exercícios que deseja registrar hoje.
-            </Text>
-            <Button
-              title="Adicionar exercício"
-              variant="primary"
-              icon={<Plus size={20} color={colors.onPrimary} strokeWidth={2.4} />}
-              onPress={() =>
-                navigation.navigate('AddExercises', {
-                  sessionId,
-                  existingExerciseIds: [],
-                  fromScreen: 'ActiveSession',
-                })
-              }
-              style={{ marginTop: 12, height: 48, borderRadius: radii.pill, backgroundColor: colors.primary }}
-            />
-          </Card>
-        }
-        renderItem={({ item: exercise, index: exIndex }) => {
-          const nextEx = exIndex < exercises.length - 1 ? exercises[exIndex + 1] : null;
-          const prevEx = exIndex > 0 ? exercises[exIndex - 1] : null;
-          const isPaired = Boolean(exercise.supersetId);
-          const isFirstOfPair = isPaired && nextEx?.supersetId === exercise.supersetId;
-          const isSecondOfPair = isPaired && prevEx?.supersetId === exercise.supersetId;
-          const pairPosition = isFirstOfPair ? 'first' : isSecondOfPair ? 'second' : 'none';
-          const pairType = exercise.supersetType || null;
-
-          return (
-            <View
-              onLayout={(e) => {
-                const { y, height } = e.nativeEvent.layout;
-                const prev = exerciseLayoutsRef.current[exercise.id];
-                if (!prev || Math.abs(prev.y - y) > 1 || Math.abs(prev.height - height) > 1) {
-                  exerciseLayoutsRef.current[exercise.id] = { y, height };
-                  if (pendingScrollSetIdRef.current) {
-                    setLayoutTick((t) => t + 1);
-                  }
-                }
-              }}
-              style={styles.exerciseBlockContainer}
-            >
-              <ExerciseCard
-                index={exIndex}
-                exercise={{
-                  id: exercise.id,
-                  exerciseId: exercise.exerciseId,
-                  name: exercise.name,
-                  restS: exercise.restS,
-                  defaultRest: exercise.restS,
-                  defaultRestS: exercise.restS,
-                  note: exercise.note,
-                  supersetId: exercise.supersetId,
-                  supersetType: exercise.supersetType,
-                  sets: exercise.sets.map((s, sIdx) => ({
-                    id: s.id,
-                    weightKg: s.weight,
-                    reps: s.reps,
-                    rpe: s.rpe,
-                    isWarmup: s.isWarmup,
-                    isFailure: s.type === 'failure',
-                    completedAt: s.completedAt,
-                    isPr: s.isPrWeight || s.isPrVolume,
-                    type: s.type,
-                    repsMode: s.repsMode,
-                    minReps: s.minReps,
-                    maxReps: s.maxReps,
-                    effortMode: s.effortMode,
-                    effortValue: s.effortValue,
-                    effortValueMax: s.effortValueMax,
-                    effortRefExerciseId: s.effortRefExerciseId,
-                    rest_s: s.restS,
-                    is_session_only: s.is_session_only,
-                    completed: s.completedAt !== null,
-                    manual_weight: s.manual_weight,
-                    drop_percent: s.drop_percent,
-                    dropPercent: s.drop_percent,
-                    technique_config: s.technique_config,
-                    techniqueConfig: s.techniqueConfig ?? s.technique_config,
-                    sub_reps: s.sub_reps,
-                    subReps: s.subReps ?? s.sub_reps,
-                    previous: exercise.previousSets?.[sIdx]
-                      ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
-                      : null,
-                  })),
-                }}
-                mode="active"
-                logMode={workoutLogMode}
-                unit={unit}
-                isExpanded={expandedMap[exercise.id] !== false}
-                onToggleExpand={() => handleToggleExerciseExpand(exercise.id)}
-                canMoveUp={exIndex > 0}
-                canMoveDown={exIndex < exercises.length - 1}
-                onCycleRest={() => handleCycleExerciseRest(exercise)}
-                onUpdateNote={(exId, note) => handleUpdateExerciseNote(exId, note)}
-                onOpenAddSet={() => {
-                  setAddSetExerciseId(exercise.id);
-                  setSetTypeSheetVisible(true);
-                }}
-                onSwapExercise={() => {
-                  navigation.navigate('AddExercises', {
-                    sessionId,
-                    replaceTargetWorkoutExerciseId: exercise.id,
-                    existingExerciseIds: exercises
-                      .map((e) => e.exerciseId)
-                      .filter((id) => id !== exercise.exerciseId),
-                    fromScreen: 'ActiveSession',
-                  });
-                }}
-                onRemoveExercise={() => handleRemoveExerciseById(exercise.id)}
-                onMoveUp={() => handleMoveExercise(exercise.id, 'up')}
-                onMoveDown={() => handleMoveExercise(exercise.id, 'down')}
-                onOpenPlateCalculator={(exId) => {
-                  const ex = exercises.find((e) => e.id === exId);
-                  const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
-                  setPlateExerciseName(ex?.name || 'Exercício com barra');
-                  setPlateInitialWeight(currentSet ? currentSet.weight : 60);
-                  setPlateSheetVisible(true);
-                }}
-                onToggleComplete={(_exId, setVm) => {
-                  const found = exercise.sets.find((s) => s.id === setVm.id);
-                  if (found) handleToggleSetCheck(exercise, found);
-                }}
-                onToggleAllComplete={(exId) => {
-                  handleToggleAllComplete(exId);
-                }}
-                onActiveChange={(exId, setId, field, val) => {
-                  handleActiveChange(exId, setId, field, val);
-                }}
-                onQuickConfirmSet={(exId, setId, weightText, repsText) => {
-                  handleQuickConfirmSet(exId, setId, weightText, repsText);
-                }}
-                onUpdateSubReps={(_exId, setId, newSub, isComplete) => {
-                  handleUpdateSubReps(setId, newSub, isComplete);
-                }}
-                activeDockSetId={activeTechniqueSetId}
-                onOpenTechniqueDock={(exId, setId) => {
-                  setExpandedMap((prev) =>
-                    prev[exId] === false ? { ...prev, [exId]: true } : prev
-                  );
-                  setActiveTechniqueSetId(setId);
-                  setTechniqueDockMode('sheet');
-                }}
-                onFocusSetInput={handleFocusSetInput}
-                refExerciseName={getRefExerciseName}
-                onHeaderPress={() => {
-                  setSelectedExerciseForAction(exercise);
-                  setActionSheetVisible(true);
-                }}
-                onMenuAction={(exId, action, setId) => {
-                  handleMenuAction(exId, action, setId);
-                }}
-                isPaired={isPaired}
-                pairPosition={pairPosition}
-                pairType={pairType}
-              />
-            </View>
-          );
-        }}
-        ListFooterComponent={
-          exercises.length > 0 ? (
-            <Pressable
-              onPress={() =>
-                navigation.navigate('AddExercises', {
-                  sessionId,
-                  existingExerciseIds: exercises.map((e) => e.exerciseId),
-                  fromScreen: 'ActiveSession',
-                })
-              }
-              pressRetentionOffset={16}
-              accessibilityRole="button"
-              accessibilityLabel="Adicionar exercício a este treino"
-            >
-              {({ pressed }) => (
-                <Animated.View
-                  style={[
-                    styles.addExerciseFooterButton,
-                    reducedMotion
-                      ? pressStyles.transitionOpacity
-                      : pressStyles.transitionPress,
-                    pressed
-                      ? reducedMotion
-                        ? pressStyles.pressedOpacityOnly
-                        : pressStyles.widePressed
-                      : pressStyles.idle,
-                  ]}
-                >
-                  <Plus size={18} color={colors.primaryText} strokeWidth={2.4} />
-                  <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
-                    Adicionar exercício
-                  </Text>
-                </Animated.View>
-              )}
-            </Pressable>
-          ) : null
-        }
+        ListEmptyComponent={listEmptyElement}
+        renderItem={renderExerciseItem}
+        ListFooterComponent={listFooterElement}
       />
       </SafeAreaView>
 
       {/* 4. DOCK HÍBRIDO DA TÉCNICA OU RODAPÉ FIXO DE DESCANSO */}
       <RestFooter
         visible={restActive && !activeTechniqueEntry}
-        remainingS={restRemaining}
+        restActive={restActive}
+        restEndTimestamp={restEndTimestamp}
         totalS={restTotalSeconds}
         onAdjust={handleAdjustRest}
-        onSkip={() => {
-          triggerHaptic('light');
-          setRestActive(false);
-          setRestRemaining(0);
-          setRestTriggeredBySetId(null);
-        }}
+        onSkip={handleSkipRest}
+        onRestFinished={handleRestFinished}
         bottomOffset={Math.max(insets.bottom, 12) + (__DEV__ ? 44 : 8)}
         label={restLabel}
         onHeightChange={setMeasuredRestHeight}
@@ -3646,9 +3804,7 @@ export const ActiveSessionScreen: React.FC = () => {
         initialRepMax={selectedExerciseForAction?.repMax}
         initialRestS={selectedExerciseForAction?.restS}
         initialIncrement={selectedExerciseForAction?.defaultIncrement}
-        completedSetsCount={
-          selectedExerciseForAction?.sets.filter((s) => s.completedAt !== null).length || 0
-        }
+        completedSetsCount={editSheetCompletedSetsCount}
         onSave={handleSaveEditedExercise}
         onRemove={() => {
           handleRemoveExercise();
@@ -3662,11 +3818,8 @@ export const ActiveSessionScreen: React.FC = () => {
         visible={setTypeSheetVisible}
         mode="active"
         unit={unit}
-        sets={exercises.find((e) => e.id === addSetExerciseId)?.sets || []}
-        suggestedDropKg={(() => {
-          const targetEx = exercises.find((e) => e.id === addSetExerciseId);
-          return targetEx ? suggestDropWeightKg(targetEx.sets, targetEx.defaultIncrement ?? 2.5) : null;
-        })()}
+        sets={setTypeSheetSets}
+        suggestedDropKg={setTypeSheetSuggestedDropKg}
         onClose={() => {
           setSetTypeSheetVisible(false);
           setAddSetExerciseId(null);
@@ -4275,33 +4428,6 @@ const makeStyles = (colors: ThemeColors) => {
   },
   topBarRightControlsNarrow: {
     gap: 8,
-  },
-  liveTimerPill: {
-    minHeight: 44,
-    minWidth: 78,
-    flexShrink: 1,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: 6,
-    backgroundColor: T.timerBg,
-    borderWidth: 1,
-    borderColor: withAlpha(colors.primary, 0),
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 22,
-  },
-  liveTimerPillNarrow: {
-    paddingHorizontal: 10,
-    minWidth: 68,
-    gap: 4,
-  },
-  liveTimerText: {
-    fontSize: 13,
-    fontFamily: fontFamilies.outfitSemiBold,
-    fontWeight: '600' as const,
-    color: T.text,
-    fontVariant: ['tabular-nums' as const],
   },
   finishCoralButton: {
     minHeight: 44,

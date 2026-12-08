@@ -605,12 +605,12 @@ export const WorkoutsScreen: React.FC = () => {
           {(trimmedName || trimmedMuscles) && (
             <View style={styles.workoutNameRow}>
               {Boolean(trimmedName) && (
-                <Text variant="bodyLarge" style={styles.workoutName} numberOfLines={1}>
+                <Text variant="bodyLarge" style={styles.workoutName}>
                   {trimmedName}
                 </Text>
               )}
               {Boolean(trimmedMuscles) && (
-                <Text variant="bodySmall" color="secondary" style={styles.workoutMuscles} numberOfLines={1}>
+                <Text variant="bodySmall" color="secondary" style={styles.workoutMuscles}>
                   {trimmedName ? `• ${trimmedMuscles}` : trimmedMuscles}
                 </Text>
               )}
@@ -626,7 +626,7 @@ export const WorkoutsScreen: React.FC = () => {
                 </Text>
               </View>
             )}
-            <Text variant="bodySmall" color="secondary" tabular style={styles.workoutStatsText} numberOfLines={1}>
+            <Text variant="bodySmall" color="secondary" tabular style={styles.workoutStatsText}>
               {`${formattedExercises} · ${formattedSets} · ${formattedDuration}`}
             </Text>
           </View>
@@ -1526,28 +1526,30 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   workoutNameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'baseline',
-    gap: 6,
+    columnGap: 6,
+    rowGap: 2,
     minWidth: 0,
   },
   workoutName: {
-    flexShrink: 1,
-    minWidth: 0,
+    maxWidth: '100%',
     color: colors.onSurface,
     fontWeight: '700',
     fontSize: 16,
     lineHeight: 22,
   },
   workoutMuscles: {
-    flexShrink: 1,
-    minWidth: 0,
+    maxWidth: '100%',
     fontSize: 13,
     lineHeight: 18,
   },
   workoutMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    columnGap: 6,
+    rowGap: 4,
     marginTop: 4,
     minWidth: 0,
   },
@@ -1564,8 +1566,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: '700',
   },
   workoutStatsText: {
-    flexShrink: 1,
-    minWidth: 0,
+    maxWidth: '100%',
     color: colors.onSurfaceVariant,
     fontSize: 13,
     lineHeight: 18,
