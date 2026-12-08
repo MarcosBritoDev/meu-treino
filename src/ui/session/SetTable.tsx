@@ -88,6 +88,30 @@ const ROW_ENTER_REDUCED = FadeIn.duration(150)
   .easing(EASE_OUT)
   .reduceMotion(ReduceMotion.Never);
 
+type PreviousSetLike =
+  | PreviousVM
+  | { weightKg?: number; weight?: number; reps: number; rpe?: number | null }
+  | null
+  | undefined;
+
+function formatPreviousSetLabel(previous: PreviousSetLike, unit: Unit): string | null {
+  if (!previous) return null;
+  const prevWeight = (previous as any).weightKg ?? (previous as any).weight;
+  const prevRepsRaw = previous.reps;
+  if (
+    prevWeight === null ||
+    prevWeight === undefined ||
+    !Number.isFinite(Number(prevWeight)) ||
+    prevRepsRaw === null ||
+    prevRepsRaw === undefined ||
+    !Number.isFinite(Number(prevRepsRaw))
+  ) {
+    return null;
+  }
+  const prevRepsSafe = Math.max(0, Math.round(Number(prevRepsRaw)));
+  return `Última vez: ${formatWeightDisplay(Number(prevWeight), unit)} ${unit} × ${formatNumberBR(prevRepsSafe)}`;
+}
+
 const MICRO_PAUSE_INFO: Record<string, { title: string; body: string }> = {
   cluster: {
     title: 'Cluster Set (CL)',
@@ -773,6 +797,7 @@ export function SetTable(p: SetTableProps) {
             set={quickActiveSet}
             setIndex={quickActiveIndex}
             badgeLabel={displayLabels[quickActiveIndex] ?? ''}
+            previous={previousList[quickActiveIndex] ?? (quickActiveSet as any).previous ?? null}
             unit={p.unit}
             initialWeightText={quickInitialValues.weightText}
             initialRepsText={quickInitialValues.repsText}
@@ -995,21 +1020,7 @@ const QuickSetRow = memo(function QuickSetRow({
   const isMicroPause = isMicroPauseTechnique(setType);
   const isTechniqueActive = activeTechniqueSetId === set.id;
 
-  const prevWeight = previous
-    ? (previous as any).weightKg ?? (previous as any).weight
-    : null;
-  const prevRepsSafe =
-    previous && Number.isFinite(Number(previous.reps))
-      ? Math.max(0, Math.round(Number(previous.reps)))
-      : null;
-  const prevText =
-    previous &&
-    prevWeight !== null &&
-    prevWeight !== undefined &&
-    Number.isFinite(Number(prevWeight)) &&
-    prevRepsSafe !== null
-      ? `${formatWeightDisplay(Number(prevWeight), unit)} ${unit} × ${formatNumberBR(prevRepsSafe)}`
-      : '—';
+  const prevLabel = formatPreviousSetLabel(previous, unit);
 
   const repsTarget = formatRepsTarget(set);
   const refExerciseId = set.effortRefExerciseId ?? set.effort_ref_exercise_id;
@@ -1150,11 +1161,11 @@ const QuickSetRow = memo(function QuickSetRow({
           <Text allowFontScaling={true} numberOfLines={1} ellipsizeMode="tail" style={s.activeStatBlocks}>
             {`Feito: ${formatSubRepsCompact(subReps)}`}
           </Text>
-        ) : (
-          <Text allowFontScaling={true} numberOfLines={1} ellipsizeMode="tail" style={s.activeStatPrev}>
-            {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+        ) : prevLabel !== null ? (
+          <Text allowFontScaling={true} numberOfLines={2} ellipsizeMode="tail" style={s.activeStatPrev}>
+            {prevLabel}
           </Text>
-        )}
+        ) : null}
       </View>
 
       {/* 3. Resultado registrado à direita */}
@@ -1189,6 +1200,7 @@ interface QuickSetBarProps {
   set: SetVM;
   setIndex: number;
   badgeLabel: string;
+  previous?: PreviousSetLike;
   unit: Unit;
   initialWeightText: string;
   initialRepsText: string;
@@ -1207,6 +1219,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   set,
   setIndex,
   badgeLabel,
+  previous,
   unit,
   initialWeightText,
   initialRepsText,
@@ -1245,6 +1258,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   const isDone = isSetCompletedLike(set);
   const isTechniqueActive = activeTechniqueSetId === set.id;
   const indicatorLabel = formatQuickBarIndicator(setIndex, badgeLabel, setType);
+  const prevLabel = formatPreviousSetLabel(previous, unit);
 
   const handleConfirm = () => {
     triggerHaptic(isDone ? 'light' : 'success');
@@ -1308,6 +1322,12 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
           )}
         </View>
       </View>
+
+      {prevLabel !== null && (
+        <Text allowFontScaling={true} numberOfLines={1} ellipsizeMode="tail" style={s.quickBarPrevText}>
+          {prevLabel}
+        </Text>
+      )}
 
       {/* Linha principal: inputs lado a lado + botão de ação */}
       <View style={s.quickBarControlsRow}>
@@ -1663,18 +1683,8 @@ const SetRow = memo(function SetRow({
   const setType = (set.type ||
     (set.isWarmup ? 'warmup' : set.isFailure ? 'failure' : 'normal')) as string;
 
-  // 1. Anterior: apenas carga × reps
-  const prevWeight = previous
-    ? (previous as any).weightKg ?? (previous as any).weight
-    : null;
-  const prevRepsSafe =
-    previous && Number.isFinite(Number(previous.reps))
-      ? Math.max(0, Math.round(Number(previous.reps)))
-      : null;
-  const prevText =
-    previous && prevWeight !== null && prevWeight !== undefined && Number.isFinite(Number(prevWeight)) && prevRepsSafe !== null
-      ? `${formatWeightDisplay(Number(prevWeight), unit)} ${unit} × ${formatNumberBR(prevRepsSafe)}`
-      : '—';
+  // 1. Anterior: "Última vez: 80 kg × 8"
+  const prevLabel = formatPreviousSetLabel(previous, unit);
 
   // 2. Meta: formatRepsTarget e esforço (trunca refExerciseName com segurança)
   const isAdvanced = isMicroPauseTechnique(setType);
@@ -1897,11 +1907,11 @@ const SetRow = memo(function SetRow({
             >
               {`Feito: ${formatSubRepsCompact(subReps)}`}
             </Text>
-          ) : (
+          ) : prevLabel !== null ? (
             <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
-              {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
+              {prevLabel}
             </Text>
-          )}
+          ) : null}
         </Pressable>
       ) : (
         <View style={[s.activeColMeta, isNarrow && s.activeColMetaNarrow]}>
@@ -1913,9 +1923,11 @@ const SetRow = memo(function SetRow({
               <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatMetaLine}>
                 {repsTarget}
               </Text>
-              <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
-                {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
-              </Text>
+              {prevLabel !== null && (
+                <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
+                  {prevLabel}
+                </Text>
+              )}
             </>
           ) : (
             <>
@@ -1925,9 +1937,11 @@ const SetRow = memo(function SetRow({
                   <Text allowFontScaling={true} style={s.metaEffortInline}>{` • ${effort}`}</Text>
                 )}
               </Text>
-              <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
-                {prevText === '—' ? 'Ant: —' : `Ant: ${prevText}`}
-              </Text>
+              {prevLabel !== null && (
+                <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
+                  {prevLabel}
+                </Text>
+              )}
             </>
           )}
         </View>
@@ -2845,6 +2859,13 @@ const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) =>
     fontSize: 12.5,
     color: colors.onSurfaceVariant,
     flexShrink: 1,
+  },
+  quickBarPrevText: {
+    fontFamily: F.body,
+    fontSize: 12,
+    lineHeight: 15,
+    color: colors.onSurfaceVariant,
+    fontVariant: ['tabular-nums'],
   },
   quickBarEditingBadge: {
     backgroundColor: colors.primaryContainer,

@@ -1,4 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('expo-clipboard', () => ({
+  setStringAsync: vi.fn(),
+}));
+vi.mock('expo-file-system/legacy', () => ({
+  cacheDirectory: 'file:///tmp/',
+  documentDirectory: 'file:///tmp/',
+  writeAsStringAsync: vi.fn(),
+  EncodingType: { UTF8: 'utf8' },
+}));
+vi.mock('expo-sharing', () => ({
+  isAvailableAsync: vi.fn().mockResolvedValue(false),
+  shareAsync: vi.fn(),
+}));
+
 import {
   formatExportPreviewSummary,
   formatRestTimePtBr,

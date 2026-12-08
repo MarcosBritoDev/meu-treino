@@ -171,6 +171,7 @@ interface ActiveExerciseItem {
   note: string | null;
   previousLog: string;
   previousSets: { weight: number; reps: number }[];
+  previousWarmupSets?: { weight: number; reps: number }[];
   sets: SetItem[];
   supersetId?: string | null;
   supersetType?: SupersetType | null;
@@ -547,6 +548,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
         const lastSessionIds = Array.from(new Set(lastSessionByExerciseId.values()));
         const previousSetsByExerciseId = new Map<string, { weight: number; reps: number }[]>();
+        const previousWarmupSetsByExerciseId = new Map<string, { weight: number; reps: number }[]>();
         if (lastSessionIds.length > 0) {
           const lastSessPlaceholders = lastSessionIds.map(() => '?').join(',');
           const prevRows = rawDb.getAllSync<{
@@ -554,24 +556,27 @@ export const ActiveSessionScreen: React.FC = () => {
             session_id: string;
             weight: number;
             reps: number;
+            is_warmup: number;
+            type?: string | null;
           }>(
-            `SELECT se.exercise_id, se.session_id, st.weight, st.reps
+            `SELECT se.exercise_id, se.session_id, st.weight, st.reps, st.is_warmup, st.type
              FROM sets st
              JOIN session_exercises se ON st.session_exercise_id = se.id
              WHERE se.exercise_id IN (${exPlaceholders})
                AND se.session_id IN (${lastSessPlaceholders})
                AND st.completed_at IS NOT NULL
-               AND st.is_warmup = 0
              ORDER BY st."index" ASC`,
             [...uniqueExerciseIds, ...lastSessionIds]
           );
           for (const row of prevRows) {
             if (lastSessionByExerciseId.get(row.exercise_id) !== row.session_id) continue;
-            const list = previousSetsByExerciseId.get(row.exercise_id);
+            const isWarmupRow = Boolean(row.is_warmup || row.type === 'warmup');
+            const targetMap = isWarmupRow ? previousWarmupSetsByExerciseId : previousSetsByExerciseId;
+            const list = targetMap.get(row.exercise_id);
             if (list) {
               list.push({ weight: row.weight, reps: row.reps });
             } else {
-              previousSetsByExerciseId.set(row.exercise_id, [{ weight: row.weight, reps: row.reps }]);
+              targetMap.set(row.exercise_id, [{ weight: row.weight, reps: row.reps }]);
             }
           }
         }
@@ -633,6 +638,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
         for (const ex of exRows) {
           const previousSets = previousSetsByExerciseId.get(ex.exercise_id) ?? [];
+          const previousWarmupSets = previousWarmupSetsByExerciseId.get(ex.exercise_id) ?? [];
           const previousLog =
             previousSets.length > 0
               ? `${formatWeight(previousSets[0].weight, unit)} ${unit} × ${previousSets[0].reps}`
@@ -716,6 +722,7 @@ export const ActiveSessionScreen: React.FC = () => {
             note: ex.note,
             previousLog,
             previousSets,
+            previousWarmupSets,
             sets,
             supersetId: ex.superset_id,
             supersetType: (ex.superset_type as SupersetType) || null,
@@ -3132,6 +3139,8 @@ export const ActiveSessionScreen: React.FC = () => {
     const cached = cache.get(exercise);
     if (cached) return cached;
 
+    let prevNormalIdx = 0;
+    let prevWarmupIdx = 0;
     const normalized: ExerciseCardProps['exercise'] = {
       id: exercise.id,
       exerciseId: exercise.exerciseId,
@@ -3142,37 +3151,43 @@ export const ActiveSessionScreen: React.FC = () => {
       note: exercise.note,
       supersetId: exercise.supersetId,
       supersetType: exercise.supersetType,
-      sets: exercise.sets.map((s, sIdx) => ({
-        id: s.id,
-        weightKg: s.weight,
-        reps: s.reps,
-        rpe: s.rpe,
-        isWarmup: s.isWarmup,
-        isFailure: s.type === 'failure',
-        completedAt: s.completedAt,
-        isPr: s.isPrWeight || s.isPrVolume,
-        type: s.type,
-        repsMode: s.repsMode,
-        minReps: s.minReps,
-        maxReps: s.maxReps,
-        effortMode: s.effortMode,
-        effortValue: s.effortValue,
-        effortValueMax: s.effortValueMax,
-        effortRefExerciseId: s.effortRefExerciseId,
-        rest_s: s.restS,
-        is_session_only: s.is_session_only,
-        completed: s.completedAt !== null,
-        manual_weight: s.manual_weight,
-        drop_percent: s.drop_percent,
-        dropPercent: s.drop_percent,
-        technique_config: s.technique_config,
-        techniqueConfig: s.techniqueConfig ?? s.technique_config,
-        sub_reps: s.sub_reps,
-        subReps: s.subReps ?? s.sub_reps,
-        previous: exercise.previousSets?.[sIdx]
-          ? { weightKg: exercise.previousSets[sIdx].weight, reps: exercise.previousSets[sIdx].reps }
-          : null,
-      })),
+      sets: exercise.sets.map((s) => {
+        const isWarmupSet = Boolean(s.isWarmup || s.type === 'warmup');
+        const prevMatch = isWarmupSet
+          ? exercise.previousWarmupSets?.[prevWarmupIdx++]
+          : exercise.previousSets?.[prevNormalIdx++];
+        return {
+          id: s.id,
+          weightKg: s.weight,
+          reps: s.reps,
+          rpe: s.rpe,
+          isWarmup: s.isWarmup,
+          isFailure: s.type === 'failure',
+          completedAt: s.completedAt,
+          isPr: s.isPrWeight || s.isPrVolume,
+          type: s.type,
+          repsMode: s.repsMode,
+          minReps: s.minReps,
+          maxReps: s.maxReps,
+          effortMode: s.effortMode,
+          effortValue: s.effortValue,
+          effortValueMax: s.effortValueMax,
+          effortRefExerciseId: s.effortRefExerciseId,
+          rest_s: s.restS,
+          is_session_only: s.is_session_only,
+          completed: s.completedAt !== null,
+          manual_weight: s.manual_weight,
+          drop_percent: s.drop_percent,
+          dropPercent: s.drop_percent,
+          technique_config: s.technique_config,
+          techniqueConfig: s.techniqueConfig ?? s.technique_config,
+          sub_reps: s.sub_reps,
+          subReps: s.subReps ?? s.sub_reps,
+          previous: prevMatch
+            ? { weightKg: prevMatch.weight, reps: prevMatch.reps }
+            : null,
+        };
+      }),
     };
     cache.set(exercise, normalized);
     return normalized;
