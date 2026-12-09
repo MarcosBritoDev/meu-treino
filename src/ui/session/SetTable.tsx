@@ -219,6 +219,7 @@ export interface SetTableProps {
   activeTechniqueSetId?: string | null;
   activeDockSetId?: string | null;
   onOpenTechniqueDock?: (setId: string) => void;
+  weightErrorSetId?: string | null;
 }
 
 const PreviewRowSeparator = () => <View style={{ height: 4 }} />;
@@ -865,6 +866,7 @@ export function SetTable(p: SetTableProps) {
         refExerciseName={p.refExerciseName}
         onUpdateSubReps={p.onUpdateSubReps}
         activeTechniqueSetId={activeTechniqueSetId}
+        hasWeightError={p.weightErrorSetId === set.id}
         onOpenTechniqueDock={p.onOpenTechniqueDock}
       />
     );
@@ -1595,6 +1597,7 @@ interface SetRowProps {
   activeTechniqueSetId?: string | null;
   activeDockSetId?: string | null;
   onOpenTechniqueDock?: (setId: string) => void;
+  hasWeightError?: boolean;
 }
 
 const SetRow = memo(function SetRow({
@@ -1615,6 +1618,7 @@ const SetRow = memo(function SetRow({
   activeTechniqueSetId,
   activeDockSetId,
   onOpenTechniqueDock,
+  hasWeightError = false,
 }: SetRowProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
@@ -1747,7 +1751,11 @@ const SetRow = memo(function SetRow({
         ? String(Math.max(0, Math.round(Number(set.reps))))
         : ''
       : '';
-  const normalizedDisplayWeight = displayWeight === '—' ? '' : displayWeight;
+  const numericWeight = rawWeight !== null && rawWeight !== undefined ? Number(rawWeight) : NaN;
+  const normalizedDisplayWeight =
+    !Number.isFinite(numericWeight) || numericWeight <= 0 || displayWeight === '—'
+      ? ''
+      : displayWeight;
 
   const [localWeightText, setLocalWeightText] = useState(normalizedDisplayWeight);
   const [localRepsText, setLocalRepsText] = useState(displayReps);
@@ -1945,6 +1953,11 @@ const SetRow = memo(function SetRow({
                   {prevLabel}
                 </Text>
               )}
+              {hasWeightError && (
+                <Text allowFontScaling={true} numberOfLines={1} style={s.weightErrorText}>
+                  Informe a carga
+                </Text>
+              )}
             </>
           ) : (
             <>
@@ -1957,6 +1970,11 @@ const SetRow = memo(function SetRow({
               {prevLabel !== null && (
                 <Text allowFontScaling={true} numberOfLines={2} style={s.activeStatPrev}>
                   {prevLabel}
+                </Text>
+              )}
+              {hasWeightError && (
+                <Text allowFontScaling={true} numberOfLines={1} style={s.weightErrorText}>
+                  Informe a carga
                 </Text>
               )}
             </>
@@ -1993,6 +2011,7 @@ const SetRow = memo(function SetRow({
             isWeightFocused && s.activeBoxInputFocused,
             done && s.activeBoxInputDone,
             isManualDrop && s.activeBoxInputManualDrop,
+            hasWeightError && s.activeBoxInputError,
           ]}
           accessibilityLabel={`Carga ${displayWeight} ${unit}`}
         />
@@ -2662,6 +2681,18 @@ const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) =>
     borderColor: colors.techniquePlum,
     borderWidth: 1.5,
     backgroundColor: withAlpha(colors.techniquePlum, 0.12),
+  },
+  activeBoxInputError: {
+    borderColor: colors.error,
+    borderWidth: 1.5,
+    backgroundColor: colors.errorContainer,
+  },
+  weightErrorText: {
+    fontFamily: F.bodyMedium,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.error,
+    marginTop: 2,
   },
   techniqueStartBtn: {
     width: '100%',

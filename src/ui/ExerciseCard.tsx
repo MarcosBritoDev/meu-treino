@@ -31,7 +31,13 @@ import {
   StickyNote,
 } from 'lucide-react-native';
 import { SetTable, SetVM, SetMenuAction } from './session/SetTable';
-import { Unit, formatRestShort, SupersetType } from '../domain';
+import {
+  Unit,
+  formatRestShort,
+  formatarPeso,
+  SupersetType,
+  type DoubleProgressionSuggestion,
+} from '../domain';
 import { fontFamilies, withAlpha, type ThemeColors, type ThemeDefinition } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { getSessionTokens } from './session/tokens';
@@ -94,6 +100,8 @@ export interface ExerciseCardProps {
   onSwitchPairType?: (exerciseId: string) => void;
   onUnlinkPair?: (exerciseId: string) => void;
   onPairBadgePress?: (exerciseId: string) => void;
+  progressionSuggestion?: DoubleProgressionSuggestion | null;
+  weightErrorSetId?: string | null;
 }
 
 export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
@@ -137,6 +145,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   onSwitchPairType,
   onUnlinkPair,
   onPairBadgePress,
+  progressionSuggestion = null,
+  weightErrorSetId = null,
 }) => {
   const [exerciseMenuVisible, setExerciseMenuVisible] = useState(false);
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
@@ -147,6 +157,21 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   const styles = useThemedStyles(makeStyles);
   const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
+  const isVeryNarrow = windowWidth < 340;
+  const showProgressionPill = mode === 'active' && progressionSuggestion !== null;
+  const progressionPillNode = showProgressionPill ? (
+    <View
+      accessible={true}
+      accessibilityLabel={`Sugestão: subir a carga de ${formatarPeso(progressionSuggestion.currentLoadKg, unit)} para ${formatarPeso(progressionSuggestion.suggestedLoadKg, unit)}. Na última sessão você atingiu o máximo de repetições em todas as séries.`}
+      style={styles.progressionPill}
+    >
+      <Text style={styles.progressionPillText} numberOfLines={1}>
+        {isNarrow
+          ? `↑ +${formatarPeso(progressionSuggestion.incrementKg, unit)}`
+          : `↑ Subir carga (+${formatarPeso(progressionSuggestion.incrementKg, unit)})`}
+      </Text>
+    </View>
+  ) : null;
 
   const isExpanded = isExpandedProp !== undefined ? isExpandedProp : internalExpanded;
   const trimmedNote = exercise.note?.trim() || '';
@@ -302,6 +327,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
         </Pressable>
 
         <View style={styles.headerRightControls}>
+          {!isVeryNarrow && progressionPillNode}
           {/* Botão compacto de descanso */}
           <Pressable
             onPress={() => {
@@ -358,6 +384,10 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
         </View>
       </View>
 
+      {isVeryNarrow && progressionPillNode && (
+        <View style={styles.progressionBelowRow}>{progressionPillNode}</View>
+      )}
+
       {/* 2. CORPO EXPANDIDO */}
       {isExpanded && (
         <>
@@ -403,6 +433,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
             onToggleAllComplete={() => onToggleAllComplete?.(exercise.id)}
             onFocusInput={(setId, node) => onFocusSetInput?.(exercise.id, setId, node)}
             onActiveChange={(setId, field, val) => onActiveChange?.(exercise.id, setId, field, val)}
+            weightErrorSetId={weightErrorSetId}
             onQuickConfirmSet={
               onQuickConfirmSet
                 ? (setId, weightText, repsText) =>
@@ -872,6 +903,27 @@ const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) => {
     fontSize: 11,
     color: T.text,
     fontVariant: ['tabular-nums'],
+  },
+  progressionPill: {
+    flexShrink: 0,
+    backgroundColor: colors.successContainer,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 9999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  progressionPillText: {
+    fontFamily: fontFamilies.dmSansMedium,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.onSuccessContainer,
+  },
+  progressionBelowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+    marginBottom: 4,
   },
   noteDisplayRow: {
     flexDirection: 'row',

@@ -791,12 +791,17 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
         [ex.id]
       );
 
-      // Buscar séries da última sessão concluída do mesmo exercício
+      // Buscar séries da última sessão concluída do mesmo exercício (que tenha ao menos 1 série concluída)
       const lastCompleted = rawDb.getAllSync<{ id: string }>(
         `SELECT s.id
          FROM sessions s
          JOIN session_exercises se ON se.session_id = s.id
-         WHERE se.exercise_id = ? AND s.status = 'completed'
+         WHERE se.exercise_id = ?
+           AND s.status = 'completed'
+           AND EXISTS (
+             SELECT 1 FROM sets st
+             WHERE st.session_exercise_id = se.id AND st.completed_at IS NOT NULL
+           )
          ORDER BY s.ended_at DESC
          LIMIT 1`,
         [ex.exerciseId]
@@ -883,9 +888,9 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
             }
           }
 
-          // Regra 4: Fallback se não houver histórico
+          // Regra 4: Fallback sem histórico: começa zerado (exibido como campo vazio)
           if (initialKg === null || initialKg === undefined || Number.isNaN(initialKg)) {
-            initialKg = 20.0;
+            initialKg = 0;
           }
 
           const initialReps =
@@ -945,7 +950,7 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
         // Fallback para exercícios sem workout_exercise_sets
         const targetCount = ex.targetSets || 3;
         const prevNormals = prevSets.filter((s) => !s.isWarmup);
-        const initialWeight = prevNormals.length > 0 ? prevNormals[0].weight : 20.0;
+        const initialWeight = prevNormals.length > 0 ? prevNormals[0].weight : 0;
         const initialReps = prevNormals.length > 0 ? prevNormals[0].reps : ex.repMin || 10;
 
         for (let idx = 1; idx <= targetCount; idx++) {

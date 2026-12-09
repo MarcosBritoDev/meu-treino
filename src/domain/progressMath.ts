@@ -159,6 +159,22 @@ export function calcEstimated1RM(
 }
 
 /**
+ * Retorna `true` se a série possui marcação de conclusão (`completedAt` ou `completed_at`).
+ */
+export function isSetCompleted(set: {
+  completedAt?: number | null | boolean;
+  completed_at?: number | null;
+}): boolean {
+  if (!set) return false;
+  return (
+    (set.completedAt !== null &&
+      set.completedAt !== undefined &&
+      set.completedAt !== false) ||
+    (set.completed_at !== null && set.completed_at !== undefined)
+  );
+}
+
+/**
  * Verifica se uma série é elegível para cálculo de 1RM estimado.
  * Regra: ignora séries 'warmup', 'drop' e micro-pausas (aceita apenas 'normal' e 'failure' concluídas
  * com `1 <= reps <= clampMaxReps(maxReps)`).
@@ -178,12 +194,7 @@ export function isSetEligibleForE1RM(
   if (!set) return false;
 
   // Série deve estar concluída
-  const completed =
-    (set.completedAt !== null &&
-      set.completedAt !== undefined &&
-      set.completedAt !== false) ||
-    (set.completed_at !== null && set.completed_at !== undefined);
-  if (!completed) return false;
+  if (!isSetCompleted(set)) return false;
 
   // Ignora aquecimento
   if (set.isWarmup || set.is_warmup === 1 || set.is_warmup === true) {

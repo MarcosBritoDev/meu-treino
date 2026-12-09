@@ -9,6 +9,7 @@ export * from './workouts';
 export * from './progressMath';
 export * from './exerciseCatalog';
 export * from './percentageCalculator';
+export * from './doubleProgression';
 export {
   RPE_OPTIONS,
   RIR_OPTIONS,
@@ -25,6 +26,8 @@ export {
   suggest1RmWeightKg,
   calcDropFromWeightKg,
   recalculateDropCascade,
+  calcWarmupLoad,
+  recalculateWarmupLoads,
   canAddDropAtEnd,
   canSetBeDrop,
   areSetsDropValid,

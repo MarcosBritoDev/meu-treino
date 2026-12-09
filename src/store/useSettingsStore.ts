@@ -24,6 +24,7 @@ export interface SettingsState {
   themeMode: ThemePreference;
   oneRmMaxReps: number;
   oneRmFormula: OneRMFormula;
+  showProgressionHints: boolean;
   onboarded: boolean;
   isReady: boolean;
   dbError: string | null;
@@ -38,6 +39,7 @@ export interface SettingsState {
   setThemeMode: (mode: ThemePreference) => Promise<void>;
   setOneRmMaxReps: (maxReps: number) => Promise<void>;
   setOneRmFormula: (formula: OneRMFormula) => Promise<void>;
+  setShowProgressionHints: (enabled: boolean) => Promise<void>;
   setOnboarded: (onboarded: boolean) => Promise<void>;
   completeOnboarding: (data: {
     unit: 'kg' | 'lb';
@@ -61,6 +63,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   themeMode: DEFAULT_THEME_PREFERENCE,
   oneRmMaxReps: DEFAULT_MAX_1RM_REPS,
   oneRmFormula: 'epley',
+  showProgressionHints: true,
   onboarded: false,
   isReady: false,
   dbError: null,
@@ -81,6 +84,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         theme_mode?: string;
         one_rm_max_reps?: number | null;
         one_rm_formula?: string | null;
+        show_progression_hints?: number | null;
         onboarded: number;
       }>('SELECT * FROM settings WHERE id = 1 LIMIT 1');
 
@@ -97,6 +101,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           themeMode: isThemePreference(row.theme_mode) ? row.theme_mode : DEFAULT_THEME_PREFERENCE,
           oneRmMaxReps: clampMaxReps(row.one_rm_max_reps),
           oneRmFormula: row.one_rm_formula === 'brzycki' ? 'brzycki' : 'epley',
+          showProgressionHints:
+            row.show_progression_hints === undefined || row.show_progression_hints === null
+              ? true
+              : Boolean(row.show_progression_hints),
           onboarded: Boolean(row.onboarded),
           isReady: true,
           dbError: null,
@@ -212,6 +220,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       rawDb.runSync('UPDATE settings SET one_rm_formula = ? WHERE id = 1', [normalized]);
     } catch (err) {
       console.warn('Erro ao atualizar fórmula de 1RM:', err);
+    }
+  },
+
+  setShowProgressionHints: async (enabled: boolean) => {
+    const next = Boolean(enabled);
+    set({ showProgressionHints: next });
+    try {
+      const rawDb = getExpoDb();
+      rawDb.runSync('UPDATE settings SET show_progression_hints = ? WHERE id = 1', [
+        next ? 1 : 0,
+      ]);
+    } catch (err) {
+      console.warn('Erro ao atualizar sugestão de aumento de carga:', err);
     }
   },
 

@@ -288,4 +288,11 @@ export const migrations: Migration[] = [
       `ALTER TABLE settings ADD COLUMN one_rm_formula TEXT NOT NULL DEFAULT 'epley';`,
     ],
   },
+  {
+    version: 14,
+    name: 'add_show_progression_hints_to_settings',
+    sql: [
+      `ALTER TABLE settings ADD COLUMN show_progression_hints INTEGER NOT NULL DEFAULT 1;`,
+    ],
+  },
 ];

@@ -497,6 +497,101 @@ export function recalculateDropCascade<T extends Record<string, any>>(
 }
 
 /**
+ * Calcula a carga de aquecimento com base na primeira série de trabalho e no percentual.
+ */
+export function calcWarmupLoad(
+  workWeightKg: number | null | undefined,
+  warmupPercent: number | null | undefined,
+  incrementKg = 2.5
+): number | null {
+  if (
+    workWeightKg === null ||
+    workWeightKg === undefined ||
+    !Number.isFinite(workWeightKg) ||
+    workWeightKg <= 0
+  ) {
+    return null;
+  }
+  if (
+    warmupPercent === null ||
+    warmupPercent === undefined ||
+    !Number.isFinite(warmupPercent) ||
+    warmupPercent <= 0
+  ) {
+    return null;
+  }
+  const inc = Number.isFinite(incrementKg) && incrementKg > 0 ? incrementKg : 2.5;
+  const raw = (workWeightKg * warmupPercent) / 100;
+  const rounded = Math.max(inc, Math.round(raw / inc) * inc);
+  return round2(rounded);
+}
+
+/**
+ * Recalcula séries de aquecimento com percentual que ainda não foram concluídas
+ * nem editadas manualmente, com base na primeira série de trabalho.
+ */
+export function recalculateWarmupLoads<T extends Record<string, any>>(
+  sets: T[],
+  incrementKg = 2.5
+): T[] {
+  if (!sets || sets.length === 0) return [];
+
+  const firstWorkSet = sets.find((s) => {
+    const t = s.type || (s.isWarmup ? 'warmup' : 'normal');
+    return t !== 'warmup' && t !== 'drop' && !isMicroPauseTechnique(t);
+  });
+  const firstWorkWeight =
+    firstWorkSet?.weight ?? firstWorkSet?.actual_weight_kg ?? firstWorkSet?.weightKg ?? null;
+
+  if (firstWorkWeight === null || !Number.isFinite(firstWorkWeight) || firstWorkWeight <= 0) {
+    return sets.map((s) => ({ ...s }));
+  }
+
+  return sets.map((s) => {
+    const current = { ...s };
+    const t = current.type || (current.isWarmup ? 'warmup' : 'normal');
+    if (t !== 'warmup') {
+      return current;
+    }
+
+    const isCompleted =
+      (current.completedAt !== null &&
+        current.completedAt !== undefined &&
+        current.completedAt !== false) ||
+      (current.completed_at !== null && current.completed_at !== undefined) ||
+      current.completed === true;
+    if (isCompleted) {
+      return current;
+    }
+
+    const isManual = current.manual_weight === true || current.manualWeight === true;
+    if (isManual) {
+      return current;
+    }
+
+    const effortMode = current.effortMode ?? current.effort_mode;
+    const rawPercent =
+      current.warmup_percent ??
+      current.warmupPercent ??
+      (effortMode === 'percent_1rm' ? (current.effortValue ?? current.effort_value) : null);
+
+    const newWeight = calcWarmupLoad(firstWorkWeight, rawPercent, incrementKg);
+    if (newWeight === null) {
+      return current;
+    }
+
+    (current as any).weight = newWeight;
+    if ('actual_weight_kg' in current) {
+      (current as any).actual_weight_kg = newWeight;
+    }
+    if ('weightKg' in current) {
+      (current as any).weightKg = newWeight;
+    }
+    return current;
+  });
+}
+
+/**
  * Retorna true apenas se existir pelo menos uma série com type !== 'warmup' na lista.
  */
 export function canAddDropAtEnd(

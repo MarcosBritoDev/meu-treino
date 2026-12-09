@@ -24,6 +24,9 @@ export const settings = sqliteTable('settings', {
   weeklyGoal: integer('weekly_goal'),
   oneRmMaxReps: integer('one_rm_max_reps').notNull().default(12),
   oneRmFormula: text('one_rm_formula').notNull().default('epley'),
+  showProgressionHints: integer('show_progression_hints', { mode: 'boolean' })
+    .notNull()
+    .default(true),
 });
 
 /**

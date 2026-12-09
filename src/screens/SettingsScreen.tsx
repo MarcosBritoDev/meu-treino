@@ -60,6 +60,8 @@ export const SettingsScreen: React.FC = () => {
     setThemeMode,
     oneRmMaxReps,
     setOneRmMaxReps,
+    showProgressionHints,
+    setShowProgressionHints,
     resetOnboarding,
   } = useSettingsStore();
 
@@ -73,6 +75,11 @@ export const SettingsScreen: React.FC = () => {
     if (!autoRestTimer) return;
     triggerHaptic('light');
     setRestAlert(val ? 'both' : 'none');
+  };
+
+  const handleToggleProgressionHints = (val: boolean) => {
+    triggerHaptic('light');
+    setShowProgressionHints(val);
   };
 
   const handleToggleAutoTimer = (val: boolean) => {
@@ -306,6 +313,35 @@ export const SettingsScreen: React.FC = () => {
                 thumbColor={colors.onPrimary}
               />
             </View>
+
+            <View style={styles.divider} />
+
+            {/* Linha 4.5: Sugerir aumento de carga */}
+            <Pressable
+              style={styles.settingRow}
+              onPress={() => handleToggleProgressionHints(!showProgressionHints)}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showProgressionHints }}
+              accessibilityLabel="Sugerir aumento de carga. Mostra um aviso no exercício quando você atingiu o máximo da faixa de repetições em todas as séries da última sessão."
+            >
+              <View style={styles.settingInfo}>
+                <Text variant="bodyLarge" style={styles.rowTitle}>
+                  Sugerir aumento de carga
+                </Text>
+                <Text variant="bodySmall" color="secondary">
+                  Mostra um aviso no exercício quando você atingiu o máximo da faixa de repetições em todas as séries da última sessão.
+                </Text>
+              </View>
+
+              <View style={styles.switchTouchTarget}>
+                <Switch
+                  value={showProgressionHints}
+                  onValueChange={handleToggleProgressionHints}
+                  trackColor={{ false: colors.surfaceContainerHighest, true: colors.primary }}
+                  thumbColor={colors.onPrimary}
+                />
+              </View>
+            </Pressable>
 
             <View style={styles.divider} />
 
@@ -690,8 +726,15 @@ const makeStyles = (colors: ThemeColors) =>
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 48,
     padding: spacing.cardPadding,
     gap: spacing.sm,
+  },
+  switchTouchTarget: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   disabledRow: {
     opacity: 0.45,

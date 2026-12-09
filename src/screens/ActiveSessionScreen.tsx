@@ -92,6 +92,7 @@ import {
   suggestDropWeightKg,
   calcDropFromWeightKg,
   recalculateDropCascade,
+  recalculateWarmupLoads,
   canGeneratePR,
   shouldSkipRestForPair,
   calcularVolume,
@@ -113,7 +114,13 @@ import {
   DEFAULT_MYO_REPS_CONFIG,
   DEFAULT_REST_PAUSE_CONFIG,
 } from '../domain/techniqueMath';
-import { calcEstimated1RM, isSetEligibleForE1RM } from '../domain/progressMath';
+import { calcEstimated1RM, isExcludedFrom1RM, isSetEligibleForE1RM } from '../domain/progressMath';
+import {
+  calcDoubleProgressionSuggestion,
+  canCompleteSetWithWeight,
+  type DoubleProgressionSuggestion,
+  type ProgressionSet,
+} from '../domain/doubleProgression';
 
 const MINI_DOCK_HEIGHT = 96;
 const SHEET_DOCK_HEIGHT = 400;
@@ -173,6 +180,8 @@ interface ActiveExerciseItem {
   previousLog: string;
   previousSets: { weight: number; reps: number }[];
   previousWarmupSets?: { weight: number; reps: number }[];
+  lastSessionAt?: number | null;
+  lastSessionSets?: ProgressionSet[];
   sets: SetItem[];
   supersetId?: string | null;
   supersetType?: SupersetType | null;
@@ -218,6 +227,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const defaultRestS = useSettingsStore((s) => s.defaultRestS);
   const autoRestTimer = useSettingsStore((s) => s.autoRestTimer);
   const restAlert = useSettingsStore((s) => s.restAlert);
+  const showProgressionHints = useSettingsStore((s) => s.showProgressionHints);
   const workoutLogMode = useSettingsStore((s) => s.workoutLogMode);
   const oneRmFormula = useSettingsStore((s) => s.oneRmFormula);
   const oneRmMaxReps = useSettingsStore((s) => s.oneRmMaxReps);
@@ -254,6 +264,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const [scrollViewportHeight, setScrollViewportHeight] = useState<number>(0);
   const [layoutTick, setLayoutTick] = useState<number>(0);
   const [resetTechniqueConfirmSetId, setResetTechniqueConfirmSetId] = useState<string | null>(null);
+  const [weightErrorSetId, setWeightErrorSetId] = useState<string | null>(null);
 
   const flashListRef = useRef<FlashListRef<ActiveExerciseItem>>(null);
   const currentScrollYRef = useRef<number>(0);
@@ -545,21 +556,29 @@ export const ActiveSessionScreen: React.FC = () => {
           `SELECT se.exercise_id, s.id AS session_id, s.ended_at
            FROM sessions s
            JOIN session_exercises se ON se.session_id = s.id
-           WHERE se.exercise_id IN (${exPlaceholders}) AND s.status = 'completed'
+           WHERE se.exercise_id IN (${exPlaceholders})
+             AND s.status = 'completed'
+             AND EXISTS (
+               SELECT 1 FROM sets st
+               WHERE st.session_exercise_id = se.id AND st.completed_at IS NOT NULL
+             )
            ORDER BY s.ended_at DESC`,
           uniqueExerciseIds
         );
 
         const lastSessionByExerciseId = new Map<string, string>();
+        const lastSessionEndedAtByExerciseId = new Map<string, number>();
         for (const row of lastSessRows) {
           if (!lastSessionByExerciseId.has(row.exercise_id)) {
             lastSessionByExerciseId.set(row.exercise_id, row.session_id);
+            lastSessionEndedAtByExerciseId.set(row.exercise_id, row.ended_at);
           }
         }
 
         const lastSessionIds = Array.from(new Set(lastSessionByExerciseId.values()));
         const previousSetsByExerciseId = new Map<string, { weight: number; reps: number }[]>();
         const previousWarmupSetsByExerciseId = new Map<string, { weight: number; reps: number }[]>();
+        const lastSessionSetsByExerciseId = new Map<string, ProgressionSet[]>();
         if (lastSessionIds.length > 0) {
           const lastSessPlaceholders = lastSessionIds.map(() => '?').join(',');
           const prevRows = rawDb.getAllSync<{
@@ -569,8 +588,11 @@ export const ActiveSessionScreen: React.FC = () => {
             reps: number;
             is_warmup: number;
             type?: string | null;
+            completed_at?: number | null;
+            reps_mode?: string | null;
+            max_reps?: number | null;
           }>(
-            `SELECT se.exercise_id, se.session_id, st.weight, st.reps, st.is_warmup, st.type
+            `SELECT se.exercise_id, se.session_id, st.weight, st.reps, st.is_warmup, st.type, st.completed_at, st.reps_mode, st.max_reps
              FROM sets st
              JOIN session_exercises se ON st.session_exercise_id = se.id
              WHERE se.exercise_id IN (${exPlaceholders})
@@ -581,6 +603,23 @@ export const ActiveSessionScreen: React.FC = () => {
           );
           for (const row of prevRows) {
             if (lastSessionByExerciseId.get(row.exercise_id) !== row.session_id) continue;
+            const progressionList = lastSessionSetsByExerciseId.get(row.exercise_id);
+            const progSet: ProgressionSet = {
+              type: row.type ?? null,
+              completedAt: row.completed_at ?? null,
+              completed_at: row.completed_at ?? null,
+              isWarmup: Boolean(row.is_warmup),
+              is_warmup: row.is_warmup,
+              weightKg: row.weight,
+              reps: row.reps,
+              repMode: row.reps_mode ?? null,
+              repMax: row.max_reps ?? null,
+            };
+            if (progressionList) {
+              progressionList.push(progSet);
+            } else {
+              lastSessionSetsByExerciseId.set(row.exercise_id, [progSet]);
+            }
             const isWarmupRow = Boolean(row.is_warmup || row.type === 'warmup');
             const targetMap = isWarmupRow ? previousWarmupSetsByExerciseId : previousSetsByExerciseId;
             const list = targetMap.get(row.exercise_id);
@@ -660,7 +699,7 @@ export const ActiveSessionScreen: React.FC = () => {
           // Se nenhuma série existia ainda, inicializa com target_sets
           if (setRows.length === 0) {
             const setsCount = ex.target_sets || 3;
-            const initialWeight = previousSets.length > 0 ? previousSets[0].weight : 20.0;
+            const initialWeight = previousSets.length > 0 ? previousSets[0].weight : 0;
             const initialReps = previousSets.length > 0 ? previousSets[0].reps : (ex.rep_min || 10);
 
             for (let idx = 1; idx <= setsCount; idx++) {
@@ -734,6 +773,8 @@ export const ActiveSessionScreen: React.FC = () => {
             previousLog,
             previousSets,
             previousWarmupSets,
+            lastSessionAt: lastSessionEndedAtByExerciseId.get(ex.exercise_id) ?? null,
+            lastSessionSets: lastSessionSetsByExerciseId.get(ex.exercise_id) ?? [],
             sets,
             supersetId: ex.superset_id,
             supersetType: (ex.superset_type as SupersetType) || null,
@@ -997,6 +1038,14 @@ export const ActiveSessionScreen: React.FC = () => {
         );
       });
     } else {
+      if (!canCompleteSetWithWeight(setItem.weight, exercise.equipment)) {
+        setWeightErrorSetId(setItem.id);
+        triggerHaptic('warning');
+        return;
+      }
+      if (weightErrorSetId === setItem.id) {
+        setWeightErrorSetId(null);
+      }
       // Conclui a série imediatamente (sem RPE realizado) — commit otimista antes de SQLite/PR
       const completedTime = Date.now();
 
@@ -1201,6 +1250,15 @@ export const ActiveSessionScreen: React.FC = () => {
       setToastMessage('Séries desmarcadas');
       setToastVisible(true);
     } else {
+      const invalidPending = pendingSets.find(
+        (s) => !canCompleteSetWithWeight(s.weight, exercise.equipment)
+      );
+      if (invalidPending) {
+        setWeightErrorSetId(invalidPending.id);
+        triggerHaptic('warning');
+        return;
+      }
+      setWeightErrorSetId(null);
       // Marcar todas as séries pendentes
       const completedTime = Date.now();
       const updatedSetsMap = new Map<
@@ -1357,6 +1415,7 @@ export const ActiveSessionScreen: React.FC = () => {
         const updatedSets = ex.sets.map((s) => ({ ...s }));
 
         if (isClear) {
+          const isWarmupTarget = Boolean(targetSet.isWarmup || targetSet.type === 'warmup');
           if (targetSet.type === 'drop') {
             updatedSets[setIdx].manual_weight = false;
             const cascaded = recalculateDropCascade(
@@ -1369,27 +1428,45 @@ export const ActiveSessionScreen: React.FC = () => {
             }
             return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: cascaded } : e));
           }
-          return prev;
+          if (isWarmupTarget) {
+            updatedSets[setIdx].manual_weight = false;
+            const recalculated = recalculateWarmupLoads(
+              updatedSets,
+              ex.defaultIncrement ?? defaultIncrement ?? 2.5
+            );
+            for (const s of recalculated) {
+              if (s.isWarmup || s.type === 'warmup') {
+                pendingUpdates.push({ id: s.id, weight: s.weight });
+              }
+            }
+            return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: recalculated } : e));
+          }
+          updatedSets[setIdx].weight = 0;
+          pendingUpdates.push({ id: updatedSets[setIdx].id, weight: 0 });
+          return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: updatedSets } : e));
         }
 
         if (weightKg !== null) {
           const finalKg = Math.max(0, Number(weightKg.toFixed(2)));
+          const isWarmupTarget = Boolean(targetSet.isWarmup || targetSet.type === 'warmup');
+          const inc = ex.defaultIncrement ?? defaultIncrement ?? 2.5;
           updatedSets[setIdx].weight = finalKg;
-          if (targetSet.type === 'drop') {
+          if (targetSet.type === 'drop' || isWarmupTarget) {
             updatedSets[setIdx].manual_weight = true;
           }
 
-          const cascaded = recalculateDropCascade(
-            updatedSets,
-            setIdx,
-            ex.defaultIncrement ?? defaultIncrement ?? 2.5
-          );
-
-          for (let i = setIdx; i < cascaded.length; i++) {
-            pendingUpdates.push({ id: cascaded[i].id, weight: cascaded[i].weight });
+          let nextSets = recalculateDropCascade(updatedSets, setIdx, inc);
+          if (!isWarmupTarget && targetSet.type !== 'drop' && !isMicroPauseTechnique(targetSet.type)) {
+            nextSets = recalculateWarmupLoads(nextSets, inc);
           }
 
-          return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: cascaded } : e));
+          for (let i = 0; i < nextSets.length; i++) {
+            if (nextSets[i].weight !== ex.sets[i]?.weight || i === setIdx) {
+              pendingUpdates.push({ id: nextSets[i].id, weight: nextSets[i].weight });
+            }
+          }
+
+          return prev.map((e, idx) => (idx === exIdx ? { ...e, sets: nextSets } : e));
         }
 
         return prev;
@@ -1411,6 +1488,9 @@ export const ActiveSessionScreen: React.FC = () => {
   const handleActiveChange = useCallback(
     (exerciseId: string, setId: string, field: string, value: any) => {
       if (field === 'weight') {
+        if (weightErrorSetId === setId) {
+          setWeightErrorSetId(null);
+        }
         if (value === '' || value === null || (typeof value === 'string' && value.trim() === '')) {
           updateExerciseSetWeight(exerciseId, setId, null, true);
         } else {
@@ -1472,6 +1552,15 @@ export const ActiveSessionScreen: React.FC = () => {
       }
     }
 
+    if (!canCompleteSetWithWeight(finalWeightKg, exercise.equipment)) {
+      setWeightErrorSetId(setId);
+      triggerHaptic('warning');
+      return;
+    }
+    if (weightErrorSetId === setId) {
+      setWeightErrorSetId(null);
+    }
+
     let finalReps = setItem.reps;
     let shouldUpdateReps = false;
     if (repsText.trim() !== '') {
@@ -1486,20 +1575,20 @@ export const ActiveSessionScreen: React.FC = () => {
     if (shouldUpdateWeight) {
       const setIdx = exercise.sets.findIndex((s) => s.id === setId);
       if (setIdx !== -1) {
+        const inc = exercise.defaultIncrement ?? defaultIncrement ?? 2.5;
+        const isWarmupTarget = Boolean(setItem.isWarmup || setItem.type === 'warmup');
         const updatedSets = exercise.sets.map((s) => ({ ...s }));
         updatedSets[setIdx].weight = finalWeightKg;
-        if (updatedSets[setIdx].type === 'drop') {
+        if (updatedSets[setIdx].type === 'drop' || isWarmupTarget) {
           updatedSets[setIdx].manual_weight = true;
         }
-        const cascaded = recalculateDropCascade(
-          updatedSets,
-          setIdx,
-          exercise.defaultIncrement ?? defaultIncrement ?? 2.5
-        );
-        cascadedWeightUpdates = cascaded.slice(setIdx).map((s) => ({
-          id: s.id,
-          weight: s.weight,
-        }));
+        let cascaded = recalculateDropCascade(updatedSets, setIdx, inc);
+        if (!isWarmupTarget && setItem.type !== 'drop' && !isMicroPauseTechnique(setItem.type)) {
+          cascaded = recalculateWarmupLoads(cascaded, inc);
+        }
+        cascadedWeightUpdates = cascaded
+          .filter((s, i) => i === setIdx || s.weight !== exercise.sets[i]?.weight)
+          .map((s) => ({ id: s.id, weight: s.weight }));
       }
     }
 
@@ -1520,15 +1609,16 @@ export const ActiveSessionScreen: React.FC = () => {
 
         let nextSets = ex.sets.map((s) => ({ ...s }));
         if (shouldUpdateWeight) {
+          const inc = ex.defaultIncrement ?? defaultIncrement ?? 2.5;
+          const isWarmupTarget = Boolean(nextSets[setIdx].isWarmup || nextSets[setIdx].type === 'warmup');
           nextSets[setIdx].weight = finalWeightKg;
-          if (nextSets[setIdx].type === 'drop') {
+          if (nextSets[setIdx].type === 'drop' || isWarmupTarget) {
             nextSets[setIdx].manual_weight = true;
           }
-          nextSets = recalculateDropCascade(
-            nextSets,
-            setIdx,
-            ex.defaultIncrement ?? defaultIncrement ?? 2.5
-          );
+          nextSets = recalculateDropCascade(nextSets, setIdx, inc);
+          if (!isWarmupTarget && nextSets[setIdx].type !== 'drop' && !isMicroPauseTechnique(nextSets[setIdx].type)) {
+            nextSets = recalculateWarmupLoads(nextSets, inc);
+          }
         }
 
         nextSets[setIdx] = {
@@ -1747,7 +1837,7 @@ export const ActiveSessionScreen: React.FC = () => {
       setType = 'warmup';
       minReps = 8;
       maxReps = 12;
-      initialKg = 20.0;
+      initialKg = 0;
     } else if (optionKey === 'rpe') {
       effortMode = 'rpe';
       effortValue = 8;
@@ -1801,7 +1891,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
     if (initialKg === null) {
       const lastNonWarmup = [...targetExercise.sets].reverse().find((s) => !s.isWarmup && s.weight > 0);
-      initialKg = lastNonWarmup?.weight ?? (targetExercise.previousSets?.[0]?.weight || 20.0);
+      initialKg = lastNonWarmup?.weight ?? (targetExercise.previousSets?.[0]?.weight || 0);
     }
 
     const initialReps = isMicroPauseTechnique(setType)
@@ -3160,6 +3250,40 @@ export const ActiveSessionScreen: React.FC = () => {
     [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId, exercises.length]
   );
 
+  const progressionSuggestionByExerciseId = useMemo(() => {
+    const map = new Map<string, DoubleProgressionSuggestion | null>();
+    if (!showProgressionHints) {
+      return map;
+    }
+    const now = Date.now();
+    for (const ex of exercises) {
+      const plannedSets = ex.sets
+        .filter((s) => !s.is_session_only && !s.isWarmup && !isExcludedFrom1RM(s.type))
+        .map((s) => ({
+          repMode: s.repsMode,
+          repMax: s.maxReps,
+        }));
+      const suggestion = calcDoubleProgressionSuggestion({
+        lastSessionSets: ex.lastSessionSets ?? [],
+        plannedSets,
+        incrementKg: defaultIncrement,
+        lastSessionAt: ex.lastSessionAt ?? null,
+        now,
+        currentSessionSets: ex.sets.map((s) => ({
+          type: s.type,
+          completedAt: s.completedAt,
+          isWarmup: s.isWarmup,
+          weightKg: s.weight,
+          reps: s.reps,
+          repMode: s.repsMode,
+          repMax: s.maxReps,
+        })),
+      });
+      map.set(ex.id, suggestion);
+    }
+    return map;
+  }, [exercises, showProgressionHints, defaultIncrement]);
+
   const cardExerciseCacheRef = useRef(
     new WeakMap<ActiveExerciseItem, ExerciseCardProps['exercise']>()
   );
@@ -3635,6 +3759,8 @@ export const ActiveSessionScreen: React.FC = () => {
             isPaired={isPaired}
             pairPosition={pairPosition}
             pairType={pairType}
+            progressionSuggestion={progressionSuggestionByExerciseId.get(exercise.id) ?? null}
+            weightErrorSetId={weightErrorSetId}
           />
         </View>
       );
@@ -3663,6 +3789,8 @@ export const ActiveSessionScreen: React.FC = () => {
       handleUpdateSubRepsCard,
       activeTechniqueSetId,
       handleOpenTechniqueDockCard,
+      progressionSuggestionByExerciseId,
+      weightErrorSetId,
       handleFocusSetInput,
       getRefExerciseName,
       handleHeaderPressCard,
