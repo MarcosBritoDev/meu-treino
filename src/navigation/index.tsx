@@ -9,7 +9,6 @@ import { LibraryScreen } from '../screens/LibraryScreen';
 import { ProgressScreen } from '../screens/ProgressScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { BackupScreen } from '../screens/BackupScreen';
-import { DevGalleryScreen } from '../screens/DevGalleryScreen';
 import { OnboardingScreen } from '../screens/OnboardingScreen';
 import { NewExerciseScreen } from '../screens/NewExerciseScreen';
 import { ExerciseDetailScreen } from '../screens/ExerciseDetailScreen';
@@ -25,6 +24,9 @@ import { useSettingsStore } from '../store/useSettingsStore';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const DevGalleryScreen = __DEV__
+  ? (require('../screens/DevGalleryScreen') as typeof import('../screens/DevGalleryScreen')).DevGalleryScreen
+  : null;
 
 function MainTabNavigator() {
   const { colors } = useTheme();
@@ -80,13 +82,15 @@ export function AppNavigator() {
           presentation: 'card',
         }}
       />
-      <Stack.Screen
-        name="DevGallery"
-        component={DevGalleryScreen}
-        options={{
-          presentation: 'card',
-        }}
-      />
+      {__DEV__ && DevGalleryScreen && (
+        <Stack.Screen
+          name="DevGallery"
+          component={DevGalleryScreen}
+          options={{
+            presentation: 'card',
+          }}
+        />
+      )}
       <Stack.Screen
         name="NewExercise"
         component={NewExerciseScreen}

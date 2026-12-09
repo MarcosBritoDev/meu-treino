@@ -520,31 +520,33 @@ export const SettingsScreen: React.FC = () => {
         </View>
 
         {/* 5. Seção de Testes e Desenvolvimento */}
-        <View style={styles.sectionContainer}>
-          <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
-            Desenvolvimento e calibração
-          </Text>
+        {__DEV__ && (
+          <View style={styles.sectionContainer}>
+            <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
+              Desenvolvimento e calibração
+            </Text>
 
-          <Card variant="high" style={styles.groupedCard}>
-            <View style={styles.devCardPadding}>
-              <Button
-                title="Refazer calibração inicial"
-                variant="secondary"
-                icon={<RotateCcw size={18} color={colors.onSurface} strokeWidth={1.75} />}
-                onPress={handleResetCalibration}
-                style={styles.devButton}
-              />
+            <Card variant="high" style={styles.groupedCard}>
+              <View style={styles.devCardPadding}>
+                <Button
+                  title="Refazer calibração inicial"
+                  variant="secondary"
+                  icon={<RotateCcw size={18} color={colors.onSurface} strokeWidth={1.75} />}
+                  onPress={handleResetCalibration}
+                  style={styles.devButton}
+                />
 
-              <Button
-                title="Abrir galeria de componentes"
-                variant="secondary"
-                icon={<Sparkles size={18} color={colors.prText} strokeWidth={1.75} />}
-                onPress={() => navigation.navigate('DevGallery')}
-                style={styles.devButton}
-              />
-            </View>
-          </Card>
-        </View>
+                <Button
+                  title="Abrir galeria de componentes"
+                  variant="secondary"
+                  icon={<Sparkles size={18} color={colors.prText} strokeWidth={1.75} />}
+                  onPress={() => navigation.navigate('DevGallery')}
+                  style={styles.devButton}
+                />
+              </View>
+            </Card>
+          </View>
+        )}
       </ScrollView>
 
       {/* Sheet: Notas de Atualização */}
