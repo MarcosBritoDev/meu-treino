@@ -6,14 +6,21 @@ import {
   ScrollView,
   TextInput,
 } from 'react-native';
-import { X, Dumbbell, Minus, Plus, Check } from 'lucide-react-native';
+import { X, Minus, Plus, Check } from 'lucide-react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
 import { BottomSheet } from './BottomSheet';
 import { SegmentedControl } from './SegmentedControl';
-import { calculatePlates } from '../domain/plates';
+import { BarbellVisualizer } from './BarbellVisualizer';
+import {
+  BAR_OPTIONS_KG,
+  BAR_OPTIONS_LB,
+  calculatePlates,
+  DEFAULT_PLATES_KG,
+  DEFAULT_PLATES_LB,
+} from '../domain/plates';
 import {
   calculatePercentageWeight,
   clampCustomPercentage,
@@ -49,17 +56,35 @@ export interface PlateCalculatorSheetProps {
   onApplyWeight?: (weightKg: number) => void;
 }
 
-const BAR_OPTIONS = [
-  { label: '20 kg (Olímpica)', weight: 20 },
-  { label: '15 kg (Feminina)', weight: 15 },
-  { label: '10 kg (Barra W)', weight: 10 },
-  { label: 'Sem barra (0 kg)', weight: 0 },
-];
-
 const TAB_OPTIONS: { label: string; value: CalculatorTab }[] = [
   { label: 'Anilhas', value: 'plates' },
   { label: '% de carga', value: 'percentage' },
 ];
+
+const BAR_WEIGHT_MAP_KG_TO_LB: Record<number, number> = {
+  20: 45,
+  15: 35,
+  10: 25,
+  0: 0,
+};
+
+const BAR_WEIGHT_MAP_LB_TO_KG: Record<number, number> = {
+  45: 20,
+  35: 15,
+  25: 10,
+  0: 0,
+};
+
+function parseTargetWeightInput(text: string): number {
+  const normalized = text.trim().replace(',', '.');
+  if (!normalized) return 0;
+  const num = Number(normalized);
+  return Number.isFinite(num) && num >= 0 ? num : 0;
+}
+
+function formatPlateChipLabel(val: number): string {
+  return String(Number(val.toFixed(2))).replace('.', ',');
+}
 
 const PRESET_ROWS: readonly (readonly [number, number])[] = [
   [PERCENTAGE_PRESETS[0], PERCENTAGE_PRESETS[1]],
@@ -95,8 +120,19 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
   const settingsIncrement = useSettingsStore((s) => s.defaultIncrement);
 
   const [activeTab, setActiveTab] = useState<CalculatorTab>(initialTab);
-  const [targetWeight, setTargetWeight] = useState(initialWeight || 60);
-  const [selectedBarWeight, setSelectedBarWeight] = useState(20);
+  const [calcUnit, setCalcUnit] = useState<'kg' | 'lb'>(unit);
+  const [targetWeightText, setTargetWeightText] = useState(
+    formatDisplayInput(initialWeight || 60)
+  );
+  const [selectedBarWeight, setSelectedBarWeight] = useState<number>(
+    unit === 'lb' ? 45 : 20
+  );
+  const [enabledPlatesKg, setEnabledPlatesKg] = useState<number[]>(() => [
+    ...DEFAULT_PLATES_KG,
+  ]);
+  const [enabledPlatesLb, setEnabledPlatesLb] = useState<number[]>(() => [
+    ...DEFAULT_PLATES_LB,
+  ]);
 
   // Estado da aba "% de carga"
   const [baseWeightText, setBaseWeightText] = useState('');
@@ -124,26 +160,88 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
   useEffect(() => {
     if (visible) {
       setActiveTab(initialTab);
+      setCalcUnit(unit);
+      setSelectedBarWeight(unit === 'lb' ? 45 : 20);
       const baseKg = resolveInitialBaseKg();
       const baseDisplay = unit === 'kg' ? baseKg : kgToDisplay(baseKg, 'lb');
       setBaseWeightText(formatDisplayInput(baseDisplay));
+      if (initialWeight && initialWeight > 0) {
+        setTargetWeightText(formatDisplayInput(initialWeight));
+      }
     }
-  }, [visible, initialTab, resolveInitialBaseKg, unit]);
+  }, [visible, initialTab, resolveInitialBaseKg, unit, initialWeight]);
 
   useEffect(() => {
     if (initialWeight && initialWeight > 0) {
-      setTargetWeight(initialWeight);
+      setTargetWeightText(formatDisplayInput(initialWeight));
     }
   }, [initialWeight]);
 
   // --- Lógica da Calculadora de Anilhas ---
+  const targetWeight = useMemo(
+    () => parseTargetWeightInput(targetWeightText),
+    [targetWeightText]
+  );
+
+  const availablePlatesList = calcUnit === 'kg' ? DEFAULT_PLATES_KG : DEFAULT_PLATES_LB;
+  const activePlates = calcUnit === 'kg' ? enabledPlatesKg : enabledPlatesLb;
+  const barOptions = calcUnit === 'kg' ? BAR_OPTIONS_KG : BAR_OPTIONS_LB;
+  const plateQuickSteps = calcUnit === 'kg' ? [-5, -2.5, 2.5, 5] : [-10, -5, 5, 10];
+
   const calculation = useMemo(() => {
-    return calculatePlates(targetWeight, selectedBarWeight);
-  }, [targetWeight, selectedBarWeight]);
+    return calculatePlates(targetWeight, selectedBarWeight, activePlates);
+  }, [targetWeight, selectedBarWeight, activePlates]);
+
+  const handleTargetWeightChange = (text: string) => {
+    // Aceita dígitos, vírgula e ponto, normalizando múltiplos separadores
+    const cleaned = text.replace(/[^0-9.,]/g, '');
+    const normalized = cleaned.replace(',', '.');
+    const parts = normalized.split('.');
+    const safeText =
+      parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+    setTargetWeightText(safeText);
+  };
 
   const adjustWeight = (delta: number) => {
     triggerHaptic('selection');
-    setTargetWeight((prev) => Math.max(0, Number((prev + delta).toFixed(1))));
+    const next = Math.max(0, Math.round((targetWeight + delta) * 10) / 10);
+    setTargetWeightText(next > 0 ? formatDisplayInput(next) : '0');
+  };
+
+  const handleSwitchCalcUnit = (nextUnit: 'kg' | 'lb') => {
+    if (nextUnit === calcUnit) return;
+    triggerHaptic('selection');
+    if (targetWeight > 0) {
+      const converted =
+        nextUnit === 'lb'
+          ? kgToDisplay(targetWeight, 'lb')
+          : displayToKg(targetWeight, 'lb');
+      setTargetWeightText(formatDisplayInput(Math.round(converted * 10) / 10));
+    }
+    const mappedBar =
+      nextUnit === 'lb'
+        ? (BAR_WEIGHT_MAP_KG_TO_LB[selectedBarWeight] ?? 45)
+        : (BAR_WEIGHT_MAP_LB_TO_KG[selectedBarWeight] ?? 20);
+    setSelectedBarWeight(mappedBar);
+    setCalcUnit(nextUnit);
+  };
+
+  const handleTogglePlate = (plate: number) => {
+    triggerHaptic('selection');
+    const setter = calcUnit === 'kg' ? setEnabledPlatesKg : setEnabledPlatesLb;
+    setter((prev) =>
+      prev.includes(plate) ? prev.filter((p) => p !== plate) : [...prev, plate]
+    );
+  };
+
+  const handleApplyPlatesWeight = () => {
+    if (!onApplyWeight || calculation.totalActualWeight <= 0 || targetWeight <= 0) {
+      return;
+    }
+    triggerHaptic('light');
+    const kg = displayToKg(calculation.totalActualWeight, calcUnit);
+    onApplyWeight(kg);
+    onClose();
   };
 
   // --- Lógica da Calculadora de % ---
@@ -261,55 +359,68 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
         </View>
 
         <ScrollView
+          style={styles.scrollView}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.content}
         >
           {activeTab === 'plates' ? (
             <>
-              {/* CARGA TOTAL ALVO COM STEPPERS */}
+              {/* 1. CARGA ALVO + INPUT DIRETO + TOGGLE LOCAL LB/KG */}
               <View style={styles.cardSection}>
-                <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
-                  Carga total desejada
-                </Text>
-                <View style={styles.weightSelectorRow}>
-                  <Pressable
-                    onPress={() => adjustWeight(-5)}
-                    style={({ pressed }) => [
-                      styles.stepButton,
-                      pressed && !reducedMotion && styles.pressedScale,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Diminuir 5 kg"
-                  >
-                    <Minus size={20} color={colors.onSurface} strokeWidth={2.4} />
-                  </Pressable>
+                <View style={styles.targetHeaderRow}>
+                  <Text variant="bodyMedium" style={styles.targetRowLabel}>
+                    Carga alvo
+                  </Text>
 
-                  <View style={styles.weightDisplay}>
-                    <Text variant="headline" style={styles.targetNumber}>
-                      {targetWeight}
-                    </Text>
-                    <Text variant="bodySmall" color="secondary" style={styles.targetUnit}>
-                      {unit}
-                    </Text>
+                  <View style={styles.targetInputBox}>
+                    <TextInput
+                      value={targetWeightText}
+                      onChangeText={handleTargetWeightChange}
+                      keyboardType="decimal-pad"
+                      selectTextOnFocus
+                      placeholder="0"
+                      placeholderTextColor={colors.textMuted}
+                      maxFontSizeMultiplier={1.3}
+                      style={styles.targetWeightInput}
+                      accessibilityLabel={`Carga alvo em ${calcUnit}`}
+                    />
                   </View>
 
-                  <Pressable
-                    onPress={() => adjustWeight(5)}
-                    style={({ pressed }) => [
-                      styles.stepButton,
-                      pressed && !reducedMotion && styles.pressedScale,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Aumentar 5 kg"
-                  >
-                    <Plus size={20} color={colors.onSurface} strokeWidth={2.4} />
-                  </Pressable>
+                  <View style={styles.unitToggle}>
+                    {(['lb', 'kg'] as const).map((u) => {
+                      const isActive = calcUnit === u;
+                      return (
+                        <Pressable
+                          key={u}
+                          onPress={() => handleSwitchCalcUnit(u)}
+                          style={({ pressed }) => [
+                            styles.unitPill,
+                            isActive && styles.unitPillActive,
+                            pressed && !reducedMotion && styles.pressedScale,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isActive }}
+                          accessibilityLabel={`Usar ${u}`}
+                        >
+                          <Text
+                            variant="labelSmall"
+                            style={[
+                              styles.unitPillText,
+                              isActive && styles.unitPillTextActive,
+                            ]}
+                          >
+                            {u}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
 
-                {/* ATALHOS RÁPIDOS DE AJUSTE FINO */}
+                {/* ATALHOS RÁPIDOS DE AJUSTE */}
                 <View style={styles.quickStepsRow}>
-                  {[-10, -2.5, +2.5, +10].map((step) => (
+                  {plateQuickSteps.map((step) => (
                     <Pressable
                       key={step}
                       onPress={() => adjustWeight(step)}
@@ -317,102 +428,104 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
                         styles.quickStepChip,
                         pressed && !reducedMotion && styles.pressedScale,
                       ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${step > 0 ? 'Aumentar' : 'Diminuir'} ${Math.abs(step)} ${calcUnit}`}
                     >
                       <Text variant="labelSmall" style={styles.quickStepText}>
-                        {step > 0 ? `+${step}` : step} {unit}
+                        {step > 0 ? `+${formatPlateChipLabel(step)}` : formatPlateChipLabel(step)} {calcUnit}
                       </Text>
                     </Pressable>
                   ))}
                 </View>
               </View>
 
-              {/* SELEÇÃO DO TIPO DE BARRA */}
+              {/* 2. DIAGRAMA VISUAL PROPORCIONAL DA BARRA */}
+              <BarbellVisualizer
+                targetWeight={targetWeight}
+                barWeight={selectedBarWeight}
+                weightPerSide={calculation.weightPerSide}
+                platesPerSide={calculation.platesPerSide}
+                remainder={calculation.remainder}
+                unit={calcUnit}
+              />
+
+              {/* 3. EQUIPAMENTOS DISPONÍVEIS (ANILHAS + BARRA) */}
               <View style={styles.cardSection}>
-                <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
-                  Peso da barra
+                <Text variant="bodyMedium" style={styles.equipmentTitle}>
+                  Equipamentos disponíveis
                 </Text>
-                <View style={styles.barOptionsRow}>
-                  {BAR_OPTIONS.map((bar) => {
-                    const isSelected = selectedBarWeight === bar.weight;
-                    return (
-                      <Pressable
-                        key={bar.weight}
-                        onPress={() => {
-                          triggerHaptic('selection');
-                          setSelectedBarWeight(bar.weight);
-                        }}
-                        style={({ pressed }) => [
-                          styles.barChip,
-                          isSelected && styles.barChipSelected,
-                          pressed && !reducedMotion && styles.pressedScale,
-                        ]}
-                      >
-                        <Text
-                          variant="labelSmall"
-                          style={[
-                            styles.barChipText,
-                            isSelected && styles.barChipTextSelected,
+
+                <View style={styles.equipmentGroup}>
+                  <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
+                    Anilhas ({calcUnit})
+                  </Text>
+                  <View style={styles.plateChipsGrid}>
+                    {availablePlatesList.map((plate) => {
+                      const isEnabled = activePlates.includes(plate);
+                      return (
+                        <Pressable
+                          key={plate}
+                          onPress={() => handleTogglePlate(plate)}
+                          style={({ pressed }) => [
+                            styles.plateChip,
+                            isEnabled && styles.plateChipSelected,
+                            pressed && !reducedMotion && styles.pressedScale,
                           ]}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: isEnabled }}
+                          accessibilityLabel={`Anilha de ${formatPlateChipLabel(plate)} ${calcUnit}`}
                         >
-                          {bar.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* RESULTADO: ANILHAS POR LADO */}
-              <View style={styles.resultCard}>
-                <View style={styles.resultHeader}>
-                  <View style={styles.dumbbellIconCircle}>
-                    <Dumbbell size={20} color={colors.primaryText} strokeWidth={2.2} />
-                  </View>
-                  <View>
-                    <Text variant="headline" style={styles.resultTitle}>
-                      {calculation.weightPerSide} {unit} por lado
-                    </Text>
-                    <Text variant="bodySmall" color="secondary">
-                      Coloque em cada ponta da barra:
-                    </Text>
-                  </View>
-                </View>
-
-                {calculation.platesPerSide.length > 0 ? (
-                  <View style={styles.platesList}>
-                    {calculation.platesPerSide.map((item, idx) => (
-                      <View key={idx} style={styles.plateRow}>
-                        <View style={styles.plateBadge}>
-                          <Text variant="headline" style={styles.plateCountText}>
-                            {item.count}×
+                          <Text
+                            variant="labelSmall"
+                            style={[
+                              styles.plateChipText,
+                              isEnabled && styles.plateChipTextSelected,
+                            ]}
+                          >
+                            {formatPlateChipLabel(plate)}
                           </Text>
-                        </View>
-                        <Text variant="bodyLarge" style={styles.plateWeightText}>
-                          Anilha de {item.plate} {unit}
-                        </Text>
-                        <Text variant="labelSmall" color="secondary" style={styles.subtotalText}>
-                          = {item.count * item.plate} {unit}
-                        </Text>
-                      </View>
-                    ))}
+                        </Pressable>
+                      );
+                    })}
                   </View>
-                ) : (
-                  <View style={styles.emptyPlatesBox}>
-                    <Text variant="bodyMedium" color="secondary" style={{ textAlign: 'center' }}>
-                      {targetWeight <= selectedBarWeight
-                        ? 'Apenas o peso da própria barra já atinge ou supera a carga.'
-                        : 'Nenhuma anilha necessária.'}
-                    </Text>
-                  </View>
-                )}
+                </View>
 
-                {calculation.remainder > 0 ? (
-                  <View style={styles.remainderNotice}>
-                    <Text variant="labelSmall" style={styles.remainderText}>
-                      Restam {calculation.remainder} {unit} sem combinação exata de anilhas.
-                    </Text>
+                <View style={styles.equipmentGroup}>
+                  <Text variant="labelSmall" color="secondary" style={styles.sectionLabel}>
+                    Barra ({calcUnit})
+                  </Text>
+                  <View style={styles.barOptionsRow}>
+                    {barOptions.map((bar) => {
+                      const isSelected = selectedBarWeight === bar.weight;
+                      return (
+                        <Pressable
+                          key={bar.weight}
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setSelectedBarWeight(bar.weight);
+                          }}
+                          style={({ pressed }) => [
+                            styles.barChip,
+                            isSelected && styles.barChipSelected,
+                            pressed && !reducedMotion && styles.pressedScale,
+                          ]}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: isSelected }}
+                        >
+                          <Text
+                            variant="labelSmall"
+                            style={[
+                              styles.barChipText,
+                              isSelected && styles.barChipTextSelected,
+                            ]}
+                          >
+                            {bar.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
-                ) : null}
+                </View>
               </View>
             </>
           ) : (
@@ -678,6 +791,28 @@ export const PlateCalculatorSheet: React.FC<PlateCalculatorSheetProps> = ({
             </>
           )}
         </ScrollView>
+
+        {activeTab === 'plates' && onApplyWeight ? (
+          <View style={styles.stickyFooter}>
+            <Pressable
+              onPress={handleApplyPlatesWeight}
+              disabled={targetWeight <= 0 || calculation.totalActualWeight <= 0}
+              style={({ pressed }) => [
+                styles.applyButton,
+                (targetWeight <= 0 || calculation.totalActualWeight <= 0) &&
+                  styles.applyButtonDisabled,
+                pressed && !reducedMotion && styles.pressedScale,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Aplicar ${formatPlateChipLabel(calculation.totalActualWeight)} ${calcUnit}`}
+            >
+              <Check size={16} color={colors.onPrimary} strokeWidth={2.6} />
+              <Text style={styles.applyButtonText}>
+                Aplicar {formatPlateChipLabel(calculation.totalActualWeight)} {calcUnit}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
     </BottomSheet>
   );
@@ -718,10 +853,20 @@ const makeStyles = (colors: ThemeColors) =>
       borderBottomWidth: 1,
       borderBottomColor: colors.outlineVariant,
     },
+    scrollView: {
+      flex: 1,
+    },
     content: {
-      paddingVertical: 16,
-      gap: 14,
-      paddingBottom: 32,
+      paddingVertical: 14,
+      gap: 12,
+      paddingBottom: 24,
+    },
+    stickyFooter: {
+      paddingTop: 10,
+      paddingBottom: 14,
+      borderTopWidth: 1,
+      borderTopColor: colors.outlineVariant,
+      backgroundColor: colors.surfaceContainerLow,
     },
     pressedScale: {
       transform: [{ scale: 0.97 }],
@@ -729,17 +874,73 @@ const makeStyles = (colors: ThemeColors) =>
     cardSection: {
       backgroundColor: colors.surfaceContainerLow,
       borderRadius: 18,
-      padding: 16,
+      padding: 14,
       gap: 12,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
     },
     sectionLabel: {
       fontSize: 12,
       fontWeight: '600',
     },
-    weightSelectorRow: {
+    targetHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 10,
+    },
+    targetRowLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.onSurface,
+    },
+    targetInputBox: {
+      flex: 1,
+      maxWidth: 112,
+      backgroundColor: colors.surfaceContainerHighest,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    targetWeightInput: {
+      fontSize: 20,
+      fontFamily: fontFamilies.outfitBold,
+      fontWeight: '700',
+      color: colors.onSurface,
+      textAlign: 'center',
+      width: '100%',
+      padding: 0,
+      fontVariant: ['tabular-nums'],
+    },
+    unitToggle: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceContainer,
+      borderRadius: 12,
+      padding: 3,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      gap: 2,
+    },
+    unitPill: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 9,
+    },
+    unitPillActive: {
+      backgroundColor: colors.primary,
+    },
+    unitPillText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.onSurfaceVariant,
+    },
+    unitPillTextActive: {
+      color: colors.onPrimary,
+      fontWeight: '700',
     },
     stepButton: {
       width: 44,
@@ -748,22 +949,6 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceContainerHigh,
       alignItems: 'center',
       justifyContent: 'center',
-    },
-    weightDisplay: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      gap: 4,
-    },
-    targetNumber: {
-      fontSize: 36,
-      fontFamily: fontFamilies.outfitBold,
-      fontWeight: '700',
-      color: colors.onSurface,
-      fontVariant: ['tabular-nums'],
-    },
-    targetUnit: {
-      fontSize: 16,
-      fontWeight: '600',
     },
     quickStepsRow: {
       flexDirection: 'row',
@@ -774,16 +959,56 @@ const makeStyles = (colors: ThemeColors) =>
     quickStepChip: {
       flex: 1,
       backgroundColor: colors.surfaceContainer,
-      paddingVertical: 8,
+      paddingVertical: 7,
       borderRadius: radii.pill,
       alignItems: 'center',
       justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
     },
     quickStepText: {
       fontSize: 12,
       color: colors.onSurfaceVariant,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
+    },
+    equipmentTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.onSurface,
+    },
+    equipmentGroup: {
+      gap: 8,
+    },
+    plateChipsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    plateChip: {
+      minWidth: 48,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceContainer,
+      borderWidth: 1,
+      borderColor: colors.outlineVariant,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    plateChipSelected: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    plateChipText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.onSurfaceVariant,
+      fontVariant: ['tabular-nums'],
+    },
+    plateChipTextSelected: {
+      color: colors.onPrimary,
+      fontWeight: '700',
     },
     barOptionsRow: {
       flexDirection: 'row',
@@ -794,98 +1019,22 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceContainer,
       paddingHorizontal: 12,
       paddingVertical: 8,
-      borderRadius: radii.pill,
+      borderRadius: 10,
       borderWidth: 1,
-      borderColor: 'transparent',
+      borderColor: colors.outlineVariant,
     },
     barChipSelected: {
-      backgroundColor: withAlpha(colors.primary, 0.14),
+      backgroundColor: colors.primary,
       borderColor: colors.primary,
     },
     barChipText: {
       fontSize: 12,
       color: colors.onSurfaceVariant,
-      fontWeight: '500',
+      fontWeight: '600',
     },
     barChipTextSelected: {
-      color: colors.primaryText,
+      color: colors.onPrimary,
       fontWeight: '700',
-    },
-    resultCard: {
-      backgroundColor: colors.surfaceContainer,
-      borderRadius: 20,
-      padding: 18,
-      gap: 14,
-      borderWidth: 1,
-      borderColor: withAlpha(colors.primary, 0.25),
-    },
-    resultHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-    },
-    dumbbellIconCircle: {
-      width: 42,
-      height: 42,
-      borderRadius: radii.pill,
-      backgroundColor: withAlpha(colors.primary, 0.15),
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    resultTitle: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: colors.primaryText,
-      fontVariant: ['tabular-nums'],
-    },
-    platesList: {
-      gap: 8,
-      marginTop: 4,
-    },
-    plateRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      backgroundColor: colors.surfaceContainerLow,
-      padding: 10,
-      borderRadius: 14,
-    },
-    plateBadge: {
-      backgroundColor: withAlpha(colors.primary, 0.15),
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: radii.pill,
-    },
-    plateCountText: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: colors.primaryText,
-      fontVariant: ['tabular-nums'],
-    },
-    plateWeightText: {
-      flex: 1,
-      fontSize: 15,
-      fontWeight: '600',
-      color: colors.onSurface,
-    },
-    subtotalText: {
-      fontSize: 12,
-      fontVariant: ['tabular-nums'],
-    },
-    emptyPlatesBox: {
-      padding: 16,
-      borderRadius: 12,
-      backgroundColor: colors.surfaceContainerLow,
-    },
-    remainderNotice: {
-      backgroundColor: colors.prContainer,
-      padding: 10,
-      borderRadius: 10,
-    },
-    remainderText: {
-      color: colors.prText,
-      fontSize: 12,
-      textAlign: 'center',
     },
 
     // --- Estilos da aba % de carga ---

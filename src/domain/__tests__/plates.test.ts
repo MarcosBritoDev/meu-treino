@@ -47,10 +47,16 @@ describe('Plate Calculator Domain', () => {
   });
 
   it('identifies remainder when weight cannot be matched exactly', () => {
-    // Target 21kg with 20kg bar -> 1kg total -> 0.5kg per side. Smallest plate is 1.25kg.
-    const result = calculatePlates(21, 20);
+    // Target 20.5kg with 20kg bar -> 0.5kg total -> 0.25kg per side. Smallest default plate is 0.5kg.
+    const result = calculatePlates(20.5, 20);
     expect(result.weightPerSide).toBe(0);
-    expect(result.remainder).toBe(1);
+    expect(result.remainder).toBe(0.5);
     expect(result.platesPerSide).toEqual([]);
+
+    // Custom available plates without 0.5kg/1kg -> 21kg leaves 1kg remainder.
+    const customResult = calculatePlates(21, 20, [25, 20, 15, 10, 5, 2.5, 1.25]);
+    expect(customResult.weightPerSide).toBe(0);
+    expect(customResult.remainder).toBe(1);
+    expect(customResult.platesPerSide).toEqual([]);
   });
 });
