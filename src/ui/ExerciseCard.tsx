@@ -278,7 +278,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
           <Text style={styles.indexText}>{index + 1}</Text>
           <View style={styles.headerTitleWrap}>
             <View style={styles.nameAndChevronRow}>
-              <Text style={styles.exerciseNameText} numberOfLines={mode === 'active' ? 2 : 1}>
+              <Text style={styles.exerciseNameText} numberOfLines={2}>
                 {exercise.name?.trim() ? exercise.name : 'Exercício sem nome'}
               </Text>
               {isExpanded ? (
