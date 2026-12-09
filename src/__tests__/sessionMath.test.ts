@@ -384,6 +384,22 @@ describe('ETAPA 2 — Numeração visual vs position e sanitização', () => {
       expect(sanitizedWarmup.minReps).toBe(10);
       expect(sanitizedWarmup.maxReps).toBe(12);
 
+      // Warmup permite percent_1rm como carga recomendada
+      const sanitizedWarmupPercent = sanitizePlannedSet({
+        type: 'warmup',
+        effortMode: 'percent_1rm',
+        effortValue: 50,
+        effortValueMax: 60,
+        effortRefExerciseId: 'ex1',
+        minReps: 8,
+        maxReps: 12,
+      });
+      expect(sanitizedWarmupPercent.effortMode).toBe('percent_1rm');
+      expect(sanitizedWarmupPercent.effortValue).toBe(50);
+      expect(sanitizedWarmupPercent.effortValueMax).toBeNull();
+      expect(sanitizedWarmupPercent.effortRefExerciseId).toBeNull();
+      expect(formatEffort(sanitizedWarmupPercent)).toBe('50%');
+
       const sanitizedFailure = sanitizePlannedSet({
         type: 'failure',
         effortMode: 'rir',

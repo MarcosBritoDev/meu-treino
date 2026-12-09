@@ -29,12 +29,15 @@ function resolveValidTimestamp(...candidates: (number | null | undefined)[]): nu
 import {
   calcEpley1RM,
   calcBrzycki1RM,
+  calcEstimated1RM,
+  isExcludedFrom1RM,
   clampMaxReps,
   DEFAULT_MAX_1RM_REPS,
   calcVolumeDeltaPercent,
   calcMuscleSetsDistribution,
   calcWeeklyStreak,
   MuscleDistributionItem,
+  type OneRMFormula,
 } from '../domain/progressMath';
 
 export type WeightUnit = 'kg' | 'lb';
@@ -928,6 +931,7 @@ export interface AiExportSessionItem {
   startedAt: number;
   endedAt: number;
   durationMin: number;
+  note?: string | null;
   totalVolumeKg: number;
   validSetsCount: number;
   exercises: AiExportExerciseItem[];
@@ -975,6 +979,7 @@ export interface AiExportPrItem {
 
 export interface AiWorkoutExportData {
   unit: WeightUnit;
+  oneRmFormula?: OneRMFormula;
   periodLabel: string;
   comparisonLabel: string | null;
   startDateTs: number;
@@ -1004,9 +1009,14 @@ function getPeriodLabel(period: PeriodFilter): string {
   return 'Todo o histórico';
 }
 
-function getBestSetScore(set: { weightKg: number; reps: number }): number {
-  if (set.weightKg > 0 && set.reps <= 12) {
-    return calcEpley1RM(set.weightKg, set.reps);
+function getBestSetScore(
+  set: { weightKg: number; reps: number; type?: string | null },
+  formula: OneRMFormula = 'epley',
+  maxReps: number = DEFAULT_MAX_1RM_REPS
+): number {
+  if (set.weightKg > 0 && set.reps > 0 && set.reps <= maxReps && !isExcludedFrom1RM(set.type)) {
+    const e1rm = calcEstimated1RM(set.weightKg, set.reps, formula, set.type, maxReps);
+    if (e1rm > 0) return e1rm;
   }
   if (set.weightKg > 0) {
     return set.weightKg * set.reps;
@@ -1017,19 +1027,28 @@ function getBestSetScore(set: { weightKg: number; reps: number }): number {
 function computeProgressionStatus(
   sessionCount: number,
   first: AiExportBestSet,
-  last: AiExportBestSet
+  last: AiExportBestSet,
+  formula: OneRMFormula = 'epley',
+  maxReps: number = DEFAULT_MAX_1RM_REPS
 ): AiProgressionStatus {
   if (sessionCount <= 1) return '1 sessão';
 
-  if (first.weightKg > 0 && last.weightKg > 0 && first.reps <= 12 && last.reps <= 12) {
+  if (
+    first.weightKg > 0 &&
+    last.weightKg > 0 &&
+    first.reps <= maxReps &&
+    last.reps <= maxReps &&
+    first.e1rmKg > 0 &&
+    last.e1rmKg > 0
+  ) {
     const diff = last.e1rmKg - first.e1rmKg;
     if (diff >= 0.5) return 'Evoluindo';
     if (diff <= -0.5) return 'Queda';
     return 'Estagnado';
   }
 
-  const firstScore = getBestSetScore(first);
-  const lastScore = getBestSetScore(last);
+  const firstScore = getBestSetScore(first, formula, maxReps);
+  const lastScore = getBestSetScore(last, formula, maxReps);
   if (lastScore > firstScore) return 'Evoluindo';
   if (lastScore < firstScore) return 'Queda';
   return 'Estagnado';
@@ -1100,15 +1119,27 @@ export function getAiWorkoutExportData(
   const MS_DAY = 24 * 60 * 60 * 1000;
 
   let unit: WeightUnit = 'kg';
+  let maxReps = DEFAULT_MAX_1RM_REPS;
+  let oneRmFormula: OneRMFormula = 'epley';
   try {
-    const sRows = rawDb.getAllSync<{ unit?: string }>(
-      'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
-    );
-    if (sRows.length > 0 && sRows[0].unit === 'lb') {
-      unit = 'lb';
+    const sRows = rawDb.getAllSync<{
+      unit?: string;
+      one_rm_max_reps?: number | null;
+      one_rm_formula?: string | null;
+    }>('SELECT unit, one_rm_max_reps, one_rm_formula FROM settings WHERE id = 1 LIMIT 1');
+    if (sRows.length > 0) {
+      if (sRows[0].unit === 'lb') {
+        unit = 'lb';
+      }
+      if (sRows[0].one_rm_max_reps != null) {
+        maxReps = clampMaxReps(sRows[0].one_rm_max_reps);
+      }
+      if (sRows[0].one_rm_formula === 'brzycki') {
+        oneRmFormula = 'brzycki';
+      }
     }
   } catch {
-    // fallback kg
+    // fallback kg / defaults
   }
 
   const activeGroupId = filters?.groupId ?? null;
@@ -1181,6 +1212,10 @@ export function getAiWorkoutExportData(
     comparisonLabel = '90d ant.';
   }
 
+  try {
+    rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
+  } catch {}
+
   const allSessionRows = rawDb.getAllSync<{
     id: string;
     workout_id: string | null;
@@ -1188,6 +1223,7 @@ export function getAiWorkoutExportData(
     name_snapshot: string;
     started_at: number;
     ended_at: number | null;
+    note: string | null;
   }>(
     `SELECT
       s.id,
@@ -1195,7 +1231,8 @@ export function getAiWorkoutExportData(
       w.group_id,
       s.name_snapshot,
       s.started_at,
-      s.ended_at
+      s.ended_at,
+      s.note
      FROM sessions s
      LEFT JOIN workouts w ON s.workout_id = w.id
      WHERE s.status = 'completed'
@@ -1222,6 +1259,7 @@ export function getAiWorkoutExportData(
         startedAt: started,
         endedAt: ended,
         durationMin: durMin,
+        note: typeof s.note === 'string' && s.note.trim() ? s.note.trim() : null,
       };
     });
 
@@ -1382,6 +1420,7 @@ export function getAiWorkoutExportData(
       startedAt: s.startedAt,
       endedAt: s.endedAt,
       durationMin: s.durationMin,
+      note: s.note,
       totalVolumeKg: Math.round((sessionVolumeMap.get(s.id) || 0) * 100) / 100,
       validSetsCount: sessionValidSetsMap.get(s.id) || 0,
       exercises: exMap ? Array.from(exMap.values()) : [],
@@ -1445,9 +1484,11 @@ export function getAiWorkoutExportData(
         }
         muscleAcc.set(ex.muscleGroup, mEntry);
 
-        if ((st.isPrWeight || st.isPrVolume) && st.type !== 'drop' && st.reps >= 1) {
+        if ((st.isPrWeight || st.isPrVolume) && !isExcludedFrom1RM(st.type) && st.reps >= 1) {
           const e1rm =
-            st.weightKg > 0 && st.reps <= 12 ? calcEpley1RM(st.weightKg, st.reps) : null;
+            st.weightKg > 0 && st.reps <= maxReps
+              ? calcEstimated1RM(st.weightKg, st.reps, oneRmFormula, st.type, maxReps)
+              : null;
           prs.push({
             exerciseName: ex.name,
             muscleGroup: ex.muscleGroup,
@@ -1475,11 +1516,17 @@ export function getAiWorkoutExportData(
           progressionAcc.set(ex.exerciseId, progEntry);
         }
 
-        const score = getBestSetScore({ weightKg: st.weightKg, reps: st.reps });
+        const score = getBestSetScore(
+          { weightKg: st.weightKg, reps: st.reps, type: st.type },
+          oneRmFormula,
+          maxReps
+        );
         const existingBest = progEntry.sessionBests.get(sess.id);
         if (!existingBest || score > existingBest.score) {
           const e1rm =
-            st.weightKg > 0 && st.reps <= 12 ? calcEpley1RM(st.weightKg, st.reps) : 0;
+            !isExcludedFrom1RM(st.type) && st.weightKg > 0 && st.reps <= maxReps
+              ? calcEstimated1RM(st.weightKg, st.reps, oneRmFormula, st.type, maxReps)
+              : 0;
           progEntry.sessionBests.set(sess.id, {
             sessionTime: sessTime,
             best: {
@@ -1524,10 +1571,16 @@ export function getAiWorkoutExportData(
       const lastBestSet = ordered[ordered.length - 1].best;
       const sessionCountForEx = ordered.length;
       const e1rmKg =
-        lastBestSet.weightKg > 0 && lastBestSet.reps <= 12 && lastBestSet.e1rmKg > 0
+        lastBestSet.weightKg > 0 && lastBestSet.reps <= maxReps && lastBestSet.e1rmKg > 0
           ? lastBestSet.e1rmKg
           : null;
-      const status = computeProgressionStatus(sessionCountForEx, firstBestSet, lastBestSet);
+      const status = computeProgressionStatus(
+        sessionCountForEx,
+        firstBestSet,
+        lastBestSet,
+        oneRmFormula,
+        maxReps
+      );
 
       return {
         exerciseId: entry.exerciseId,
@@ -1545,6 +1598,7 @@ export function getAiWorkoutExportData(
 
   return {
     unit,
+    oneRmFormula,
     periodLabel: getPeriodLabel(period),
     comparisonLabel,
     startDateTs: actualStartTs,

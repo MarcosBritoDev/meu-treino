@@ -26,7 +26,8 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../../navigation/types';
-import { colors, radii, spacing } from '../../theme';
+import { radii, spacing, type ThemeColors } from '../../theme';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import {
   BottomSheet,
   Button,
@@ -66,6 +67,8 @@ interface UniqueExerciseEntry {
 }
 
 export const ImportWorkoutScreen: React.FC = () => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<NavigationProp>();
 
   // Passo 1 vs Passo 2
@@ -980,7 +983,8 @@ export const ImportWorkoutScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1304,8 +1308,8 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-  optionName: {
-    color: colors.onSurface,
-    fontWeight: '500',
-  },
-});
+    optionName: {
+      color: colors.onSurface,
+      fontWeight: '500',
+    },
+  });

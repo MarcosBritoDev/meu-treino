@@ -294,7 +294,6 @@ export function getExportAiSummaryFixture(
         workouts: WORST_WORKOUTS,
       },
       overrideInitialPeriod: {
-        type: 'custom',
         startTs: NOW - 45 * MS_DAY,
         endTs: NOW,
         label: '01/10/2026 – 15/11/2026 (Ciclo Intensificação)',

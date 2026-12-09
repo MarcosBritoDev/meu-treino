@@ -18,6 +18,7 @@ import {
   Trophy,
   AlertCircle,
   RotateCcw,
+  StickyNote,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, spacing, withAlpha, type ThemeColors } from '../theme';
@@ -44,6 +45,7 @@ interface SessionDetailData {
   startedAt: number;
   endedAt: number | null;
   workoutId: string | null;
+  note: string | null;
   totalVolume: number;
   totalSets: number;
   durationMin: number;
@@ -71,6 +73,7 @@ interface SessionExerciseDetail {
   targetSets: number;
   repMin: number;
   repMax: number;
+  note: string | null;
   hasPr: boolean;
   sets: CompletedSetDetail[];
 }
@@ -110,6 +113,10 @@ export const SessionDetailScreen: React.FC = () => {
     try {
       const rawDb = getExpoDb();
 
+      try {
+        rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
+      } catch {}
+
       // 1. Unidade de medida preferida do usuário (kg ou lb)
       const sRows = rawDb.getAllSync<{ unit: string }>(
         'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
@@ -124,8 +131,9 @@ export const SessionDetailScreen: React.FC = () => {
         started_at: number;
         ended_at: number | null;
         workout_id: string | null;
+        note: string | null;
       }>(
-        `SELECT id, name_snapshot, started_at, ended_at, workout_id
+        `SELECT id, name_snapshot, started_at, ended_at, workout_id, note
          FROM sessions
          WHERE id = ?`,
         [sessionId]
@@ -149,6 +157,7 @@ export const SessionDetailScreen: React.FC = () => {
         targetSets: number;
         repMin: number;
         repMax: number;
+        note: string | null;
       }>(
         `SELECT 
           se.id,
@@ -157,7 +166,8 @@ export const SessionDetailScreen: React.FC = () => {
           e.equipment,
           se.target_sets AS targetSets,
           se.rep_min AS repMin,
-          se.rep_max AS repMax
+          se.rep_max AS repMax,
+          se.note
          FROM session_exercises se
          JOIN exercises e ON e.id = se.exercise_id
          WHERE se.session_id = ?
@@ -277,6 +287,7 @@ export const SessionDetailScreen: React.FC = () => {
         startedAt: s.started_at,
         endedAt: s.ended_at,
         workoutId: s.workout_id,
+        note: s.note?.trim() || null,
         totalVolume,
         totalSets: completedSetsCount,
         durationMin,
@@ -393,6 +404,23 @@ export const SessionDetailScreen: React.FC = () => {
                 {formatDate(session?.endedAt || session?.startedAt)} · Duração {formatDuration(session?.durationMin ?? 0)}
               </Text>
             </View>
+
+            {/* NOTA GERAL DA SESSÃO (EXIBIDA QUANDO PREENCHIDA) */}
+            {Boolean(session?.note) && (
+              <Card variant="surface" style={styles.sessionNoteCard}>
+                <View style={styles.sessionNoteRow}>
+                  <StickyNote
+                    size={15}
+                    color={colors.onSurfaceVariant}
+                    strokeWidth={2}
+                    style={styles.sessionNoteIcon}
+                  />
+                  <Text variant="bodySmall" style={styles.sessionNoteText}>
+                    {session?.note}
+                  </Text>
+                </View>
+              </Card>
+            )}
 
             {/* GRADE 2x2 CANÔNICA DE MÉTRICAS (CONSISTÊNCIA COM WORKOUTSUMMARYSCREEN, SEM TRUNCAR EM 360PX) */}
             <View style={styles.metricsGrid}>
@@ -532,6 +560,21 @@ export const SessionDetailScreen: React.FC = () => {
                       </View>
                     )}
                   </View>
+
+                  {/* Nota do exercício (exibida quando preenchida) */}
+                  {Boolean(ex.note?.trim()) && (
+                    <View style={styles.exerciseNoteRow}>
+                      <StickyNote
+                        size={12}
+                        color={colors.onSurfaceVariant}
+                        strokeWidth={2}
+                        style={styles.exerciseNoteIcon}
+                      />
+                      <Text variant="bodySmall" color="secondary" style={styles.exerciseNoteText}>
+                        {ex.note?.trim()}
+                      </Text>
+                    </View>
+                  )}
 
                   {/* Tabela compacta somente-leitura das séries (alinhada à SetTable) */}
                   {ex.sets.length > 0 ? (
@@ -1030,5 +1073,40 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   buttonPressed: {
     opacity: 0.88,
     transform: [{ scale: 0.995 }],
+  },
+  sessionNoteCard: {
+    padding: 14,
+  },
+  sessionNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  sessionNoteIcon: {
+    marginTop: 2,
+    flexShrink: 0,
+  },
+  sessionNoteText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.onSurface,
+  },
+  exerciseNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  exerciseNoteIcon: {
+    marginTop: 2,
+    flexShrink: 0,
+  },
+  exerciseNoteText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.onSurfaceVariant,
   },
 });

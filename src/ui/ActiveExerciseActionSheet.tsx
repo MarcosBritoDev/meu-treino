@@ -12,6 +12,7 @@ import {
   X,
   Info,
   Calculator,
+  StickyNote,
 } from 'lucide-react-native';
 import { radii, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
@@ -22,6 +23,8 @@ export interface ActiveExerciseActionSheetProps {
   visible: boolean;
   onClose: () => void;
   exerciseName?: string;
+  hasNote?: boolean;
+  onEditNote?: () => void;
   onEditThisSession: () => void;
   onSkipExercise: () => void;
   onReplaceExercise: () => void;
@@ -33,6 +36,8 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
   visible,
   onClose,
   exerciseName,
+  hasNote = false,
+  onEditNote,
   onEditThisSession,
   onSkipExercise,
   onReplaceExercise,
@@ -70,6 +75,31 @@ export const ActiveExerciseActionSheet: React.FC<ActiveExerciseActionSheetProps>
 
         {/* OPÇÕES DE AÇÃO */}
         <View style={styles.actionsList}>
+          {/* 0. Adicionar / Editar nota fixa do exercício */}
+          {Boolean(onEditNote) && (
+            <Pressable
+              onPress={() => {
+                onClose();
+                onEditNote?.();
+              }}
+              style={styles.actionItem}
+              accessibilityRole="button"
+              accessibilityLabel={hasNote ? 'Editar nota do exercício' : 'Adicionar nota do exercício'}
+            >
+              <View style={styles.actionIconCircle}>
+                <StickyNote size={18} color={colors.primaryText} strokeWidth={2} />
+              </View>
+              <View style={styles.actionTextContainer}>
+                <Text variant="bodyLarge" style={styles.actionTitle}>
+                  {hasNote ? 'Editar nota' : 'Adicionar nota'}
+                </Text>
+                <Text variant="bodySmall" color="secondary">
+                  Anotações de setup salvas para este e os próximos treinos
+                </Text>
+              </View>
+            </Pressable>
+          )}
+
           {/* 1. Editar metas deste treino */}
           <Pressable
             onPress={() => {

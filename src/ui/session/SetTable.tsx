@@ -351,7 +351,7 @@ export function SetTable(p: SetTableProps) {
       const refName = truncateRefName(rawRefName);
       const isAdvanced = isMicroPauseTechnique(setType);
       const rawEffort =
-        setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
+        setType === 'normal' || setType === 'warmup' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
           ? formatTarget(set, p.unit, refName)
           : '';
       const effort = rawEffort.replace(/\s*da anterior$/i, '');
@@ -1031,6 +1031,7 @@ const QuickSetRow = memo(function QuickSetRow({
       : rawRefName;
   const rawEffort =
     setType === 'normal' ||
+    setType === 'warmup' ||
     setType === 'drop' ||
     isMicroPause ||
     (!setType && !set.isWarmup && !set.isFailure)
@@ -1696,7 +1697,7 @@ const SetRow = memo(function SetRow({
       ? `${rawRefName.slice(0, isNarrow ? 17 : 25)}…`
       : rawRefName;
   const rawEffort =
-    setType === 'normal' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
+    setType === 'normal' || setType === 'warmup' || setType === 'drop' || isAdvanced || (!setType && !set.isWarmup && !set.isFailure)
       ? (setType === 'drop' ? formatTarget(set, unit, refName) : formatEffort(set, unit, refName))
       : '';
   const effort = rawEffort.replace(/\s*da anterior$/i, '');

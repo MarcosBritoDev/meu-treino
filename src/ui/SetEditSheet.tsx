@@ -247,7 +247,11 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
       setMaxVal(rawMax ?? (rMode === 'reps_max' ? (rawMin ?? 10) : isTime ? 45 : 10));
 
       const rawEffortMode = (set.effortMode || set.effort_mode || 'none') as EffortMode;
-      const eMode = currentType === 'normal' ? rawEffortMode : 'none';
+      const eMode =
+        currentType === 'normal' ||
+        (currentType === 'warmup' && rawEffortMode === 'percent_1rm')
+          ? rawEffortMode
+          : 'none';
       setEffortMode(eMode);
 
       const rawVal = set.effortValue ?? set.effort_value;
@@ -323,7 +327,9 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
     triggerHaptic('selection');
     setType(newType);
     if (newType === 'warmup') {
-      setEffortMode('none');
+      if (effortMode !== 'percent_1rm') {
+        setEffortMode('none');
+      }
       setRepsMode('reps_range');
       setMinVal(8);
       setMaxVal(12);
@@ -426,7 +432,10 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
 
     const cleanMin = hideReps || isMaxReps ? null : minVal;
     const cleanMax = hideReps ? null : isMaxReps ? maxVal : isSingleVal ? minVal : Math.max(minVal, maxVal);
-    const cleanEffortMode = type === 'normal' ? effortMode : 'none';
+    const cleanEffortMode =
+      type === 'normal' || (type === 'warmup' && effortMode === 'percent_1rm')
+        ? effortMode
+        : 'none';
 
     let cleanEffortVal: number | null = null;
     let cleanEffortMax: number | null = null;
@@ -1430,6 +1439,123 @@ export const SetEditSheet: React.FC<SetEditSheetProps> = ({
                       )}
                     </View>
                   )}
+                </View>
+              )}
+
+              {/* 3A. Carga recomendada (%) para Aquecimento */}
+              {type === 'warmup' && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Carga recomendada (%)</Text>
+                  <View style={styles.controlsGroup}>
+                    <View style={styles.wrapRow}>
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          setEffortMode('none');
+                        }}
+                        style={[
+                          styles.smallChip,
+                          effortMode !== 'percent_1rm'
+                            ? styles.smallChipSelected
+                            : styles.smallChipUnselected,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: effortMode !== 'percent_1rm' }}
+                        accessibilityLabel="Sem porcentagem recomendada"
+                        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                      >
+                        <Text
+                          style={[
+                            styles.smallChipText,
+                            effortMode !== 'percent_1rm'
+                              ? styles.smallChipTextSelected
+                              : styles.smallChipTextUnselected,
+                          ]}
+                        >
+                          Sem %
+                        </Text>
+                      </Pressable>
+
+                      {[40, 50, 60, 70, 80].map((pct) => {
+                        const isSelected =
+                          effortMode === 'percent_1rm' && effortVal === pct;
+                        return (
+                          <Pressable
+                            key={pct}
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setEffortMode('percent_1rm');
+                              setEffortVal(pct);
+                            }}
+                            style={[
+                              styles.smallChip,
+                              isSelected
+                                ? styles.smallChipSelected
+                                : styles.smallChipUnselected,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: isSelected }}
+                            accessibilityLabel={`${pct} por cento`}
+                            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                          >
+                            <Text
+                              style={[
+                                styles.smallChipText,
+                                isSelected
+                                  ? styles.smallChipTextSelected
+                                  : styles.smallChipTextUnselected,
+                              ]}
+                            >
+                              {pct}%
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    {effortMode === 'percent_1rm' && (
+                      <View style={styles.stepperCard}>
+                        <View style={styles.stepperTextWrap}>
+                          <Text style={styles.stepperLabel}>Porcentagem</Text>
+                        </View>
+                        <View style={styles.stepperControls}>
+                          <Pressable
+                            onPressIn={() =>
+                              startHoldAction(() => {
+                                triggerHaptic('selection');
+                                setEffortVal((prev) => Math.max(10, prev - 5));
+                              })
+                            }
+                            onPressOut={clearHoldTimer}
+                            style={styles.stepperBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Diminuir porcentagem"
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          >
+                            <Text style={styles.stepperBtnText}>−</Text>
+                          </Pressable>
+                          <Text style={styles.stepperValuePercent}>
+                            {formatDecimalBR(effortVal)}%
+                          </Text>
+                          <Pressable
+                            onPressIn={() =>
+                              startHoldAction(() => {
+                                triggerHaptic('selection');
+                                setEffortVal((prev) => Math.min(100, prev + 5));
+                              })
+                            }
+                            onPressOut={clearHoldTimer}
+                            style={styles.stepperBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Aumentar porcentagem"
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          >
+                            <Text style={styles.stepperBtnText}>+</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    )}
+                  </View>
                 </View>
               )}
 

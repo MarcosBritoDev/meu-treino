@@ -28,6 +28,7 @@ import {
   Calculator,
   Layers,
   Unlink,
+  StickyNote,
 } from 'lucide-react-native';
 import { SetTable, SetVM, SetMenuAction } from './session/SetTable';
 import { Unit, formatRestShort, SupersetType } from '../domain';
@@ -63,6 +64,7 @@ export interface ExerciseCardProps {
   onToggleExpand?: (exerciseId: string) => void;
   onCycleRest?: (exerciseId: string) => void;
   onUpdateNote?: (exerciseId: string, note: string) => void;
+  onEditNote?: (exerciseId: string) => void;
   onOpenAddSet?: (exerciseId: string) => void;
   onSwapExercise?: (exerciseId: string) => void;
   onRemoveExercise?: (exerciseId: string) => void;
@@ -107,6 +109,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   onToggleExpand,
   onCycleRest,
   onUpdateNote,
+  onEditNote,
   onOpenAddSet,
   onSwapExercise,
   onRemoveExercise,
@@ -137,6 +140,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
 }) => {
   const [exerciseMenuVisible, setExerciseMenuVisible] = useState(false);
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
+  const [localNoteModalVisible, setLocalNoteModalVisible] = useState(false);
+  const [localNoteValue, setLocalNoteValue] = useState('');
   const reducedMotion = useReducedMotion();
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -144,6 +149,17 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   const isNarrow = windowWidth <= 360;
 
   const isExpanded = isExpandedProp !== undefined ? isExpandedProp : internalExpanded;
+  const trimmedNote = exercise.note?.trim() || '';
+
+  const handleOpenNoteEditor = () => {
+    triggerHaptic('light');
+    if (onEditNote) {
+      onEditNote(exercise.id);
+      return;
+    }
+    setLocalNoteValue(exercise.note || '');
+    setLocalNoteModalVisible(true);
+  };
 
   const handleToggle = () => {
     triggerHaptic('light');
@@ -345,17 +361,30 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
       {/* 2. CORPO EXPANDIDO */}
       {isExpanded && (
         <>
-          {/* NOTA INLINE DISCRETA */}
-          <TextInput
-            value={exercise.note || ''}
-            onChangeText={(text) => onUpdateNote?.(exercise.id, text)}
-            placeholder="Adicionar nota do exercício..."
-            placeholderTextColor={colors.textMuted}
-            multiline
-            maxLength={500}
-            style={styles.noteInput}
-            accessibilityLabel="Nota do exercício"
-          />
+          {/* NOTA DISCRETA (EXIBIDA APENAS QUANDO PREENCHIDA) */}
+          {Boolean(trimmedNote) && (
+            <Pressable
+              onPress={handleOpenNoteEditor}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              pressRetentionOffset={12}
+              accessibilityRole="button"
+              accessibilityLabel={`Nota do exercício: ${trimmedNote}. Tocar para editar.`}
+              style={({ pressed }) => [
+                styles.noteDisplayRow,
+                pressed && styles.noteDisplayRowPressed,
+              ]}
+            >
+              <StickyNote
+                size={12}
+                color={colors.textMuted}
+                strokeWidth={2}
+                style={styles.noteDisplayIcon}
+              />
+              <Text style={styles.noteDisplayText} numberOfLines={3}>
+                {trimmedNote}
+              </Text>
+            </Pressable>
+          )}
 
           {/* CORPO: SetTable */}
           <SetTable
@@ -508,6 +537,22 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
                 </Pressable>
               </View>
 
+              <Pressable
+                style={({ pressed }) => [
+                  styles.menuItem,
+                  pressed && styles.menuItemPressed,
+                ]}
+                onPress={() => {
+                  setExerciseMenuVisible(false);
+                  handleOpenNoteEditor();
+                }}
+              >
+                <StickyNote size={16} color={colors.onSurface} />
+                <Text style={styles.menuItemText}>
+                  {trimmedNote ? 'Editar nota' : 'Adicionar nota'}
+                </Text>
+              </Pressable>
+
               {mode === 'preview' && !isPaired && canCombineWithNext && (
                 <Pressable
                   style={({ pressed }) => [
@@ -618,6 +663,79 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
                   Remover exercício
                 </Text>
               </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
+
+      {/* MODAL LOCAL DE NOTA (QUANDO O PAI NÃO FORNECE onEditNote, EX.: EDITWORKOUT) */}
+      {localNoteModalVisible && (
+        <Modal
+          transparent
+          visible={localNoteModalVisible}
+          animationType="fade"
+          onRequestClose={() => setLocalNoteModalVisible(false)}
+        >
+          <Pressable
+            style={styles.menuOverlay}
+            onPress={() => setLocalNoteModalVisible(false)}
+          >
+            <Pressable
+              style={styles.localNoteModalContent}
+              onPress={(e) => e.stopPropagation()}
+            >
+              <View style={styles.menuHeader}>
+                <Text style={styles.menuTitle} numberOfLines={1}>
+                  Nota do exercício
+                </Text>
+                <Pressable
+                  onPress={() => setLocalNoteModalVisible(false)}
+                  hitSlop={8}
+                >
+                  <X size={18} color={colors.onSurfaceVariant} />
+                </Pressable>
+              </View>
+
+              <TextInput
+                value={localNoteValue}
+                onChangeText={setLocalNoteValue}
+                placeholder="Ex: Banco a 30°, pegada pronada..."
+                placeholderTextColor={colors.textMuted}
+                multiline
+                maxLength={500}
+                autoFocus
+                style={styles.localNoteInput}
+                accessibilityLabel="Nota do exercício"
+              />
+
+              <View style={styles.localNoteActions}>
+                {Boolean(localNoteValue.trim()) && (
+                  <Pressable
+                    onPress={() => {
+                      onUpdateNote?.(exercise.id, '');
+                      setLocalNoteModalVisible(false);
+                    }}
+                    style={({ pressed }) => [
+                      styles.localNoteClearBtn,
+                      pressed && styles.menuItemPressed,
+                    ]}
+                  >
+                    <Text style={styles.localNoteClearText}>Apagar</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => {
+                    onUpdateNote?.(exercise.id, localNoteValue.trim());
+                    setLocalNoteModalVisible(false);
+                  }}
+                  style={({ pressed }) => [
+                    styles.localNoteSaveBtn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <Text style={styles.localNoteSaveText}>Salvar</Text>
+                </Pressable>
+              </View>
             </Pressable>
           </Pressable>
         </Modal>
@@ -755,14 +873,78 @@ const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) => {
     color: T.text,
     fontVariant: ['tabular-nums'],
   },
-  noteInput: {
-    fontSize: 12,
-    color: T.text2,
+  noteDisplayRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
     paddingVertical: 4,
+    paddingHorizontal: 2,
     marginTop: 2,
-    marginBottom: 6,
-    maxHeight: 72,
-    backgroundColor: 'transparent',
+    marginBottom: 8,
+    borderRadius: 6,
+  },
+  noteDisplayRowPressed: {
+    opacity: 0.7,
+    backgroundColor: withAlpha(T.text2, 0.08),
+  },
+  noteDisplayIcon: {
+    marginTop: 2,
+  },
+  noteDisplayText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    color: T.text2,
+  },
+  localNoteModalContent: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: T.card,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: divider,
+    padding: 16,
+    gap: 12,
+  },
+  localNoteInput: {
+    minHeight: 88,
+    maxHeight: 160,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: divider,
+    backgroundColor: T.card2,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: T.text,
+    textAlignVertical: 'top',
+  },
+  localNoteActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 10,
+  },
+  localNoteClearBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  localNoteClearText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.error,
+  },
+  localNoteSaveBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+  },
+  localNoteSaveText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.onPrimary,
   },
   footerRow: {
     flexDirection: 'row',

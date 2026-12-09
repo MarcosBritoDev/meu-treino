@@ -338,6 +338,11 @@ export async function commitImportedWorkouts(
 
       if (existingWorkout && conflictStrategy === 'replace') {
         workoutId = existingWorkout.id;
+        // Garante que o treino substituído pertença ao grupo de destino (ex.: novo programa importado)
+        rawDb.runSync(`UPDATE workouts SET group_id = ? WHERE id = ?`, [
+          targetGroupId,
+          workoutId,
+        ]);
         // Remove exercícios antigos (ON DELETE CASCADE limpa workout_exercise_sets)
         rawDb.runSync(`DELETE FROM workout_exercises WHERE workout_id = ?`, [
           workoutId,

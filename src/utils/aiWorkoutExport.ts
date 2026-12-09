@@ -267,10 +267,11 @@ export function generateAiWorkoutMarkdown(
 
   // d) Tabela Markdown de Progressão por Exercício
   if (options.includeProgressionTable) {
+    const formulaLabel = data.oneRmFormula === 'brzycki' ? 'Brzycki' : 'Epley';
     const progLines: string[] = [
       '## Progressão por Exercício',
       '',
-      '| Exercício | Músculo | Sessões | Primeira melhor série | Última melhor série | e1RM (Epley) | Status |',
+      `| Exercício | Músculo | Sessões | Primeira melhor série | Última melhor série | e1RM (${formulaLabel}) | Status |`,
       '| --- | --- | ---: | --- | --- | ---: | --- |',
     ];
 
@@ -321,6 +322,10 @@ export function generateAiWorkoutMarkdown(
             session.durationMin
           )} min · ${volStr}`
         );
+
+        if (session.note) {
+          logLines.push(`> _Nota da sessão_: ${session.note}`);
+        }
 
         if (session.exercises.length === 0) {
           logLines.push('- _Sem exercícios registrados._');

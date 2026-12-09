@@ -7,6 +7,7 @@ import {
   Animated,
   AccessibilityInfo,
   BackHandler,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navigation/native';
@@ -22,6 +23,7 @@ import {
   ClipboardList,
   AlertCircle,
   RotateCcw,
+  StickyNote,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, spacing, withAlpha, type ThemeColors } from '../theme';
@@ -102,6 +104,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
   const [unit, setUnit] = useState('kg');
   const [records, setRecords] = useState<PRRecordItem[]>([]);
   const [exerciseLoads, setExerciseLoads] = useState<ExerciseLoadSummary[]>([]);
+  const [sessionNote, setSessionNote] = useState('');
   const [hasError, setHasError] = useState(false);
 
   // Animação de entrada curta respeitando "reduzir movimento"
@@ -130,13 +133,34 @@ export const WorkoutSummaryScreen: React.FC = () => {
     });
   }, [animOpacity, animTranslateY]);
 
+  const persistSessionNote = useCallback(
+    (noteText: string) => {
+      if (!sessionId) return;
+      try {
+        const rawDb = getExpoDb();
+        try {
+          rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
+        } catch {}
+        const trimmed = noteText.trim();
+        rawDb.runSync(`UPDATE sessions SET note = ? WHERE id = ?`, [
+          trimmed || null,
+          sessionId,
+        ]);
+      } catch (err) {
+        console.warn('Erro ao salvar nota da sessão:', err);
+      }
+    },
+    [sessionId]
+  );
+
   const handleFinish = useCallback(() => {
+    persistSessionNote(sessionNote);
     triggerHaptic('medium');
     navigation.reset({
       index: 0,
       routes: [{ name: 'MainTabs' }],
     });
-  }, [navigation]);
+  }, [navigation, persistSessionNote, sessionNote]);
 
   // Interceptação nativa do botão e gesto de voltar do Android (Predictive Back)
   useFocusEffect(
@@ -161,6 +185,10 @@ export const WorkoutSummaryScreen: React.FC = () => {
     try {
       const rawDb = getExpoDb();
 
+      try {
+        rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
+      } catch {}
+
       // 1. Unidade de medida
       const sRows = rawDb.getAllSync<{ unit: string }>(
         'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
@@ -174,8 +202,9 @@ export const WorkoutSummaryScreen: React.FC = () => {
         name_snapshot: string;
         started_at: number;
         ended_at: number | null;
+        note?: string | null;
       }>(
-        `SELECT workout_id, name_snapshot, started_at, ended_at FROM sessions WHERE id = ?`,
+        `SELECT workout_id, name_snapshot, started_at, ended_at, note FROM sessions WHERE id = ?`,
         [sessionId]
       );
 
@@ -186,6 +215,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
       if (sessRows.length > 0) {
         const s = sessRows[0];
         setSessionName(s.name_snapshot);
+        setSessionNote(s.note || '');
         currentWorkoutId = s.workout_id;
         sessionStartedAt = s.started_at;
         sessionEndedAt = s.ended_at || Date.now();
@@ -434,6 +464,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
   }, [loadSessionData]);
 
   const handleViewSessionDetails = () => {
+    persistSessionNote(sessionNote);
     triggerHaptic('light');
     if (!sessionId) return;
     navigation.navigate('SessionDetail', { sessionId });
@@ -469,6 +500,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
           styles.scrollContent,
           { paddingBottom: Math.max(36, insets.bottom + 24) },
         ]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <Animated.View
@@ -789,6 +821,35 @@ export const WorkoutSummaryScreen: React.FC = () => {
                   </View>
                 </View>
               )}
+
+              {/* DIÁRIO / OBSERVAÇÕES OPCIONAIS DA SESSÃO */}
+              <View style={styles.sectionContainer}>
+                <View style={styles.sectionHeader}>
+                  <View style={styles.noteSectionTitleRow}>
+                    <StickyNote size={16} color={colors.onSurfaceVariant} strokeWidth={2} />
+                    <Text variant="headline" style={styles.sectionTitle}>
+                      Observações do treino
+                    </Text>
+                  </View>
+                  <Text variant="labelSmall" color="secondary">
+                    Opcional
+                  </Text>
+                </View>
+
+                <Card variant="surface" style={styles.noteCard}>
+                  <TextInput
+                    value={sessionNote}
+                    onChangeText={setSessionNote}
+                    onBlur={() => persistSessionNote(sessionNote)}
+                    placeholder="Como foi a sessão de hoje? Ex: Energia alta, foco na excêntrica..."
+                    placeholderTextColor={colors.textMuted}
+                    multiline
+                    maxLength={600}
+                    style={styles.noteInput}
+                    accessibilityLabel="Observações do treino"
+                  />
+                </Card>
+              </View>
             </>
           )}
 
@@ -1184,5 +1245,21 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   buttonPressed: {
     opacity: 0.88,
     transform: [{ scale: 0.995 }],
+  },
+  noteSectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  noteCard: {
+    padding: 14,
+  },
+  noteInput: {
+    minHeight: 72,
+    maxHeight: 160,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.onSurface,
+    textAlignVertical: 'top',
   },
 });

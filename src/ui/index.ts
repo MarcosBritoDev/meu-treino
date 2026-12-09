@@ -30,6 +30,8 @@ export * from './StrengthCurveCard';
 export * from './WorkoutProgressTab';
 export * from './ConsistencyCalendarCard';
 export * from './WeeklyGoalSheet';
+export * from './ActiveExerciseActionSheet';
+export * from './PlateCalculatorSheet';
 export * from './session/SetTable';
 export * from './illustrations/EmptySearchIllustration';
 export * from './illustrations/EmptyWorkoutsIllustration';

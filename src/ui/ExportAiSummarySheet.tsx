@@ -37,6 +37,7 @@ import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 import { radii, spacing, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { useSettingsStore } from '../store/useSettingsStore';
 import {
   getAiWorkoutExportData,
   getExportScopeOptions,
@@ -199,6 +200,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const storeOneRmFormula = useSettingsStore((s) => s.oneRmFormula);
   const { height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
 
@@ -635,7 +637,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
                 <View style={styles.divider} />
                 <ToggleOptionRow
                   title="Incluir tabela de progressão"
-                  description="Carga, e1RM (Epley) e status por exercício"
+                  description={`Carga, e1RM (${(exportData?.oneRmFormula ?? storeOneRmFormula) === 'brzycki' ? 'Brzycki' : 'Epley'}) e status por exercício`}
                   value={includeProgressionTable}
                   onToggle={setIncludeProgressionTable}
                   colors={colors}

@@ -4,7 +4,8 @@ import { Copy, Share2 } from 'lucide-react-native';
 import { BottomSheet } from './BottomSheet';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
-import { colors, radii, spacing } from '../theme';
+import { radii, spacing, type ThemeColors } from '../theme';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 
 export interface ExportTransferSheetProps {
   visible: boolean;
@@ -23,6 +24,9 @@ export const ExportTransferSheet: React.FC<ExportTransferSheetProps> = ({
   onCopyJson,
   onShareFile,
 }) => {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
   return (
     <BottomSheet visible={visible} onClose={onClose} title={title} heightPercent={38}>
       <View style={styles.container}>
@@ -90,7 +94,8 @@ export const ExportTransferSheet: React.FC<ExportTransferSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
   container: {
     gap: spacing.sm,
     paddingBottom: spacing.md,
@@ -125,8 +130,8 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-  optionTitle: {
-    color: colors.onSurface,
-    fontWeight: '600',
-  },
-});
+    optionTitle: {
+      color: colors.onSurface,
+      fontWeight: '600',
+    },
+  });

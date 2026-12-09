@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('../../db/client', () => ({
+  getExpoDb: () => ({}),
+  getDb: () => ({}),
+}));
 import {
   calcEpley1RM,
   calcBrzycki1RM,

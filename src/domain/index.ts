@@ -8,6 +8,7 @@ export * from './search';
 export * from './workouts';
 export * from './progressMath';
 export * from './exerciseCatalog';
+export * from './percentageCalculator';
 export {
   RPE_OPTIONS,
   RIR_OPTIONS,

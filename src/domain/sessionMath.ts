@@ -311,9 +311,10 @@ export function formatEffort(
     }
   }
 
-  if (type !== 'normal') return '';
+  if (type !== 'normal' && type !== 'warmup') return '';
 
   const mode = (set.effortMode || set.effort_mode || 'none') as EffortMode;
+  if (type === 'warmup' && mode !== 'percent_1rm') return '';
   const val = set.effortValue ?? set.effort_value ?? null;
   const valMax = set.effortValueMax ?? set.effort_value_max ?? null;
 
@@ -334,7 +335,9 @@ export function formatEffort(
     return `${formatDecimalBR(val)} RIR`;
   }
   if (mode === 'percent_1rm') {
-    return `${formatDecimalBR(val)}% de 1RM`;
+    return type === 'warmup'
+      ? `${formatDecimalBR(val)}%`
+      : `${formatDecimalBR(val)}% de 1RM`;
   }
   if (mode === 'percent_1rm_exercise') {
     return refExerciseName
@@ -777,7 +780,28 @@ export function sanitizePlannedSet<T extends Record<string, any>>(set: T): T {
   const s: any = { ...set };
   const type = (s.type || 'normal') as SetType;
 
-  if (type === 'warmup' || type === 'failure' || type === 'drop' || isMicroPauseTechnique(type)) {
+  if (type === 'warmup') {
+    const effortMode = s.effortMode ?? (s as any).effort_mode ?? 'none';
+    if (effortMode === 'percent_1rm') {
+      const rawVal = Number(s.effortValue ?? (s as any).effort_value);
+      const clampedVal = Number.isFinite(rawVal) && rawVal > 0 ? Math.min(100, Math.max(10, rawVal)) : 50;
+      s.effortMode = 'percent_1rm';
+      if ('effort_mode' in s) (s as any).effort_mode = 'percent_1rm';
+      s.effortValue = clampedVal;
+      if ('effort_value' in s) (s as any).effort_value = clampedVal;
+    } else {
+      s.effortMode = 'none';
+      if ('effort_mode' in s) (s as any).effort_mode = 'none';
+      s.effortValue = null;
+      if ('effort_value' in s) (s as any).effort_value = null;
+    }
+    s.effortValueMax = null;
+    if ('effort_value_max' in s) (s as any).effort_value_max = null;
+    s.effortRefExerciseId = null;
+    if ('effort_ref_exercise_id' in s) (s as any).effort_ref_exercise_id = null;
+  }
+
+  if (type === 'failure' || type === 'drop' || isMicroPauseTechnique(type)) {
     s.effortMode = 'none';
     if ('effort_mode' in s) (s as any).effort_mode = 'none';
     s.effortValue = null;

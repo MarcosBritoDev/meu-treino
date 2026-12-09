@@ -46,7 +46,7 @@ import {
   Trash2,
   FileText,
   ChevronRight,
-  Edit3,
+  Percent,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
@@ -58,7 +58,7 @@ import { Button } from '../ui/Button';
 import { PRBadge } from '../ui/PRBadge';
 import { Toast } from '../ui/Toast';
 import { ConfirmModal } from '../ui/ConfirmModal';
-import { PlateCalculatorSheet } from '../ui/PlateCalculatorSheet';
+import { PlateCalculatorSheet, type CalculatorTab } from '../ui/PlateCalculatorSheet';
 import { ActiveExerciseActionSheet } from '../ui/ActiveExerciseActionSheet';
 import { EditSessionExerciseSheet } from '../ui/EditSessionExerciseSheet';
 import { QuickNumberPadSheet } from '../ui/QuickNumberPadSheet';
@@ -113,6 +113,7 @@ import {
   DEFAULT_MYO_REPS_CONFIG,
   DEFAULT_REST_PAUSE_CONFIG,
 } from '../domain/techniqueMath';
+import { calcEstimated1RM, isSetEligibleForE1RM } from '../domain/progressMath';
 
 const MINI_DOCK_HEIGHT = 96;
 const SHEET_DOCK_HEIGHT = 400;
@@ -218,13 +219,13 @@ export const ActiveSessionScreen: React.FC = () => {
   const autoRestTimer = useSettingsStore((s) => s.autoRestTimer);
   const restAlert = useSettingsStore((s) => s.restAlert);
   const workoutLogMode = useSettingsStore((s) => s.workoutLogMode);
+  const oneRmFormula = useSettingsStore((s) => s.oneRmFormula);
+  const oneRmMaxReps = useSettingsStore((s) => s.oneRmMaxReps);
 
   // Estados principais da sessão
   const [sessionName, setSessionName] = useState('Treino em andamento');
+  const [sessionWorkoutId, setSessionWorkoutId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState<string | null>(null);
-  const [sessionNote, setSessionNote] = useState<string>('');
-  const [sessionNoteModalVisible, setSessionNoteModalVisible] = useState(false);
-  const [sessionNoteInput, setSessionNoteInput] = useState('');
   const [startedAt, setStartedAt] = useState<number>(Date.now());
   const [totalPausedS, setTotalPausedS] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -359,8 +360,19 @@ export const ActiveSessionScreen: React.FC = () => {
 
   // Sheets e Modais
   const [plateSheetVisible, setPlateSheetVisible] = useState(false);
+  const [plateInitialTab, setPlateInitialTab] = useState<CalculatorTab>('plates');
   const [plateExerciseName, setPlateExerciseName] = useState('');
   const [plateInitialWeight, setPlateInitialWeight] = useState(60);
+  const [plateContext, setPlateContext] = useState<{
+    exerciseId: string;
+    setId: string | null;
+    activeSetWeightKg: number | null;
+    firstWorkSetWeightKg: number | null;
+    estimated1RmKg: number | null;
+    lastLoadKg: number | null;
+    activeSetLabel: string | null;
+    incrementKg: number | null;
+  } | null>(null);
 
   const [actionSheetVisible, setActionSheetVisible] = useState(false);
   const [selectedExerciseForAction, setSelectedExerciseForAction] = useState<ActiveExerciseItem | null>(null);
@@ -405,8 +417,8 @@ export const ActiveSessionScreen: React.FC = () => {
     if (__DEV__ && devFixtureMode !== 'live') {
       const fixture = getActiveSessionFixture(devFixtureMode);
       setSessionName(fixture.sessionName);
+      setSessionWorkoutId(null);
       setGroupName(fixture.groupName);
-      setSessionNote(fixture.sessionNote);
       setStartedAt(fixture.startedAt);
       setTotalPausedS(fixture.totalPausedS);
       setIsPaused(false);
@@ -451,9 +463,8 @@ export const ActiveSessionScreen: React.FC = () => {
         name_snapshot: string;
         started_at: number;
         total_paused_s: number;
-        note?: string | null;
       }>(
-        `SELECT id, workout_id, name_snapshot, started_at, total_paused_s, note
+        `SELECT id, workout_id, name_snapshot, started_at, total_paused_s
          FROM sessions
          WHERE id = ?`,
         [sessionId]
@@ -463,9 +474,9 @@ export const ActiveSessionScreen: React.FC = () => {
 
       const s = sessRows[0];
       setSessionName(s.name_snapshot);
+      setSessionWorkoutId(s.workout_id ?? null);
       setStartedAt(s.started_at);
       setTotalPausedS(s.total_paused_s || 0);
-      setSessionNote(s.note || '');
 
       // Nome do grupo se houver
       if (s.workout_id) {
@@ -2274,15 +2285,23 @@ export const ActiveSessionScreen: React.FC = () => {
 
   const handleUpdateExerciseNote = useCallback(
     (sessionExerciseId: string, note: string) => {
+      const targetEx = exercisesRef.current.find((e) => e.id === sessionExerciseId);
+      const noteVal = note.trim() || null;
       setExercises((prev) =>
-        prev.map((e) => (e.id === sessionExerciseId ? { ...e, note } : e))
+        prev.map((e) => (e.id === sessionExerciseId ? { ...e, note: noteVal } : e))
       );
       scheduleDeferredDb(() => {
         const rawDb = getSessionDb();
-        rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [note, sessionExerciseId]);
+        rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [noteVal, sessionExerciseId]);
+        if (sessionWorkoutId && targetEx?.exerciseId) {
+          rawDb.runSync(
+            `UPDATE workout_exercises SET note = ? WHERE workout_id = ? AND exercise_id = ?`,
+            [noteVal, sessionWorkoutId, targetEx.exerciseId]
+          );
+        }
       });
     },
-    [getSessionDb, scheduleDeferredDb]
+    [getSessionDb, scheduleDeferredDb, sessionWorkoutId]
   );
 
   const handleMoveExercise = (sessionExerciseId: string, direction: 'up' | 'down') => {
@@ -2549,10 +2568,11 @@ export const ActiveSessionScreen: React.FC = () => {
     setSelectedSetForMenu(null);
   };
 
-  // Salvar nota rápida do exercício
+  // Salvar nota fixa do exercício (na sessão atual e no template do treino)
   const handleSaveNote = () => {
     if (!selectedExerciseForNote) return;
     const targetId = selectedExerciseForNote.id;
+    const targetExerciseId = selectedExerciseForNote.exerciseId;
     const noteVal = noteModalValue.trim() || null;
     setExercises((prev) =>
       prev.map((ex) => (ex.id === targetId ? { ...ex, note: noteVal } : ex))
@@ -2560,28 +2580,38 @@ export const ActiveSessionScreen: React.FC = () => {
     scheduleDeferredDb(() => {
       const rawDb = getSessionDb();
       rawDb.runSync(`UPDATE session_exercises SET note = ? WHERE id = ?`, [noteVal, targetId]);
+      if (sessionWorkoutId && targetExerciseId) {
+        rawDb.runSync(
+          `UPDATE workout_exercises SET note = ? WHERE workout_id = ? AND exercise_id = ?`,
+          [noteVal, sessionWorkoutId, targetExerciseId]
+        );
+      }
     });
     triggerHaptic('success');
     setNoteModalVisible(false);
     setSelectedExerciseForNote(null);
   };
 
-  // Salvar anotações da sessão como um todo
-  const handleSaveSessionNote = () => {
-    if (!sessionId && !isDevFixtureActive) return;
-    triggerHaptic('light');
-    const trimmed = sessionNoteInput.trim();
-    setSessionNote(trimmed);
-    setToastMessage('Anotações do treino salvas');
-    setToastVisible(true);
+  const handleClearExerciseNote = () => {
+    if (!selectedExerciseForNote) return;
+    const targetId = selectedExerciseForNote.id;
+    const targetExerciseId = selectedExerciseForNote.exerciseId;
+    setExercises((prev) =>
+      prev.map((ex) => (ex.id === targetId ? { ...ex, note: null } : ex))
+    );
     scheduleDeferredDb(() => {
       const rawDb = getSessionDb();
-      rawDb.runSync(`UPDATE sessions SET note = ? WHERE id = ?`, [
-        trimmed || null,
-        sessionId || '',
-      ]);
+      rawDb.runSync(`UPDATE session_exercises SET note = NULL WHERE id = ?`, [targetId]);
+      if (sessionWorkoutId && targetExerciseId) {
+        rawDb.runSync(
+          `UPDATE workout_exercises SET note = NULL WHERE workout_id = ? AND exercise_id = ?`,
+          [sessionWorkoutId, targetExerciseId]
+        );
+      }
     });
-    setSessionNoteModalVisible(false);
+    triggerHaptic('light');
+    setNoteModalVisible(false);
+    setSelectedExerciseForNote(null);
   };
 
   // Ciclar descanso pré-definido só deste exercício
@@ -3248,13 +3278,70 @@ export const ActiveSessionScreen: React.FC = () => {
     handleMoveExerciseRef.current(exerciseId, 'down');
   }, []);
 
-  const handleOpenPlateCalculatorCard = useCallback((exId: string) => {
-    const ex = exercisesRef.current.find((e) => e.id === exId);
-    const currentSet = ex?.sets.find((s) => s.completedAt === null) || ex?.sets[0];
-    setPlateExerciseName(ex?.name || 'Exercício com barra');
-    setPlateInitialWeight(currentSet ? currentSet.weight : 60);
-    setPlateSheetVisible(true);
-  }, []);
+  const openCalculatorForExercise = useCallback(
+    (ex: ActiveExerciseItem, targetSet?: SetItem | null, tab: CalculatorTab = 'plates') => {
+      const currentSet =
+        targetSet || ex.sets.find((s) => s.completedAt === null) || ex.sets[0] || null;
+      const firstWorkSet = ex.sets.find((s) => !s.isWarmup) || null;
+      const lastLoadKg =
+        ex.previousSets && ex.previousSets.length > 0 && ex.previousSets[0].weight > 0
+          ? ex.previousSets[0].weight
+          : null;
+
+      let best1Rm = 0;
+      for (const prev of ex.previousSets ?? []) {
+        if (prev.weight > 0 && prev.reps >= 1 && prev.reps <= oneRmMaxReps) {
+          const e1rm = calcEstimated1RM(prev.weight, prev.reps, oneRmFormula, 'normal', oneRmMaxReps);
+          if (e1rm > best1Rm) best1Rm = e1rm;
+        }
+      }
+      for (const s of ex.sets) {
+        if (s.completedAt !== null && isSetEligibleForE1RM(s, oneRmMaxReps)) {
+          const e1rm = calcEstimated1RM(s.weight, s.reps, oneRmFormula, s.type, oneRmMaxReps);
+          if (e1rm > best1Rm) best1Rm = e1rm;
+        }
+      }
+
+      const activeSetLabel = currentSet
+        ? currentSet.isWarmup
+          ? 'A'
+          : String(currentSet.index)
+        : null;
+
+      setPlateExerciseName(ex.name || 'Exercício');
+      setPlateInitialWeight(currentSet && currentSet.weight > 0 ? currentSet.weight : 60);
+      setPlateInitialTab(tab);
+      setPlateContext({
+        exerciseId: ex.id,
+        setId: currentSet?.id ?? null,
+        activeSetWeightKg: currentSet && currentSet.weight > 0 ? currentSet.weight : null,
+        firstWorkSetWeightKg:
+          firstWorkSet && firstWorkSet.weight > 0 ? firstWorkSet.weight : null,
+        estimated1RmKg: best1Rm > 0 ? best1Rm : null,
+        lastLoadKg,
+        activeSetLabel,
+        incrementKg: ex.defaultIncrement ?? defaultIncrement ?? 2.5,
+      });
+      setPlateSheetVisible(true);
+    },
+    [defaultIncrement, oneRmFormula, oneRmMaxReps]
+  );
+
+  const handleOpenPlateCalculatorCard = useCallback(
+    (exId: string) => {
+      const ex = exercisesRef.current.find((e) => e.id === exId);
+      if (ex) {
+        openCalculatorForExercise(ex, null, 'plates');
+        return;
+      }
+      setPlateExerciseName('Exercício com barra');
+      setPlateInitialWeight(60);
+      setPlateInitialTab('plates');
+      setPlateContext(null);
+      setPlateSheetVisible(true);
+    },
+    [openCalculatorForExercise]
+  );
 
   const handleToggleCompleteCard = useCallback((exId: string, setVm: SetVM) => {
     const ex = exercisesRef.current.find((e) => e.id === exId);
@@ -3296,6 +3383,14 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!ex) return;
     setSelectedExerciseForAction(ex);
     setActionSheetVisible(true);
+  }, []);
+
+  const handleOpenExerciseNoteCard = useCallback((exerciseId: string) => {
+    const ex = exercisesRef.current.find((e) => e.id === exerciseId);
+    if (!ex) return;
+    setSelectedExerciseForNote(ex);
+    setNoteModalValue(ex.note || '');
+    setNoteModalVisible(true);
   }, []);
 
   const handleMenuActionCard = useCallback(
@@ -3393,51 +3488,6 @@ export const ActiveSessionScreen: React.FC = () => {
           <View style={styles.progressBarTrack}>
             <Animated.View style={[styles.progressBarFill, progressBarAnimatedStyle]} />
           </View>
-
-          <Pressable
-            onPress={() => {
-              triggerHaptic('light');
-              setSessionNoteInput(sessionNote);
-              setSessionNoteModalVisible(true);
-            }}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            pressRetentionOffset={16}
-            accessibilityRole="button"
-            accessibilityLabel="Anotações gerais do treino"
-          >
-            {({ pressed }) => (
-              <Animated.View
-                style={[
-                  styles.addNotesRow,
-                  reducedMotion
-                    ? pressStyles.transitionOpacity
-                    : pressStyles.transitionRowPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
-                    : pressStyles.rowIdle,
-                ]}
-              >
-                <View style={styles.addNotesIconWrap}>
-                  <Edit3
-                    size={14}
-                    color={sessionNote ? colors.onSurfaceVariant : colors.textMuted}
-                    strokeWidth={2}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.addNotesText,
-                    !sessionNote && styles.addNotesPlaceholder,
-                  ]}
-                  numberOfLines={2}
-                >
-                  {sessionNote ? sessionNote : 'Adicionar notas aqui...'}
-                </Text>
-              </Animated.View>
-            )}
-          </Pressable>
         </View>
 
         <View style={styles.stitchDivider} />
@@ -3451,10 +3501,7 @@ export const ActiveSessionScreen: React.FC = () => {
       completedExercisesCount,
       exercises.length,
       progressBarAnimatedStyle,
-      sessionNote,
-      reducedMotion,
       styles,
-      colors,
     ]
   );
 
@@ -3567,6 +3614,7 @@ export const ActiveSessionScreen: React.FC = () => {
             canMoveDown={exIndex < exercisesLength - 1}
             onCycleRest={handleCycleExerciseRestCard}
             onUpdateNote={handleUpdateExerciseNote}
+            onEditNote={handleOpenExerciseNoteCard}
             onOpenAddSet={handleOpenAddSetCard}
             onSwapExercise={handleSwapExerciseCard}
             onRemoveExercise={handleRemoveExerciseCard}
@@ -3601,6 +3649,7 @@ export const ActiveSessionScreen: React.FC = () => {
       exercisesLength,
       handleCycleExerciseRestCard,
       handleUpdateExerciseNote,
+      handleOpenExerciseNoteCard,
       handleOpenAddSetCard,
       handleSwapExerciseCard,
       handleRemoveExerciseCard,
@@ -3787,25 +3836,42 @@ export const ActiveSessionScreen: React.FC = () => {
         onClose={() => setPlateSheetVisible(false)}
         exerciseName={plateExerciseName}
         initialWeight={plateInitialWeight}
+        initialTab={plateInitialTab}
         unit={unit}
+        activeSetWeightKg={plateContext?.activeSetWeightKg}
+        firstWorkSetWeightKg={plateContext?.firstWorkSetWeightKg}
+        estimated1RmKg={plateContext?.estimated1RmKg}
+        lastLoadKg={plateContext?.lastLoadKg}
+        activeSetLabel={plateContext?.activeSetLabel}
+        incrementKg={plateContext?.incrementKg}
+        onApplyWeight={
+          plateContext?.setId
+            ? (weightKg) => {
+                if (plateContext.setId) {
+                  handleUpdateWeight(plateContext.exerciseId, plateContext.setId, weightKg);
+                }
+              }
+            : undefined
+        }
       />
 
       <ActiveExerciseActionSheet
         visible={actionSheetVisible}
         onClose={() => setActionSheetVisible(false)}
         exerciseName={selectedExerciseForAction?.name}
+        hasNote={Boolean(selectedExerciseForAction?.note?.trim())}
+        onEditNote={() => {
+          if (selectedExerciseForAction) {
+            handleOpenExerciseNoteCard(selectedExerciseForAction.id);
+          }
+        }}
         onEditThisSession={() => setEditSheetVisible(true)}
         onSkipExercise={handleSkipExercise}
         onReplaceExercise={handleReplaceExercise}
         onRemoveExercise={handleRemoveExercise}
         onOpenPlateCalculator={() => {
           if (selectedExerciseForAction) {
-            const currentSet =
-              selectedExerciseForAction.sets.find((s) => s.completedAt === null) ||
-              selectedExerciseForAction.sets[0];
-            setPlateExerciseName(selectedExerciseForAction.name);
-            setPlateInitialWeight(currentSet ? currentSet.weight : 60);
-            setPlateSheetVisible(true);
+            openCalculatorForExercise(selectedExerciseForAction, null, 'plates');
           }
         }}
       />
@@ -3899,19 +3965,6 @@ export const ActiveSessionScreen: React.FC = () => {
         }}
       />
 
-      {/* MODAL PARA ADICIONAR / EDITAR ANOTAÇÕES GERAIS DO TREINO */}
-      <NoteEditorModal
-        visible={sessionNoteModalVisible}
-        title="Anotações do treino"
-        value={sessionNoteInput}
-        onChangeText={setSessionNoteInput}
-        placeholder="Como foi a sessão de hoje? Ex: Foco em sobrecarga, energia alta..."
-        closeAccessibilityLabel="Fechar anotações"
-        onClose={() => setSessionNoteModalVisible(false)}
-        onSave={handleSaveSessionNote}
-        reducedMotion={reducedMotion}
-      />
-
       {/* MODAL DE OPÇÕES DA SÉRIE (TOQUE LONGO NO NÚMERO) */}
       <SetMenuSheet
         visible={setMenuVisible}
@@ -3919,6 +3972,16 @@ export const ActiveSessionScreen: React.FC = () => {
         bottomInset={insets.bottom}
         reducedMotion={reducedMotion}
         onClose={() => setSetMenuVisible(false)}
+        onOpenPercentageCalculator={() => {
+          if (selectedSetForMenu) {
+            setSetMenuVisible(false);
+            openCalculatorForExercise(
+              selectedSetForMenu.exercise,
+              selectedSetForMenu.set,
+              'percentage'
+            );
+          }
+        }}
         onToggleWarmup={handleToggleWarmup}
         onDeleteSet={handleDeleteSet}
       />
@@ -3926,13 +3989,18 @@ export const ActiveSessionScreen: React.FC = () => {
       {/* MODAL PARA ADICIONAR / EDITAR NOTAS DO EXERCÍCIO */}
       <NoteEditorModal
         visible={noteModalVisible}
-        title="Notas do exercício"
+        title="Nota do exercício"
         value={noteModalValue}
         onChangeText={setNoteModalValue}
         placeholder="Ex: Banco a 30°, pegada pronada..."
         closeAccessibilityLabel="Fechar notas"
         onClose={() => setNoteModalVisible(false)}
         onSave={handleSaveNote}
+        onClear={
+          selectedExerciseForNote?.note?.trim()
+            ? handleClearExerciseNote
+            : undefined
+        }
         reducedMotion={reducedMotion}
       />
 
@@ -3967,6 +4035,7 @@ interface NoteEditorModalProps {
   closeAccessibilityLabel: string;
   onClose: () => void;
   onSave: () => void;
+  onClear?: () => void;
   reducedMotion: boolean;
 }
 
@@ -3979,6 +4048,7 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   closeAccessibilityLabel,
   onClose,
   onSave,
+  onClear,
   reducedMotion,
 }) => {
   const { colors } = useTheme();
@@ -4098,17 +4168,25 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             autoFocus
           />
           <View style={styles.noteModalActions}>
+            {onClear && (
+              <Button
+                title="Apagar"
+                variant="secondary"
+                onPress={onClear}
+                style={{ flex: 1, height: 44, borderRadius: radii.pill, paddingHorizontal: 10 }}
+              />
+            )}
             <Button
               title="Cancelar"
               variant="secondary"
               onPress={onClose}
-              style={{ flex: 1, height: 44, borderRadius: radii.pill }}
+              style={{ flex: 1, height: 44, borderRadius: radii.pill, paddingHorizontal: 10 }}
             />
             <Button
               title="Salvar"
               variant="primary"
               onPress={onSave}
-              style={{ flex: 1, height: 44, borderRadius: radii.pill }}
+              style={{ flex: 1, height: 44, borderRadius: radii.pill, paddingHorizontal: 10 }}
             />
           </View>
         </Animated.View>
@@ -4123,6 +4201,7 @@ interface SetMenuSheetProps {
   bottomInset: number;
   reducedMotion: boolean;
   onClose: () => void;
+  onOpenPercentageCalculator: () => void;
   onToggleWarmup: () => void;
   onDeleteSet: () => void;
 }
@@ -4133,6 +4212,7 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
   bottomInset,
   reducedMotion,
   onClose,
+  onOpenPercentageCalculator,
   onToggleWarmup,
   onDeleteSet,
 }) => {
@@ -4277,6 +4357,34 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
               ? 'Série de aquecimento'
               : `Série ${displaySnapshot.index}`}
           </Text>
+
+          <Pressable
+            onPress={onOpenPercentageCalculator}
+            pressRetentionOffset={16}
+            accessibilityRole="button"
+            accessibilityLabel="Calcular porcentagem de carga"
+          >
+            {({ pressed }) => (
+              <Animated.View
+                style={[
+                  styles.menuOption,
+                  reducedMotion
+                    ? pressStyles.transitionOpacity
+                    : pressStyles.transitionRowPress,
+                  pressed
+                    ? reducedMotion
+                      ? pressStyles.pressedOpacityOnly
+                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
+                    : pressStyles.rowIdle,
+                ]}
+              >
+                <Percent size={20} color={colors.primaryText} strokeWidth={2} />
+                <Text variant="bodyLarge" style={styles.menuOptionText}>
+                  Calcular % de carga
+                </Text>
+              </Animated.View>
+            )}
+          </Pressable>
 
           <Pressable
             onPress={onToggleWarmup}
@@ -4504,28 +4612,6 @@ const makeStyles = (colors: ThemeColors) => {
     backgroundColor: T.primary,
     borderRadius: 2,
     transformOrigin: 'left',
-  },
-  addNotesRow: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    marginHorizontal: -6,
-    borderRadius: 10,
-    marginTop: 2,
-  },
-  addNotesIconWrap: {
-    flexShrink: 0,
-  },
-  addNotesText: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 13,
-    color: T.subtext,
-  },
-  addNotesPlaceholder: {
-    color: T.muted,
   },
   stitchDivider: {
     height: 1,
@@ -5161,7 +5247,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   noteModalContent: {
     width: '100%' as const,
-    maxWidth: 340,
+    maxWidth: 360,
     backgroundColor: T.card,
     borderRadius: 20,
     padding: 20,
@@ -5187,7 +5273,7 @@ const makeStyles = (colors: ThemeColors) => {
   },
   noteModalActions: {
     flexDirection: 'row' as const,
-    gap: 12,
+    gap: 8,
   },
 
   /* MODAL NUMÉRICO POPUP */

@@ -125,6 +125,7 @@ export const sessions = sqliteTable('sessions', {
   endedAt: integer('ended_at'),
   status: text('status').notNull().default('in_progress'), // 'in_progress' | 'completed' | 'discarded'
   totalPausedS: integer('total_paused_s').notNull().default(0),
+  note: text('note'),
 });
 
 /**
