@@ -1146,6 +1146,9 @@ const QuickSetRow = memo(function QuickSetRow({
             {isPrActive && (
               <View style={s.prDot} accessibilityLabel="Novo recorde">
                 <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
+                <Text allowFontScaling={false} style={s.prBadgeText}>
+                  PR
+                </Text>
               </View>
             )}
           </View>
@@ -1893,6 +1896,9 @@ const SetRow = memo(function SetRow({
                 accessibilityLabel="Novo recorde"
               >
                 <Trophy size={9} color={colors.onPr} strokeWidth={2.6} />
+                <Text allowFontScaling={false} style={s.prBadgeText}>
+                  PR
+                </Text>
               </Animated.View>
             )}
           </View>
@@ -2781,12 +2787,22 @@ const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) =>
     textAlign: 'center',
   },
   prDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: colors.pr,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 5,
+    minHeight: 15,
+    borderRadius: 8,
+    backgroundColor: colors.pr,
+  },
+  prBadgeText: {
+    fontFamily: F.bodyMedium,
+    fontWeight: '700',
+    fontSize: 9,
+    lineHeight: 11,
+    color: colors.onPr,
+    letterSpacing: 0.3,
   },
 
   // --------------------------------------------------------------------------

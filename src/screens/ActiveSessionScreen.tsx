@@ -2889,6 +2889,22 @@ export const ActiveSessionScreen: React.FC = () => {
     );
   }, [exercises]);
 
+  const completedSetsCount = useMemo(() => {
+    return exercises.reduce(
+      (sum, ex) => sum + ex.sets.filter((s) => s.completedAt !== null).length,
+      0
+    );
+  }, [exercises]);
+
+  const sessionPrCount = useMemo(() => {
+    return exercises.reduce(
+      (sum, ex) =>
+        sum +
+        ex.sets.filter((s) => s.completedAt !== null && (s.isPrWeight || s.isPrVolume)).length,
+      0
+    );
+  }, [exercises]);
+
   const completedExercisesCount = useMemo(() => {
     return exercises.filter(
       (ex) => ex.sets.length > 0 && ex.sets.every((s) => s.completedAt !== null)
@@ -3602,16 +3618,22 @@ export const ActiveSessionScreen: React.FC = () => {
             {displaySessionName}
           </Text>
 
-          <Text style={styles.workoutMetaSubtitle}>
-            {groupName
-              ? `${groupName} · ${completedExercisesCount} de ${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`
-              : `${completedExercisesCount} de ${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`}
-          </Text>
+          {exercises.length > 0 ? (
+            <>
+              <Text style={styles.workoutMetaSubtitle}>
+                {groupName
+                  ? `${groupName} · ${completedExercisesCount} de ${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`
+                  : `${completedExercisesCount} de ${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}`}
+              </Text>
 
-          {/* Barra de progresso fina coral */}
-          <View style={styles.progressBarTrack}>
-            <Animated.View style={[styles.progressBarFill, progressBarAnimatedStyle]} />
-          </View>
+              {/* Barra de progresso fina coral */}
+              <View style={styles.progressBarTrack}>
+                <Animated.View style={[styles.progressBarFill, progressBarAnimatedStyle]} />
+              </View>
+            </>
+          ) : groupName ? (
+            <Text style={styles.workoutMetaSubtitle}>{groupName}</Text>
+          ) : null}
         </View>
 
         <View style={styles.stitchDivider} />
@@ -4044,7 +4066,9 @@ export const ActiveSessionScreen: React.FC = () => {
           exercises.length === 0
             ? 'Nenhum exercício foi adicionado a esta sessão. Deseja concluir mesmo assim?'
             : totalPendingSets > 0
-              ? `${totalPendingSets} ${totalPendingSets === 1 ? 'série não foi feita' : 'séries não foram feitas'}. Deseja concluir a sessão mesmo assim?`
+              ? completedSetsCount > 0
+                ? `Você concluiu ${completedSetsCount} ${completedSetsCount === 1 ? 'série' : 'séries'} (${formatWeightDisplay(sessionVolumeKg, unit)} ${unit}). Ainda ${totalPendingSets === 1 ? 'resta 1 série não marcada' : `restam ${totalPendingSets} séries não marcadas`} — deseja salvar este treino agora?`
+                : `Nenhuma série foi concluída ainda (${totalPendingSets} ${totalPendingSets === 1 ? 'série pendente' : 'séries pendentes'}). Deseja salvar este treino mesmo assim?`
               : 'Todas as séries planejadas foram concluídas!'
         }
         confirmLabel="Concluir treino"
@@ -4053,7 +4077,10 @@ export const ActiveSessionScreen: React.FC = () => {
         isDanger={false}
         onConfirm={handleConfirmFinish}
         onCancel={() => setFinishModalVisible(false)}
-        onDiscard={handleConfirmDiscard}
+        onDiscard={() => {
+          setFinishModalVisible(false);
+          setDiscardModalVisible(true);
+        }}
       />
 
       {/* MODAL DE CONFIRMAÇÃO DE RESET DA SÉRIE DE TÉCNICA */}
@@ -4072,7 +4099,11 @@ export const ActiveSessionScreen: React.FC = () => {
       <ConfirmModal
         visible={discardModalVisible}
         title="Descartar treino em andamento?"
-        description="O progresso desta sessão não será salvo no histórico."
+        description={
+          completedSetsCount > 0
+            ? `Você vai perder ${completedSetsCount} ${completedSetsCount === 1 ? 'série concluída' : 'séries concluídas'}, ${formatWeightDisplay(sessionVolumeKg, unit)} ${unit} de volume${sessionPrCount > 0 ? `, ${sessionPrCount} ${sessionPrCount === 1 ? 'recorde pessoal' : 'recordes pessoais'}` : ''}.`
+            : 'O progresso desta sessão não será salvo no histórico.'
+        }
         confirmLabel="Descartar"
         cancelLabel="Continuar treinando"
         isDanger={true}
