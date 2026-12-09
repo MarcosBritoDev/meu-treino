@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   ScrollView,
@@ -6,7 +6,7 @@ import {
   Pressable,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { useNavigation, useRoute, useFocusEffect, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   ArrowLeft,
@@ -19,14 +19,22 @@ import {
   AlertCircle,
   RotateCcw,
   StickyNote,
+  MoreVertical,
+  Pencil,
+  Trash2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, spacing, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { Text } from '../ui/Text';
 import { Card } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { BottomSheet } from '../ui/BottomSheet';
+import { ConfirmModal } from '../ui/ConfirmModal';
+import { Toast } from '../ui/Toast';
 import { triggerHaptic } from '../ui/haptics';
 import { getExpoDb } from '../db/client';
+import { deleteCompletedSession } from '../db/sessions';
 import {
   calcularVolume,
   formatDecimalBR,
@@ -106,6 +114,12 @@ export const SessionDetailScreen: React.FC = () => {
   const [averageRpe, setAverageRpe] = useState<number | null>(null);
   const [unit, setUnit] = useState<Unit>('kg');
   const [hasError, setHasError] = useState(false);
+
+  // Estados de menu e exclusão
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
 
   const loadSessionData = useCallback(() => {
     if (!sessionId) return;
@@ -300,9 +314,11 @@ export const SessionDetailScreen: React.FC = () => {
     }
   }, [sessionId]);
 
-  useEffect(() => {
-    loadSessionData();
-  }, [loadSessionData]);
+  useFocusEffect(
+    useCallback(() => {
+      loadSessionData();
+    }, [loadSessionData])
+  );
 
   const formatDate = (timestamp?: number) => {
     if (!timestamp) return '';
@@ -313,6 +329,22 @@ export const SessionDetailScreen: React.FC = () => {
     });
   };
 
+  const handleConfirmDelete = useCallback(() => {
+    if (!session) return;
+    try {
+      deleteCompletedSession(session.id);
+      setDeleteModalVisible(false);
+      triggerHaptic('success');
+      navigation.goBack();
+    } catch (err) {
+      console.warn('Erro ao excluir sessão:', err);
+      setDeleteModalVisible(false);
+      triggerHaptic('error');
+      setToastMessage('Não foi possível excluir a sessão');
+      setToastVisible(true);
+    }
+  }, [session, navigation]);
+
   return (
     <SafeAreaView style={styles.safeArea}>
       {/* CABEÇALHO ERGONÔMICO (TOUCH TARGET >= 48DP) */}
@@ -322,7 +354,7 @@ export const SessionDetailScreen: React.FC = () => {
             triggerHaptic('light');
             navigation.goBack();
           }}
-          style={styles.backButton}
+          style={({ pressed }) => [styles.backButton, pressed && styles.buttonPressed]}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Voltar"
@@ -334,7 +366,22 @@ export const SessionDetailScreen: React.FC = () => {
           Detalhes da sessão
         </Text>
 
-        <View style={styles.headerSpacer} pointerEvents="none" />
+        {!hasError && session ? (
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              setMenuVisible(true);
+            }}
+            style={({ pressed }) => [styles.backButton, pressed && styles.buttonPressed]}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Opções da sessão"
+          >
+            <MoreVertical size={20} color={colors.onSurface} strokeWidth={2} />
+          </Pressable>
+        ) : (
+          <View style={styles.headerSpacer} pointerEvents="none" />
+        )}
       </View>
 
       <ScrollView
@@ -576,141 +623,238 @@ export const SessionDetailScreen: React.FC = () => {
                     </View>
                   )}
 
-                  {/* Tabela compacta somente-leitura das séries (alinhada à SetTable) */}
-                  {ex.sets.length > 0 ? (
-                    <View style={styles.setsTable}>
-                      {/* Cabeçalho tabular */}
-                      <View style={styles.tableHeaderRow}>
-                        <Text style={[styles.tableColHeader, styles.colSerie]}>Série</Text>
-                        <Text style={[styles.tableColHeader, styles.colWeight]}>Carga</Text>
-                        <Text style={[styles.tableColHeader, styles.colReps]}>Reps</Text>
-                        <Text style={[styles.tableColHeader, styles.colDetail]}>Detalhes</Text>
-                      </View>
+                  {/* Tabela compacta das séries */}
+                  {(() => {
+                    const visibleSets = ex.sets;
 
-                      {/* Linhas das séries */}
-                      {ex.sets.map((set, sIdx) => {
-                        const setBadgeLabel = getSetDisplayLabel(ex.sets, sIdx);
-                        const setType = set.type || (set.isWarmup ? 'warmup' : 'normal');
-                        const isCompleted = set.completedAt !== null;
-                        const isPr = (set.isPrWeight || set.isPrVolume) && setType !== 'warmup' && setType !== 'drop';
+                    if (visibleSets.length === 0) {
+                      return (
+                        <View style={styles.emptySetsNotice}>
+                          <Text variant="bodySmall" color="secondary">
+                            Nenhuma série registrada
+                          </Text>
+                        </View>
+                      );
+                    }
 
-                        return (
-                          <View
-                            key={set.id}
-                            style={[
-                              styles.setRow,
-                              !isCompleted && styles.setRowIncomplete,
-                              sIdx === ex.sets.length - 1 && styles.setRowLast,
-                            ]}
-                          >
-                            {/* 1. Badge da série */}
-                            <View style={styles.colSerie}>
-                              <View
-                                style={[
-                                  styles.setBadge,
-                                  !isCompleted
-                                    ? styles.setBadgeIncomplete
-                                    : setType === 'warmup'
-                                      ? styles.setBadgeWarmup
-                                      : setType === 'drop'
-                                        ? styles.setBadgeDrop
-                                        : setType === 'failure'
-                                          ? styles.setBadgeFailure
-                                          : styles.setBadgeNormal,
-                                ]}
-                              >
-                                <Text
+                    return (
+                      <View style={styles.setsTable}>
+                        {/* Cabeçalho tabular */}
+                        <View style={styles.tableHeaderRow}>
+                          <Text style={[styles.tableColHeader, styles.colSerie]}>Série</Text>
+                          <Text style={[styles.tableColHeader, styles.colWeight]}>Carga</Text>
+                          <Text style={[styles.tableColHeader, styles.colReps]}>Reps</Text>
+                          <Text style={[styles.tableColHeader, styles.colDetail]}>
+                            Detalhes
+                          </Text>
+                        </View>
+
+                        {/* Linhas das séries */}
+                        {visibleSets.map((set, sIdx) => {
+                          const setBadgeLabel = getSetDisplayLabel(visibleSets, sIdx);
+                          const setType = set.type || (set.isWarmup ? 'warmup' : 'normal');
+                          const isCompleted = set.completedAt !== null;
+                          const isPr =
+                            (set.isPrWeight || set.isPrVolume) &&
+                            setType !== 'warmup' &&
+                            setType !== 'drop';
+
+                          return (
+                            <View
+                              key={set.id}
+                              style={[
+                                styles.setRow,
+                                !isCompleted && styles.setRowIncomplete,
+                                sIdx === visibleSets.length - 1 && styles.setRowLast,
+                              ]}
+                            >
+                              {/* 1. Badge da série */}
+                              <View style={styles.colSerie}>
+                                <View
                                   style={[
-                                    styles.setBadgeText,
+                                    styles.setBadge,
                                     !isCompleted
-                                      ? styles.setBadgeTextIncomplete
+                                      ? styles.setBadgeIncomplete
                                       : setType === 'warmup'
-                                        ? styles.setBadgeTextWarmup
+                                        ? styles.setBadgeWarmup
                                         : setType === 'drop'
-                                          ? styles.setBadgeTextDrop
+                                          ? styles.setBadgeDrop
                                           : setType === 'failure'
-                                            ? styles.setBadgeTextFailure
-                                            : styles.setBadgeTextNormal,
+                                            ? styles.setBadgeFailure
+                                            : styles.setBadgeNormal,
                                   ]}
                                 >
-                                  {setBadgeLabel}
-                                </Text>
-                              </View>
-                            </View>
-
-                            {/* 2. Carga em Outfit tabular */}
-                            <View style={styles.colWeight}>
-                              <Text
-                                variant="numberSmall"
-                                tabular
-                                style={[styles.cellNumber, !isCompleted && styles.cellMuted]}
-                              >
-                                {formatWeight(set.weight, unit)}
-                                <Text variant="labelSmall" color="secondary">
-                                  {' '}{unit}
-                                </Text>
-                              </Text>
-                            </View>
-
-                            {/* 3. Repetições em Outfit tabular */}
-                            <View style={styles.colReps}>
-                              <Text
-                                variant="numberSmall"
-                                tabular
-                                style={[styles.cellNumber, !isCompleted && styles.cellMuted]}
-                              >
-                                {set.reps}
-                                <Text variant="labelSmall" color="secondary">
-                                  {' '}reps
-                                </Text>
-                              </Text>
-                            </View>
-
-                            {/* 4. Detalhes (PR sagrado em âmbar, RPE ou Tipo) */}
-                            <View style={styles.colDetail}>
-                              {!isCompleted ? (
-                                <Text variant="labelSmall" style={styles.incompleteTagText}>
-                                  Não concluída
-                                </Text>
-                              ) : isPr ? (
-                                <View style={styles.prPill}>
-                                  <Trophy size={11} color={colors.pr} strokeWidth={2.4} />
-                                  <Text variant="labelSmall" tabular style={styles.prPillText}>
-                                    {set.isPrWeight ? 'PR carga' : 'PR volume'}
+                                  <Text
+                                    style={[
+                                      styles.setBadgeText,
+                                      !isCompleted
+                                        ? styles.setBadgeTextIncomplete
+                                        : setType === 'warmup'
+                                          ? styles.setBadgeTextWarmup
+                                          : setType === 'drop'
+                                            ? styles.setBadgeTextDrop
+                                            : setType === 'failure'
+                                              ? styles.setBadgeTextFailure
+                                              : styles.setBadgeTextNormal,
+                                    ]}
+                                  >
+                                    {setBadgeLabel}
                                   </Text>
                                 </View>
-                              ) : set.rpe !== null ? (
-                                <Text variant="labelSmall" tabular color="secondary">
-                                  RPE {formatDecimalBR(set.rpe)}
+                              </View>
+
+                              {/* 2. Carga */}
+                              <View style={styles.colWeight}>
+                                <Text
+                                  variant="numberSmall"
+                                  tabular
+                                  style={[styles.cellNumber, !isCompleted && styles.cellMuted]}
+                                >
+                                  {formatWeight(set.weight, unit)}
+                                  <Text variant="labelSmall" color="secondary">
+                                    {' '}{unit}
+                                  </Text>
                                 </Text>
-                              ) : setType === 'drop' ? (
-                                <Text variant="labelSmall" style={styles.dropTagText}>
-                                  Drop set
+                              </View>
+
+                              {/* 3. Repetições */}
+                              <View style={styles.colReps}>
+                                <Text
+                                  variant="numberSmall"
+                                  tabular
+                                  style={[styles.cellNumber, !isCompleted && styles.cellMuted]}
+                                >
+                                  {set.reps}
+                                  <Text variant="labelSmall" color="secondary">
+                                    {' '}reps
+                                  </Text>
                                 </Text>
-                              ) : (
-                                <Text variant="bodySmall" color="muted">
-                                  —
-                                </Text>
-                              )}
+                              </View>
+
+                              {/* 4. Detalhes */}
+                              <View style={styles.colDetail}>
+                                {!isCompleted ? (
+                                  <Text variant="labelSmall" style={styles.incompleteTagText}>
+                                    Não concluída
+                                  </Text>
+                                ) : isPr ? (
+                                  <View style={styles.prPill}>
+                                    <Trophy size={11} color={colors.pr} strokeWidth={2.4} />
+                                    <Text variant="labelSmall" tabular style={styles.prPillText}>
+                                      {set.isPrWeight ? 'PR carga' : 'PR volume'}
+                                    </Text>
+                                  </View>
+                                ) : set.rpe !== null ? (
+                                  <Text variant="labelSmall" tabular color="secondary">
+                                    RPE {formatDecimalBR(set.rpe)}
+                                  </Text>
+                                ) : setType === 'drop' ? (
+                                  <Text variant="labelSmall" style={styles.dropTagText}>
+                                    Drop set
+                                  </Text>
+                                ) : (
+                                  <Text variant="bodySmall" color="muted">
+                                    —
+                                  </Text>
+                                )}
+                              </View>
                             </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : (
-                    /* Texto discreto quando o exercício não possui séries registradas */
-                    <View style={styles.emptySetsNotice}>
-                      <Text variant="bodySmall" color="secondary">
-                        Nenhuma série registrada
-                      </Text>
-                    </View>
-                  )}
+                          );
+                        })}
+                      </View>
+                    );
+                  })()}
                 </Card>
               ))}
             </View>
           </>
         )}
       </ScrollView>
+
+      {/* MENU DISCRETO DA SESSÃO */}
+      <BottomSheet
+        visible={menuVisible}
+        onClose={() => setMenuVisible(false)}
+        title="Opções da sessão"
+      >
+        <View style={styles.sheetMenuList}>
+          <Pressable
+            onPress={() => {
+              if (!session) return;
+              triggerHaptic('light');
+              setMenuVisible(false);
+              navigation.navigate('EditSession', { sessionId: session.id });
+            }}
+            style={({ pressed }) => [
+              styles.sheetMenuItem,
+              pressed && styles.sheetMenuItemPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Editar sessão"
+          >
+            <View style={styles.sheetMenuIconWrap}>
+              <Pencil size={18} color={colors.onSurface} strokeWidth={2} />
+            </View>
+            <View style={styles.sheetMenuTextCol}>
+              <Text variant="bodyMedium" style={styles.sheetMenuTitle}>
+                Editar sessão
+              </Text>
+              <Text variant="bodySmall" color="secondary">
+                Corrigir duração, nota, cargas ou repetições
+              </Text>
+            </View>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              setMenuVisible(false);
+              setDeleteModalVisible(true);
+            }}
+            style={({ pressed }) => [
+              styles.sheetMenuItem,
+              styles.sheetMenuItemDanger,
+              pressed && styles.sheetMenuItemPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Excluir sessão"
+          >
+            <View style={[styles.sheetMenuIconWrap, styles.sheetMenuIconDanger]}>
+              <Trash2 size={18} color={colors.error} strokeWidth={2} />
+            </View>
+            <View style={styles.sheetMenuTextCol}>
+              <Text variant="bodyMedium" style={styles.sheetMenuTitleDanger}>
+                Excluir sessão
+              </Text>
+              <Text variant="bodySmall" color="secondary">
+                Remover permanentemente do histórico e recalcular recordes
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+      </BottomSheet>
+
+      {/* CONFIRMAÇÃO DE EXCLUSÃO */}
+      <ConfirmModal
+        visible={deleteModalVisible}
+        title="Excluir sessão?"
+        description="Esta ação não pode ser desfeita e atualizará seus gráficos e recordes."
+        confirmLabel="Excluir sessão"
+        cancelLabel="Cancelar"
+        isDanger
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          triggerHaptic('light');
+          setDeleteModalVisible(false);
+        }}
+      />
+
+      <Toast
+        visible={toastVisible}
+        message={toastMessage}
+        type="success"
+        onDismiss={() => setToastVisible(false)}
+      />
     </SafeAreaView>
   );
 };
@@ -949,6 +1093,15 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
+  colDetailEdit: {
+    width: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colDetailEditHeader: {
+    width: 44,
+    textAlign: 'center',
+  },
   cellNumber: {
     color: colors.onSurface,
   },
@@ -1072,7 +1225,161 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   buttonPressed: {
     opacity: 0.88,
-    transform: [{ scale: 0.995 }],
+    transform: [{ scale: 0.97 }],
+  },
+  flexOne: {
+    flex: 1,
+  },
+  editErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: withAlpha(colors.error, 0.4),
+    backgroundColor: withAlpha(colors.error, 0.1),
+  },
+  editErrorText: {
+    flex: 1,
+    color: colors.error,
+    fontSize: 13,
+  },
+  editMetaCard: {
+    padding: 14,
+    gap: 14,
+  },
+  editFieldGroup: {
+    gap: 8,
+  },
+  durationStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  durationStepBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  durationInputBox: {
+    flex: 1,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.surfaceContainerLow,
+    borderRadius: radii.input,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    paddingHorizontal: 12,
+  },
+  durationInput: {
+    minWidth: 48,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+    fontSize: 18,
+    fontFamily: fontFamilies.outfitBold,
+    fontVariant: ['tabular-nums'],
+    color: colors.onSurface,
+    paddingVertical: 0,
+  },
+  noteTextArea: {
+    minHeight: 72,
+    textAlignVertical: 'top',
+  },
+  setInlineInput: {
+    width: '90%',
+    height: 40,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    paddingHorizontal: 8,
+    paddingVertical: 0,
+    fontSize: 15,
+    lineHeight: 20,
+    fontFamily: fontFamilies.outfitBold,
+    fontVariant: ['tabular-nums'],
+    color: colors.onSurface,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  removeSetBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.pill,
+    backgroundColor: withAlpha(colors.error, 0.12),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.outlineVariant,
+    backgroundColor: colors.background,
+  },
+  editFooterBtn: {
+    flex: 1,
+  },
+  editFooterBtnPrimary: {
+    flex: 1.4,
+  },
+  sheetMenuList: {
+    gap: 10,
+    paddingBottom: 8,
+  },
+  sheetMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: radii.card,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+  },
+  sheetMenuItemDanger: {
+    borderColor: withAlpha(colors.error, 0.25),
+    backgroundColor: withAlpha(colors.error, 0.06),
+  },
+  sheetMenuItemPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.98 }],
+  },
+  sheetMenuIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.surfaceContainerHighest,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetMenuIconDanger: {
+    backgroundColor: withAlpha(colors.error, 0.14),
+  },
+  sheetMenuTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  sheetMenuTitle: {
+    fontFamily: fontFamilies.outfitSemiBold,
+    color: colors.onSurface,
+  },
+  sheetMenuTitleDanger: {
+    fontFamily: fontFamilies.outfitSemiBold,
+    color: colors.error,
   },
   sessionNoteCard: {
     padding: 14,

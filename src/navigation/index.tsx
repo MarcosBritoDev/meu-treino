@@ -17,6 +17,7 @@ import { EditWorkoutScreen } from '../screens/EditWorkoutScreen';
 import { AddExercisesScreen } from '../screens/AddExercisesScreen';
 import { ActiveSessionScreen } from '../screens/ActiveSessionScreen';
 import { SessionDetailScreen } from '../screens/SessionDetailScreen';
+import { EditSessionScreen } from '../screens/EditSessionScreen';
 import { WorkoutSummaryScreen } from '../screens/WorkoutSummaryScreen';
 import { ImportWorkoutScreen } from '../ui/transfer/ImportWorkoutScreen';
 import { useTheme } from '../theme/ThemeContext';
@@ -136,6 +137,13 @@ export function AppNavigator() {
       <Stack.Screen
         name="SessionDetail"
         component={SessionDetailScreen}
+        options={{
+          presentation: 'card',
+        }}
+      />
+      <Stack.Screen
+        name="EditSession"
+        component={EditSessionScreen}
         options={{
           presentation: 'card',
         }}

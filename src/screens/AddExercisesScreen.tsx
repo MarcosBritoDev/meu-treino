@@ -65,6 +65,8 @@ export const AddExercisesScreen: React.FC = () => {
   const sessionId = route.params?.sessionId;
   const fromScreen = route.params?.fromScreen;
   const replaceTargetWorkoutExerciseId = route.params?.replaceTargetWorkoutExerciseId;
+  const replaceTargetSessionExerciseId = route.params?.replaceTargetSessionExerciseId;
+  const isReplaceMode = Boolean(replaceTargetWorkoutExerciseId || replaceTargetSessionExerciseId);
   const existingExerciseIds = useMemo(
     () => new Set(route.params?.existingExerciseIds || []),
     [route.params?.existingExerciseIds]
@@ -250,7 +252,7 @@ export const AddExercisesScreen: React.FC = () => {
     }
 
     triggerHaptic('selection');
-    if (replaceTargetWorkoutExerciseId) {
+    if (isReplaceMode) {
       setSelectedIds([exerciseId]);
       return;
     }
@@ -293,6 +295,25 @@ export const AddExercisesScreen: React.FC = () => {
         equipment: e.equipment,
         defaultRestS: e.defaultRestS,
       }));
+
+    if (fromScreen === 'EditSession' && sessionId) {
+      if (replaceTargetSessionExerciseId && selectedObjects.length > 0) {
+        navigation.navigate('EditSession', {
+          sessionId,
+          replacedExercise: {
+            targetSessionExerciseId: replaceTargetSessionExerciseId,
+            newExercise: selectedObjects[0],
+          },
+        });
+        return;
+      }
+
+      navigation.navigate('EditSession', {
+        sessionId,
+        addedExercises: selectedObjects,
+      });
+      return;
+    }
 
     if (sessionId || fromScreen === 'ActiveSession') {
       const activeSessionId = sessionId!;
@@ -370,7 +391,7 @@ export const AddExercisesScreen: React.FC = () => {
         </Pressable>
 
         <Text variant="headline" style={styles.headerTitle}>
-          {replaceTargetWorkoutExerciseId ? 'Substituir exercício' : 'Adicionar exercícios'}
+          {isReplaceMode ? 'Substituir exercício' : 'Adicionar exercícios'}
         </Text>
 
         <Pressable
@@ -736,7 +757,7 @@ export const AddExercisesScreen: React.FC = () => {
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={
-                replaceTargetWorkoutExerciseId
+                isReplaceMode
                   ? 'Substituir exercício selecionado'
                   : `Adicionar ${selectedCount} ${selectedCount === 1 ? 'exercício' : 'exercícios'} ao treino`
               }
@@ -747,7 +768,7 @@ export const AddExercisesScreen: React.FC = () => {
             >
               <Plus size={18} color={colors.onPrimary} strokeWidth={2.4} />
               <Text variant="bodyLarge" style={styles.confirmAddButtonText}>
-                {replaceTargetWorkoutExerciseId
+                {isReplaceMode
                   ? 'Substituir exercício'
                   : `Adicionar (${selectedCount})`}
               </Text>

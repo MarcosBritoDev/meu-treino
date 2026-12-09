@@ -40,11 +40,32 @@ export type RootStackParamList = {
     workoutId?: string;
     sessionId?: string;
     existingExerciseIds: string[];
-    fromScreen?: 'EditWorkout' | 'ActiveSession';
+    fromScreen?: 'EditWorkout' | 'ActiveSession' | 'EditSession';
     replaceTargetWorkoutExerciseId?: string;
+    replaceTargetSessionExerciseId?: string;
   } | undefined;
   ActiveSession: { sessionId: string; workoutId?: string } | undefined;
   SessionDetail: { sessionId: string };
+  EditSession: {
+    sessionId: string;
+    addedExercises?: {
+      exerciseId: string;
+      name: string;
+      muscleGroup: string;
+      equipment: string;
+      defaultRestS: number;
+    }[];
+    replacedExercise?: {
+      targetSessionExerciseId: string;
+      newExercise: {
+        exerciseId: string;
+        name: string;
+        muscleGroup: string;
+        equipment: string;
+        defaultRestS: number;
+      };
+    };
+  };
   WorkoutSummary: { sessionId: string };
   ImportWorkout: undefined;
 };
