@@ -665,12 +665,12 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: withAlpha(colors.primary, 0.16),
     },
     periodSegmentText: {
-      fontFamily: fontFamilies.medium,
+      fontFamily: fontFamilies.dmSansMedium,
       fontSize: 12,
     },
     periodTextActive: {
       color: colors.primaryText,
-      fontFamily: fontFamilies.semiBold,
+      fontFamily: fontFamilies.outfitSemiBold,
     },
     periodTextInactive: {
       color: colors.onSurfaceVariant,
@@ -713,14 +713,14 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: withAlpha(colors.primary, 0.45),
     },
     filterPillText: {
-      fontFamily: fontFamilies.medium,
+      fontFamily: fontFamilies.dmSansMedium,
       fontSize: 12.5,
       color: colors.onSurfaceVariant,
       flexShrink: 1,
     },
     filterPillTextActive: {
       color: colors.primaryText,
-      fontFamily: fontFamilies.semiBold,
+      fontFamily: fontFamilies.outfitSemiBold,
     },
     clearFiltersBtn: {
       width: 30,
@@ -765,6 +765,6 @@ const createStyles = (colors: ThemeColors) =>
       gap: 2,
     },
     sheetOptionTitle: {
-      fontFamily: fontFamilies.medium,
+      fontFamily: fontFamilies.dmSansMedium,
     },
   });

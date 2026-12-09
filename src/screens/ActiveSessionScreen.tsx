@@ -5198,7 +5198,7 @@ const makeStyles = (colors: ThemeColors) => {
 
   /* SET ACTION MODAL */
   modalBackdropOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: colors.overlay,
   },
   menuOverlay: {

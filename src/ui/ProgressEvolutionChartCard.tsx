@@ -504,7 +504,6 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
               <Button
                 title={`Iniciar ${selectedWorkoutName}`}
                 variant="primary"
-                size="sm"
                 icon={<Play size={14} color={colors.onPrimary} strokeWidth={2.2} />}
                 onPress={() => onStartWorkout(selectedWorkoutId, selectedWorkoutName)}
               />
@@ -513,7 +512,6 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
               <Button
                 title="Voltar para Todos"
                 variant="secondary"
-                size="sm"
                 icon={<RotateCcw size={14} color={colors.onSurface} strokeWidth={2} />}
                 onPress={() => {
                   triggerHaptic('light');
@@ -686,7 +684,7 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
                           cx={c.x}
                           cy={c.y}
                           r={isActive ? 5.5 : 3.5}
-                          fill={isActive ? colors.primary : colors.surface}
+                          fill={isActive ? colors.primary : colors.surfaceContainer}
                           stroke={colors.primary}
                           strokeWidth={isActive ? 2.5 : 2}
                         />
@@ -795,11 +793,11 @@ const createStyles = (colors: ThemeColors) =>
     },
     metricToggleText: {
       color: colors.onSurfaceVariant,
-      fontFamily: fontFamilies.medium,
+      fontFamily: fontFamilies.dmSansMedium,
     },
     metricToggleTextActive: {
       color: colors.onPrimary,
-      fontFamily: fontFamilies.semiBold,
+      fontFamily: fontFamilies.outfitSemiBold,
     },
     formulaRow: {
       flexDirection: 'row',
@@ -843,7 +841,7 @@ const createStyles = (colors: ThemeColors) =>
       gap: 2,
     },
     readoutValue: {
-      fontFamily: fontFamilies.bold,
+      fontFamily: fontFamilies.outfitBold,
       color: colors.onSurface,
     },
     clearScrubBtn: {
@@ -867,7 +865,7 @@ const createStyles = (colors: ThemeColors) =>
       gap: spacing.xs,
     },
     emptyTitle: {
-      fontFamily: fontFamilies.semiBold,
+      fontFamily: fontFamilies.outfitSemiBold,
       textAlign: 'center',
     },
     emptySubtitle: {

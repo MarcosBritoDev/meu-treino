@@ -1256,7 +1256,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       ? Math.max(minSheetFloor, Math.min(defaultMaxSheetHeight, Math.round(maxHeightOverride)))
       : defaultMaxSheetHeight;
 
-  const horizontalBlocksScrollRef = useRef<ScrollView>(null);
+  const horizontalBlocksScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const horizontalViewportWidthRef = useRef<number>(0);
 
   const scrollHorizontalBlocksToCurrent = useCallback(
@@ -2743,7 +2743,7 @@ const makeStyles = (colors: ThemeColors) =>
     justifyContent: 'flex-end',
   },
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: colors.overlay,
   },
   sheetContainer: {
@@ -3466,7 +3466,7 @@ const makeStyles = (colors: ThemeColors) =>
 
   // Overlay Tela Cheia (sem <Modal>)
   fullScreenContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: colors.surfaceDim,
     paddingHorizontal: 20,
     justifyContent: 'space-between',
@@ -3677,7 +3677,7 @@ const makeStyles = (colors: ThemeColors) =>
 
   // Editor Inline/Overlay dentro do sheetLayer (sem <Modal>, sem corte em 40%)
   inlineEditorOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: colors.overlay,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3685,7 +3685,7 @@ const makeStyles = (colors: ThemeColors) =>
     zIndex: 50,
   },
   confirmDialogOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: colors.overlay,
     alignItems: 'center',
     justifyContent: 'center',
