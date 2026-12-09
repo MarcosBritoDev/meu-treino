@@ -90,6 +90,7 @@ import {
   normalizeEquipmentName,
 } from '../domain/exerciseCatalog';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { calcEstimated1RM, type OneRMFormula } from '../domain/progressMath';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
   EXERCISE_DETAIL_FIXTURES,
@@ -157,6 +158,9 @@ export const ExerciseDetailScreen: React.FC = () => {
   const styles = useThemedStyles(createStyles);
 
   const unit = useSettingsStore((state) => state.unit);
+  const oneRmFormula = useSettingsStore((state) => state.oneRmFormula);
+  const setOneRmFormula = useSettingsStore((state) => state.setOneRmFormula);
+  const oneRmMaxReps = useSettingsStore((state) => state.oneRmMaxReps);
 
   // Estados locais
   const [devFixtureMode, setDevFixtureMode] = useState<ExerciseDetailFixtureMode>('live');
@@ -168,6 +172,7 @@ export const ExerciseDetailScreen: React.FC = () => {
   const [dbExercise, setDbExercise] = useState<ExerciseItemData | null>(null);
   const exercise = activeFixture ? activeFixture.exercise : dbExercise;
   const [period, setPeriod] = useState<EvolutionPeriodFilter>('4 sem');
+  const [chartMetric, setChartMetric] = useState<'weight' | 'e1rm'>('weight');
   const [datePickerVisible, setDatePickerVisible] = useState(false);
   const isCustomPeriod = typeof period === 'object' && period.type === 'custom';
   const [menuVisible, setMenuVisible] = useState(false);
@@ -226,6 +231,47 @@ export const ExerciseDetailScreen: React.FC = () => {
   const evolutionStats = useMemo(() => {
     return filterEvolutionByPeriod(rawEvolutionPoints, period);
   }, [rawEvolutionPoints, period]);
+
+  const getEvolutionPointValueKg = useCallback(
+    (pt: {
+      weight: number;
+      epley1rmKg?: number;
+      brzycki1rmKg?: number;
+      bestSetWeightKg?: number;
+      bestSetReps?: number;
+    }): number => {
+      if (chartMetric === 'weight') {
+        return Number.isFinite(pt.weight) ? pt.weight : 0;
+      }
+      if (oneRmFormula === 'brzycki') {
+        if (typeof pt.brzycki1rmKg === 'number' && pt.brzycki1rmKg > 0) return pt.brzycki1rmKg;
+        if (pt.bestSetWeightKg && pt.bestSetReps) {
+          return calcEstimated1RM(pt.bestSetWeightKg, pt.bestSetReps, 'brzycki', null, oneRmMaxReps);
+        }
+        return Number.isFinite(pt.weight) ? pt.weight : 0;
+      }
+      if (typeof pt.epley1rmKg === 'number' && pt.epley1rmKg > 0) return pt.epley1rmKg;
+      if (pt.bestSetWeightKg && pt.bestSetReps) {
+        return calcEstimated1RM(pt.bestSetWeightKg, pt.bestSetReps, 'epley', null, oneRmMaxReps);
+      }
+      return Number.isFinite(pt.weight) ? pt.weight : 0;
+    },
+    [chartMetric, oneRmFormula, oneRmMaxReps]
+  );
+
+  const activeCycleChangePercent = useMemo(() => {
+    const pts = evolutionStats.points;
+    if (pts.length < 2) return 0;
+    const first = getEvolutionPointValueKg(pts[0]);
+    const last = getEvolutionPointValueKg(pts[pts.length - 1]);
+    if (first <= 0) return 0;
+    return Math.round(((last - first) / first) * 1000) / 10;
+  }, [evolutionStats.points, getEvolutionPointValueKg]);
+
+  const activePeakValueKg = useMemo(() => {
+    if (evolutionStats.points.length === 0) return 0;
+    return Math.max(...evolutionStats.points.map((p) => getEvolutionPointValueKg(p)));
+  }, [evolutionStats.points, getEvolutionPointValueKg]);
 
   pointCountRef.current = evolutionStats.points.length;
 
@@ -453,7 +499,7 @@ export const ExerciseDetailScreen: React.FC = () => {
     const hasEnoughPoints = points.length >= 2;
 
     const weights = hasEnoughPoints
-      ? points.map((p) => (Number.isFinite(p.weight) ? p.weight : 0))
+      ? points.map((p) => getEvolutionPointValueKg(p))
       : [0];
     const minW = Math.min(...weights);
     const maxW = Math.max(...weights);
@@ -473,11 +519,18 @@ export const ExerciseDetailScreen: React.FC = () => {
 
     const coords = hasEnoughPoints
       ? points.map((p, idx) => {
-          const safeWeight = Number.isFinite(p.weight) ? p.weight : 0;
+          const safeWeight = getEvolutionPointValueKg(p);
           const x = startX + (idx / (points.length - 1)) * chartWidth;
           const normalizedY = (safeWeight - yMin) / yRange;
           const y = bottomY - normalizedY * chartHeight;
-          return { x, y, weight: safeWeight, date: p.date };
+          return {
+            x,
+            y,
+            weight: safeWeight,
+            date: p.date,
+            bestSetWeightKg: p.bestSetWeightKg,
+            bestSetReps: p.bestSetReps,
+          };
         })
       : [];
 
@@ -519,14 +572,19 @@ export const ExerciseDetailScreen: React.FC = () => {
                   <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
                     {formatarPeso(activePoint.weight, unit)}
                   </Text>
+                  {chartMetric === 'e1rm' && activePoint.bestSetWeightKg && activePoint.bestSetReps ? (
+                    <Text variant="labelSmall" color="secondary" tabular numberOfLines={1}>
+                      {`(${formatarPeso(activePoint.bestSetWeightKg, unit)} × ${activePoint.bestSetReps})`}
+                    </Text>
+                  ) : null}
                 </>
               ) : (
                 <>
                   <Text variant="labelSmall" color="secondary">
-                    Pico atual:
+                    {chartMetric === 'e1rm' ? 'Pico 1RM:' : 'Pico atual:'}
                   </Text>
                   <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
-                    {points.length > 0 ? formatarPeso(evolutionStats.peakWeight, unit) : '—'}
+                    {points.length > 0 ? formatarPeso(activePeakValueKg, unit) : '—'}
                   </Text>
                 </>
               )}
@@ -594,6 +652,84 @@ export const ExerciseDetailScreen: React.FC = () => {
                     strokeWidth={2}
                   />
                 </Pressable>
+              </View>
+            )}
+          </View>
+
+          {/* Alternador Carga | 1RM e fórmula Epley | Brzycki */}
+          <View style={styles.metricControlsRow}>
+            <View style={styles.metricPillGroup} accessibilityRole="tablist">
+              {([
+                { key: 'weight', label: 'Carga' },
+                { key: 'e1rm', label: '1RM est.' },
+              ] as const).map((item) => {
+                const isActive = chartMetric === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => {
+                      if (chartMetric !== item.key) {
+                        triggerHaptic('selection');
+                        setChartMetric(item.key);
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.metricPillBtn,
+                      isActive && styles.metricPillBtnActive,
+                      pressed && styles.periodChipPressed,
+                    ]}
+                    accessible={true}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isActive }}
+                  >
+                    <Text
+                      variant="labelSmall"
+                      style={[
+                        styles.metricPillText,
+                        isActive && styles.metricPillTextActive,
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {chartMetric === 'e1rm' && (
+              <View style={styles.metricPillGroup} accessibilityRole="tablist">
+                {(['epley', 'brzycki'] as OneRMFormula[]).map((f) => {
+                  const isActive = oneRmFormula === f;
+                  return (
+                    <Pressable
+                      key={f}
+                      onPress={() => {
+                        if (oneRmFormula !== f) {
+                          triggerHaptic('selection');
+                          setOneRmFormula(f);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.metricPillBtn,
+                        isActive && styles.metricPillBtnActive,
+                        pressed && styles.periodChipPressed,
+                      ]}
+                      accessible={true}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: isActive }}
+                    >
+                      <Text
+                        variant="labelSmall"
+                        style={[
+                          styles.metricPillText,
+                          isActive && styles.metricPillTextActive,
+                        ]}
+                      >
+                        {f === 'epley' ? 'Epley' : 'Brzycki'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             )}
           </View>
@@ -1131,7 +1267,7 @@ export const ExerciseDetailScreen: React.FC = () => {
               <View style={styles.sectionTitleLeft}>
                 <TrendingUp size={20} color={colors.primaryText} strokeWidth={1.75} />
                 <Text variant="bodyLarge" style={styles.sectionTitle}>
-                  Evolução de carga
+                  {chartMetric === 'e1rm' ? 'Evolução de 1RM' : 'Evolução de carga'}
                 </Text>
               </View>
 
@@ -1140,8 +1276,8 @@ export const ExerciseDetailScreen: React.FC = () => {
                 <View style={styles.cycleBadge}>
                   <TrendingUp size={12} color={colors.onPrimary} strokeWidth={2} />
                   <Text variant="labelSmall" style={styles.cycleBadgeText}>
-                    {`${evolutionStats.cycleChangePercent >= 0 ? '+' : ''}${ptBrPercentFormatter.format(
-                      evolutionStats.cycleChangePercent
+                    {`${activeCycleChangePercent >= 0 ? '+' : ''}${ptBrPercentFormatter.format(
+                      activeCycleChangePercent
                     )}% no ciclo`}
                   </Text>
                 </View>
@@ -1818,6 +1954,43 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '700',
     color: colors.onSurface,
+  },
+  metricControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    flexWrap: 'wrap',
+  },
+  metricPillGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceContainerHigh,
+    borderRadius: radii.pill,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+  },
+  metricPillBtn: {
+    paddingHorizontal: 10,
+    minHeight: 32,
+    borderRadius: radii.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metricPillBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  metricPillText: {
+    color: colors.onSurfaceVariant,
+    fontSize: 12,
+    fontFamily: fontFamilies.dmSansMedium,
+    fontWeight: '500',
+  },
+  metricPillTextActive: {
+    color: colors.onPrimary,
+    fontFamily: fontFamilies.dmSansMedium,
+    fontWeight: '700',
   },
   periodChipsRow: {
     flexDirection: 'row',

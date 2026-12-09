@@ -64,7 +64,11 @@ import {
   updateWeeklyGoal,
 } from '../db/progress';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
-import { formatMuscleSeriesCount } from '../domain/progressMath';
+import {
+  calcWeeklyAverageSets,
+  formatMuscleSeriesCount,
+  shouldShowVolumeDelta,
+} from '../domain/progressMath';
 import { normalizeMuscleName } from '../domain/exerciseCatalog';
 import {
   BreakUIToggle,
@@ -188,7 +192,7 @@ export const ProgressScreen: React.FC = () => {
       ? 'treinos'
       : 'resumo'
   );
-  const [period, setPeriod] = useState<PeriodFilter>('7d');
+  const [period, setPeriod] = useState<PeriodFilter>('30d');
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
     route.params?.groupId ?? null
   );
@@ -423,18 +427,44 @@ export const ProgressScreen: React.FC = () => {
     return data.weeklyBars.filter((b) => b.hasWorkout).length;
   }, [data]);
 
+  // Número de dias do período ativo e distribuição semanal de séries por músculo
+  const periodDays = useMemo(() => {
+    const MS_DAY = 24 * 60 * 60 * 1000;
+    if (isCustomDateRange(period)) {
+      return Math.max(1, Math.round((period.endTs - period.startTs) / MS_DAY));
+    }
+    if (period === '7d') return 7;
+    if (period === '30d') return 30;
+    if (period === '90d') return 90;
+    if (!data || data.sessions.length === 0) return 7;
+    const validTs = data.sessions
+      .map((s) => (isValidTimestamp(s.endedAt) ? s.endedAt : s.startedAt))
+      .filter((ts) => isValidTimestamp(ts));
+    if (validTs.length === 0) return 7;
+    const earliest = Math.min(...validTs);
+    return Math.max(7, Math.round((Date.now() - earliest) / MS_DAY));
+  }, [period, data]);
+
+  const isWeeklyMuscleAverage = periodDays > 7;
+
+  const displayedMuscleDistribution = useMemo(() => {
+    if (!data) return [];
+    return isWeeklyMuscleAverage
+      ? calcWeeklyAverageSets(data.muscleDistribution, periodDays)
+      : data.muscleDistribution;
+  }, [data, isWeeklyMuscleAverage, periodDays]);
+
   // Músculo com maior número de séries para cálculo proporcional da barra
   const maxMuscleSets = useMemo(() => {
-    if (!data || data.muscleDistribution.length === 0) return 1;
-    return data.muscleDistribution[0].sets || 1;
-  }, [data]);
+    if (displayedMuscleDistribution.length === 0) return 1;
+    return displayedMuscleDistribution[0].sets || 1;
+  }, [displayedMuscleDistribution]);
 
   // Músculos visíveis: 4 primeiros para aproximar evolução de força da primeira rolagem
   const visibleMuscles = useMemo(() => {
-    if (!data) return [];
-    if (showAllMuscles) return data.muscleDistribution;
-    return data.muscleDistribution.slice(0, 4);
-  }, [data, showAllMuscles]);
+    if (showAllMuscles) return displayedMuscleDistribution;
+    return displayedMuscleDistribution.slice(0, 4);
+  }, [displayedMuscleDistribution, showAllMuscles]);
 
   // Exercícios filtrados pelo cross-filter de músculo (quando ativo)
   const filteredStrengthProgression = useMemo(() => {
@@ -920,16 +950,102 @@ export const ProgressScreen: React.FC = () => {
               ABA 1: RESUMO
              ======================================================== */}
           {selectedTab === 'resumo' && data && (
-            <ScrollView
-              style={styles.flexContainer}
-              contentContainerStyle={[
-                styles.scrollContent,
-                { paddingBottom: bottomContentPadding },
-              ]}
-              showsVerticalScrollIndicator={false}
-              refreshControl={refreshControlElement}
-            >
-              <View style={styles.tabContent}>
+            <View style={styles.flexContainer}>
+              {/* Seletor de período compacto fixo (sticky) no topo da aba Resumo */}
+              <View style={styles.stickyPeriodBar}>
+                <View style={styles.periodSegmentedTrack}>
+                  {(['7d', '30d', '90d', 'tudo'] as const).map((p) => {
+                    const isSelected = !isCustomRange && period === p;
+                    const label = p === '7d' ? '7d' : p === '30d' ? '30d' : p === '90d' ? '90d' : 'Tudo';
+                    return (
+                      <Pressable
+                        key={p}
+                        onPress={() => handleQuickPeriodChange(p)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected }}
+                        accessibilityLabel={`Filtrar por ${
+                          p === 'tudo' ? 'todo o período' : `${p.replace('d', '')} dias`
+                        }`}
+                        style={({ pressed }) => [
+                          styles.periodSegmentBtn,
+                          isSelected && styles.periodSegmentBtnActive,
+                          pressed && styles.periodChipPressed,
+                        ]}
+                      >
+                        <Text
+                          variant="labelSmall"
+                          numberOfLines={1}
+                          style={[
+                            styles.periodSegmentText,
+                            isSelected ? styles.periodTextActive : styles.periodTextInactive,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {isCustomRange && customRangeLabel ? (
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('light');
+                      setIsDateRangeSheetOpen(true);
+                    }}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Período personalizado: ${customRangeLabel}. Toque para alterar.`}
+                    style={({ pressed }) => [
+                      styles.customRangeLabelChip,
+                      pressed && styles.periodChipPressed,
+                    ]}
+                  >
+                    <Text
+                      variant="labelSmall"
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={styles.customRangeLabelText}
+                    >
+                      {customRangeLabel}
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    setIsDateRangeSheetOpen(true);
+                  }}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isCustomRange }}
+                  accessibilityLabel="Escolher intervalo personalizado"
+                  style={({ pressed }) => [
+                    styles.calendarIconButton,
+                    isCustomRange && styles.calendarIconButtonActive,
+                    pressed && styles.periodChipPressed,
+                  ]}
+                >
+                  <Calendar
+                    size={18}
+                    color={isCustomRange ? colors.primaryText : colors.onSurfaceVariant}
+                    strokeWidth={1.85}
+                  />
+                </Pressable>
+              </View>
+
+              <ScrollView
+                style={styles.flexContainer}
+                contentContainerStyle={[
+                  styles.scrollContent,
+                  { paddingBottom: bottomContentPadding },
+                ]}
+                showsVerticalScrollIndicator={false}
+                refreshControl={refreshControlElement}
+              >
+                <View style={styles.tabContent}>
                 {/* 1.1 CARD SUPERIOR FIXO: Atividade na semana (Seg a Dom · Informativo/Visual) */}
                 <Card variant="surface" style={styles.chartCard}>
                   <View style={styles.chartHeader}>
@@ -1036,128 +1152,29 @@ export const ProgressScreen: React.FC = () => {
                   }
                 />
 
-                {/* 1.2 DIVISOR DE CONTEXTO: Cabeçalho discreto para Resumo por período */}
-                <View style={styles.periodSectionHeader}>
-                  <Text variant="labelSmall" color="secondary" style={styles.periodSectionTitle}>
-                    Resumo por período
-                  </Text>
-                </View>
-
-                {/* 1.3 NOVA BARRA DE FILTRO: Atalhos rápidos 7d, 30d, 90d, Tudo + Botão Datas */}
-                <View style={styles.periodRowWrapper}>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.periodRowContent}
-                  >
-                    {(['7d', '30d', '90d', 'tudo'] as const).map((p) => {
-                      const isSelected = !isCustomRange && period === p;
-                      const label = p === '7d' ? '7d' : p === '30d' ? '30d' : p === '90d' ? '90d' : 'Tudo';
-                      return (
-                        <Pressable
-                          key={p}
-                          onPress={() => handleQuickPeriodChange(p)}
-                          accessible={true}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: isSelected }}
-                          accessibilityLabel={`Filtrar por ${p === 'tudo' ? 'todo o período' : `${p.replace('d', '')} dias`}`}
-                          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                          style={[
-                            styles.periodButton,
-                            isSelected ? styles.periodButtonActive : styles.periodButtonInactive,
-                          ]}
-                        >
-                          <Text
-                            variant="bodySmall"
-                            style={[
-                              styles.periodButtonText,
-                              isSelected ? styles.periodTextActive : styles.periodTextInactive,
-                            ]}
-                          >
-                            {label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-
-                    {/* Botão de data personalizada (ícone Calendar + "Datas" ou intervalo compacto) */}
-                    <Pressable
-                      onPress={() => {
-                        triggerHaptic('light');
-                        setIsDateRangeSheetOpen(true);
-                      }}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: isCustomRange }}
-                      accessibilityLabel={
-                        isCustomRange
-                          ? `Período personalizado: ${customRangeLabel}. Toque para alterar.`
-                          : 'Selecionar período personalizado por data'
-                      }
-                      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                      style={[
-                        styles.periodButton,
-                        styles.customDateButton,
-                        isCustomRange ? styles.periodButtonActive : styles.periodButtonInactive,
-                      ]}
-                    >
-                      <Calendar
-                        size={14}
-                        color={isCustomRange ? colors.primaryText : colors.onSurfaceVariant}
-                        strokeWidth={1.75}
-                      />
-                      <Text
-                        variant="bodySmall"
-                        numberOfLines={1}
-                        style={[
-                          styles.periodButtonText,
-                          isCustomRange ? styles.periodTextActive : styles.periodTextInactive,
-                        ]}
-                      >
-                        {isCustomRange ? customRangeLabel : 'Datas'}
-                      </Text>
-                    </Pressable>
-                  </ScrollView>
-                </View>
-
-                {/* 1.4 CARD: Volume acumulado e consistência */}
+                {/* 1.2 CARD: Volume de carga */}
                 <Card variant="surface" style={styles.metricsCard}>
                   <View style={styles.metricsHeader}>
                     <Text variant="bodySmall" color="secondary" numberOfLines={1} style={styles.metricsSubtitle}>
-                      {`Volume acumulado (${periodLabel})`}
+                      Volume de carga
                     </Text>
 
-                    {/* Badge de tendência Δ% com suporte a positivo (+ verde), negativo (- suave) e neutro */}
-                    {data.volumeDeltaPercent !== null &&
-                      Number.isFinite(data.volumeDeltaPercent) &&
-                      data.periodComparisonLabel && (
-                      <View
-                        style={[
-                          styles.deltaBadge,
-                          data.volumeDeltaPercent > 0
-                            ? styles.deltaBadgePositive
-                            : data.volumeDeltaPercent < 0
-                            ? styles.deltaBadgeNegative
-                            : styles.deltaBadgeNeutral,
-                        ]}
-                      >
+                    {/* Badge de tendência Δ% em cor neutra */}
+                    {shouldShowVolumeDelta(
+                      data.volumeDeltaPercent,
+                      data.previousPeriodWorkoutCount
+                    ) && (
+                      <View style={[styles.deltaBadge, styles.deltaBadgeNeutral]}>
                         <Text
                           variant="labelSmall"
                           tabular
                           numberOfLines={1}
-                          style={[
-                            styles.deltaText,
-                            data.volumeDeltaPercent > 0
-                              ? styles.deltaTextPositive
-                              : data.volumeDeltaPercent < 0
-                              ? styles.deltaTextNegative
-                              : styles.deltaTextNeutral,
-                          ]}
+                          style={[styles.deltaText, styles.deltaTextNeutral]}
                         >
-                          {data.volumeDeltaPercent > 0
-                            ? `+${formatPtBrInt(data.volumeDeltaPercent)}%`
-                            : `${formatPtBrInt(data.volumeDeltaPercent)}%`}{' '}
-                          vs {data.periodComparisonLabel}
+                          {data.volumeDeltaPercent! > 0
+                            ? `+${formatPtBrInt(data.volumeDeltaPercent!)}%`
+                            : `${formatPtBrInt(data.volumeDeltaPercent!)}%`}{' '}
+                          vs período anterior
                         </Text>
                       </View>
                     )}
@@ -1239,18 +1256,20 @@ export const ProgressScreen: React.FC = () => {
                     <View style={styles.muscleTitleCol}>
                       <Text variant="headline">Séries por músculo</Text>
                       <Text variant="bodySmall" color="secondary">
-                        Principal 1× · secundário 0,5× (sem aquecimento)
+                        {isWeeklyMuscleAverage
+                          ? 'Média por semana · principal 1× · secundário 0,5× (sem aquecimento)'
+                          : 'Principal 1× · secundário 0,5× (sem aquecimento)'}
                       </Text>
                     </View>
                     <View style={styles.muscleCountPill}>
                       <Text variant="labelSmall" tabular numberOfLines={1} style={styles.muscleCountText}>
-                        {formatPtBrInt(data.muscleDistribution.length)}{' '}
-                        {data.muscleDistribution.length === 1 ? 'grupo' : 'grupos'}
+                        {formatPtBrInt(displayedMuscleDistribution.length)}{' '}
+                        {displayedMuscleDistribution.length === 1 ? 'grupo' : 'grupos'}
                       </Text>
                     </View>
                   </View>
 
-                  {data.muscleDistribution.length === 0 ? (
+                  {displayedMuscleDistribution.length === 0 ? (
                     <View style={styles.emptyMuscleContainer}>
                       <Text variant="bodySmall" color="secondary" style={styles.emptyMuscleText}>
                         Nenhuma série válida neste período
@@ -1324,7 +1343,7 @@ export const ProgressScreen: React.FC = () => {
                                     isMuscleSelected && styles.muscleNameSelected,
                                   ]}
                                 >
-                                  {formatMuscleSeriesCount(item.sets)}
+                                  {formatMuscleSeriesCount(item.sets, isWeeklyMuscleAverage)}
                                 </Text>
                               </View>
 
@@ -1343,7 +1362,7 @@ export const ProgressScreen: React.FC = () => {
                       })}
 
                       {/* Botão Ver todos / Mostrar menos quando houver mais de 4 grupos */}
-                      {data.muscleDistribution.length > 4 && (
+                      {displayedMuscleDistribution.length > 4 && (
                         <Pressable
                           onPress={() => {
                             triggerHaptic('light');
@@ -1354,14 +1373,12 @@ export const ProgressScreen: React.FC = () => {
                           accessibilityLabel={
                             showAllMuscles
                               ? 'Mostrar menos grupos musculares'
-                              : `Ver todos os ${formatPtBrInt(data.muscleDistribution.length)} grupos musculares`
+                              : `Ver todos os ${formatPtBrInt(displayedMuscleDistribution.length)} grupos musculares`
                           }
                           style={styles.showMoreMusclesButton}
                         >
                           <Text variant="bodySmall" color="coral" style={styles.showMoreMusclesText}>
-                            {showAllMuscles
-                              ? 'Mostrar menos'
-                              : `Ver todos os músculos (${formatPtBrInt(data.muscleDistribution.length)})`}
+                            {showAllMuscles ? 'Mostrar menos' : 'Ver todos'}
                           </Text>
                         </Pressable>
                       )}
@@ -1496,8 +1513,9 @@ export const ProgressScreen: React.FC = () => {
                       )}
                   </View>
                 )}
-              </View>
-            </ScrollView>
+                </View>
+              </ScrollView>
+            </View>
           )}
 
           {/* ========================================================
@@ -1692,51 +1710,77 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: spacing.gutter,
   },
 
-  // Cabeçalho de seção do resumo analítico
-  periodSectionHeader: {
-    paddingHorizontal: 2,
-    marginTop: spacing.xs,
-  },
-  periodSectionTitle: {
-    fontFamily: fontFamilies.dmSansMedium,
-    fontSize: 13,
-  },
-
-  // Nova barra rolável de filtro de período
-  periodRowWrapper: {
-    marginBottom: spacing.xs,
-  },
-  periodRowContent: {
+  // Seletor de período compacto fixo (sticky) no topo da aba Resumo
+  stickyPeriodBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingVertical: 2,
+    paddingHorizontal: spacing.margin,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.sm,
+    backgroundColor: colors.background,
   },
-  periodButton: {
+  periodSegmentedTrack: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceContainer,
+    borderRadius: radii.pill,
+    padding: 3,
+    gap: 2,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+  },
+  periodSegmentBtn: {
+    flex: 1,
     minHeight: 42,
-    paddingHorizontal: spacing.md,
     borderRadius: radii.pill,
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  periodSegmentBtnActive: {
+    backgroundColor: colors.primaryContainer,
+  },
+  periodSegmentText: {
+    fontFamily: fontFamilies.dmSansMedium,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  periodChipPressed: {
+    transform: [{ scale: 0.97 }],
+  },
+  customRangeLabelChip: {
+    maxWidth: 124,
+    minHeight: spacing.touchTargetMin,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primaryContainer,
     borderWidth: 1,
+    borderColor: colors.primaryText,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 1,
   },
-  customDateButton: {
-    flexDirection: 'row',
-    gap: 6,
-    paddingHorizontal: spacing.md,
+  customRangeLabelText: {
+    fontFamily: fontFamilies.dmSansMedium,
+    color: colors.primaryText,
+    fontSize: 12,
   },
-  periodButtonActive: {
+  calendarIconButton: {
+    width: spacing.touchTargetMin,
+    height: spacing.touchTargetMin,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  calendarIconButtonActive: {
     backgroundColor: colors.primaryContainer,
     borderColor: colors.primaryText,
-  },
-  periodButtonInactive: {
-    backgroundColor: colors.surfaceContainer,
-    borderColor: colors.outlineVariant,
-  },
-  periodButtonText: {
-    fontFamily: fontFamilies.dmSansMedium,
-    textAlign: 'center',
-    fontSize: 13,
   },
   periodTextActive: {
     color: colors.primaryText,
@@ -2045,7 +2089,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     borderRadius: radii.pill,
   },
   showMoreMusclesButton: {
-    minHeight: 44,
+    minHeight: spacing.touchTargetMin,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: spacing.sm,

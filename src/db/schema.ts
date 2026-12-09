@@ -22,6 +22,8 @@ export const settings = sqliteTable('settings', {
   themeMode: text('theme_mode').notNull().default('warm-dark'),
   onboarded: integer('onboarded', { mode: 'boolean' }).notNull().default(false),
   weeklyGoal: integer('weekly_goal'),
+  oneRmMaxReps: integer('one_rm_max_reps').notNull().default(12),
+  oneRmFormula: text('one_rm_formula').notNull().default('epley'),
 });
 
 /**

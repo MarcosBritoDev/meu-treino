@@ -10,7 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
-import { radii, spacing, type ThemeColors } from '../theme';
+import { radii, spacing, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   ScreenHeader,
@@ -58,6 +58,8 @@ export const SettingsScreen: React.FC = () => {
     setWorkoutLogMode,
     themeMode,
     setThemeMode,
+    oneRmMaxReps,
+    setOneRmMaxReps,
     resetOnboarding,
   } = useSettingsStore();
 
@@ -327,6 +329,70 @@ export const SettingsScreen: React.FC = () => {
                 onChange={(val) => handleLogModeChange(val as WorkoutLogMode)}
                 style={styles.logModeControl}
               />
+            </View>
+
+            <View style={styles.divider} />
+
+            {/* Linha 6: Limite de repetições no 1RM estimado */}
+            <View style={styles.settingRowStacked}>
+              <View style={styles.stackedInfo}>
+                <Text variant="bodyLarge" style={styles.rowTitle}>
+                  Limite de repetições no 1RM estimado
+                </Text>
+                <Text variant="bodySmall" color="secondary">
+                  Séries acima desse número de repetições não entram no 1RM estimado. Valores altos incluem mais séries, mas deixam a estimativa menos precisa.
+                </Text>
+              </View>
+
+              <View style={styles.repLimitRow} accessibilityRole="radiogroup">
+                {[10, 12, 15, 20].map((option) => {
+                  const isSelected = oneRmMaxReps === option;
+                  return (
+                    <Pressable
+                      key={option}
+                      onPress={() => {
+                        if (oneRmMaxReps !== option) {
+                          triggerHaptic('selection');
+                          setOneRmMaxReps(option);
+                        }
+                      }}
+                      accessible={true}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={`${option} repetições`}
+                      style={({ pressed }) => [
+                        styles.repLimitOption,
+                        isSelected && styles.repLimitOptionSelected,
+                        pressed && styles.repLimitOptionPressed,
+                      ]}
+                    >
+                      <Text
+                        variant="bodyMedium"
+                        tabular
+                        style={[
+                          styles.repLimitOptionText,
+                          isSelected && styles.repLimitOptionTextSelected,
+                        ]}
+                      >
+                        {`${option} reps`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {oneRmMaxReps > 15 && (
+                <View style={styles.repLimitWarningBox}>
+                  <Info size={14} color={colors.primaryText} strokeWidth={1.75} style={styles.infoIcon} />
+                  <Text variant="bodySmall" color="secondary" style={styles.repLimitNoteText}>
+                    Acima de 15 repetições a diferença entre as fórmulas aumenta. Epley costuma ser mais estável nessa faixa.
+                  </Text>
+                </View>
+              )}
+
+              <Text variant="labelSmall" color="muted">
+                Mudar a fórmula ou o limite altera visualmente o histórico de 1RM.
+              </Text>
             </View>
           </Card>
 
@@ -649,6 +715,50 @@ const makeStyles = (colors: ThemeColors) =>
   },
   logModeControl: {
     minWidth: 136,
+  },
+  repLimitRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  repLimitOption: {
+    flex: 1,
+    minWidth: 64,
+    minHeight: 48,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.input,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  repLimitOptionSelected: {
+    backgroundColor: withAlpha(colors.primary, 0.14),
+    borderColor: withAlpha(colors.primary, 0.55),
+  },
+  repLimitOptionPressed: {
+    transform: [{ scale: 0.97 }],
+  },
+  repLimitOptionText: {
+    color: colors.onSurfaceVariant,
+    fontWeight: '500',
+  },
+  repLimitOptionTextSelected: {
+    color: colors.primaryText,
+    fontWeight: '600',
+  },
+  repLimitWarningBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceContainerHigh,
+  },
+  repLimitNoteText: {
+    flex: 1,
+    lineHeight: 18,
   },
   divider: {
     height: 1,

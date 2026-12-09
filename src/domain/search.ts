@@ -322,6 +322,10 @@ export function parseExecutionTips(notes?: string | null): ExecutionTip[] {
 export interface EvolutionPoint {
   date: number; // timestamp ms
   weight: number; // peso em kg
+  epley1rmKg?: number;
+  brzycki1rmKg?: number;
+  bestSetWeightKg?: number;
+  bestSetReps?: number;
 }
 
 export interface EvolutionStats {

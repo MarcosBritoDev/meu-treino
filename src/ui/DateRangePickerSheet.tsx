@@ -39,7 +39,7 @@ export function getEndOfDay(year: number, month: number, day: number): number {
   return new Date(year, month, day, 23, 59, 59, 999).getTime();
 }
 
-/** Formata intervalo de datas em formato compacto (ex.: "01 out – 31 out", "15 nov") */
+/** Formata intervalo de datas em formato compacto (ex.: "1 out – 31 out", "12 nov – 5 dez", "15 nov") */
 export function formatCompactDateRange(startTs: number, endTs: number): string {
   const dStart = new Date(startTs);
   const dEnd = new Date(endTs);
@@ -47,8 +47,8 @@ export function formatCompactDateRange(startTs: number, endTs: number): string {
     'jan', 'fev', 'mar', 'abr', 'mai', 'jun',
     'jul', 'ago', 'set', 'out', 'nov', 'dez',
   ];
-  const dayStart = String(dStart.getDate()).padStart(2, '0');
-  const dayEnd = String(dEnd.getDate()).padStart(2, '0');
+  const dayStart = String(dStart.getDate());
+  const dayEnd = String(dEnd.getDate());
   const mStart = months[dStart.getMonth()];
   const mEnd = months[dEnd.getMonth()];
 

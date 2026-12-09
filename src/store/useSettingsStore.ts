@@ -5,6 +5,11 @@ import {
   isThemePreference,
   type ThemePreference,
 } from '../theme/colors';
+import {
+  clampMaxReps,
+  DEFAULT_MAX_1RM_REPS,
+  type OneRMFormula,
+} from '../domain/progressMath';
 
 export type WorkoutLogMode = 'table' | 'quick';
 
@@ -17,6 +22,8 @@ export interface SettingsState {
   restAlert: string;
   workoutLogMode: WorkoutLogMode;
   themeMode: ThemePreference;
+  oneRmMaxReps: number;
+  oneRmFormula: OneRMFormula;
   onboarded: boolean;
   isReady: boolean;
   dbError: string | null;
@@ -29,6 +36,8 @@ export interface SettingsState {
   setRestAlert: (alert: string) => Promise<void>;
   setWorkoutLogMode: (mode: WorkoutLogMode) => Promise<void>;
   setThemeMode: (mode: ThemePreference) => Promise<void>;
+  setOneRmMaxReps: (maxReps: number) => Promise<void>;
+  setOneRmFormula: (formula: OneRMFormula) => Promise<void>;
   setOnboarded: (onboarded: boolean) => Promise<void>;
   completeOnboarding: (data: {
     unit: 'kg' | 'lb';
@@ -50,6 +59,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   restAlert: 'vibrate',
   workoutLogMode: 'table',
   themeMode: DEFAULT_THEME_PREFERENCE,
+  oneRmMaxReps: DEFAULT_MAX_1RM_REPS,
+  oneRmFormula: 'epley',
   onboarded: false,
   isReady: false,
   dbError: null,
@@ -68,6 +79,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         rest_alert: string;
         workout_log_mode?: string;
         theme_mode?: string;
+        one_rm_max_reps?: number | null;
+        one_rm_formula?: string | null;
         onboarded: number;
       }>('SELECT * FROM settings WHERE id = 1 LIMIT 1');
 
@@ -82,6 +95,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           restAlert: row.rest_alert || 'vibrate',
           workoutLogMode: row.workout_log_mode === 'quick' ? 'quick' : 'table',
           themeMode: isThemePreference(row.theme_mode) ? row.theme_mode : DEFAULT_THEME_PREFERENCE,
+          oneRmMaxReps: clampMaxReps(row.one_rm_max_reps),
+          oneRmFormula: row.one_rm_formula === 'brzycki' ? 'brzycki' : 'epley',
           onboarded: Boolean(row.onboarded),
           isReady: true,
           dbError: null,
@@ -175,6 +190,28 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       rawDb.runSync('UPDATE settings SET theme_mode = ? WHERE id = 1', [mode]);
     } catch (err) {
       console.warn('Erro ao atualizar tema:', err);
+    }
+  },
+
+  setOneRmMaxReps: async (maxReps: number) => {
+    const clamped = clampMaxReps(maxReps);
+    set({ oneRmMaxReps: clamped });
+    try {
+      const rawDb = getExpoDb();
+      rawDb.runSync('UPDATE settings SET one_rm_max_reps = ? WHERE id = 1', [clamped]);
+    } catch (err) {
+      console.warn('Erro ao atualizar limite de repetições de 1RM:', err);
+    }
+  },
+
+  setOneRmFormula: async (formula: OneRMFormula) => {
+    const normalized: OneRMFormula = formula === 'brzycki' ? 'brzycki' : 'epley';
+    set({ oneRmFormula: normalized });
+    try {
+      const rawDb = getExpoDb();
+      rawDb.runSync('UPDATE settings SET one_rm_formula = ? WHERE id = 1', [normalized]);
+    } catch (err) {
+      console.warn('Erro ao atualizar fórmula de 1RM:', err);
     }
   },
 

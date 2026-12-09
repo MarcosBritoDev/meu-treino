@@ -108,6 +108,7 @@ function makeEmptyFixture(referenceDate: Date): ProgressScreenData {
     weeklyStreak: 0,
     periodVolumeKg: 0,
     previousPeriodVolumeKg: null,
+    previousPeriodWorkoutCount: 0,
     volumeDeltaPercent: null,
     periodComparisonLabel: null,
     periodValidSetsCount: 0,
@@ -161,6 +162,7 @@ function makeOneFixture(period: PeriodFilter, referenceDate: Date): ProgressScre
     weeklyStreak: 1,
     periodVolumeKg: inPeriod ? 100 : 0,
     previousPeriodVolumeKg: window.prevStartTs !== null ? 0 : null,
+    previousPeriodWorkoutCount: 0,
     volumeDeltaPercent: null,
     periodComparisonLabel: window.periodComparisonLabel,
     periodValidSetsCount: inPeriod ? 1 : 0,
@@ -274,11 +276,13 @@ function makeDemoFixture(period: PeriodFilter, referenceDate: Date): ProgressScr
   const periodValidSetsCount = periodWorkoutCount * 16;
 
   let previousPeriodVolumeKg: number | null = null;
+  let previousPeriodWorkoutCount = 0;
   let volumeDeltaPercent: number | null = null;
   if (window.prevStartTs !== null && window.prevEndTs !== null) {
     const prevSessions = sessions.filter(
       (s) => s.endedAt >= window.prevStartTs! && s.endedAt < window.prevEndTs!
     );
+    previousPeriodWorkoutCount = prevSessions.length;
     previousPeriodVolumeKg = prevSessions.reduce((acc, s) => acc + s.volumeKg, 0);
     volumeDeltaPercent = calcVolumeDeltaPercent(periodVolumeKg, previousPeriodVolumeKg);
   }
@@ -304,9 +308,18 @@ function makeDemoFixture(period: PeriodFilter, referenceDate: Date): ProgressScr
       equipment: 'Barra',
       currentE1rmKg: 104.5,
       deltaKg: 4.5,
+      currentBrzycki1rmKg: 102.4,
+      brzyckiDeltaKg: 4.4,
       bestWeightKg: 82.5,
       bestReps: 8,
       sessionCount: 6,
+      history: [
+        { sessionId: 'demo-s1', date: now - 35 * MS_DAY, epley1rmKg: 100.0, brzycki1rmKg: 98.0, bestWeightKg: 80, bestReps: 8 },
+        { sessionId: 'demo-s2', date: now - 28 * MS_DAY, epley1rmKg: 101.2, brzycki1rmKg: 99.1, bestWeightKg: 80, bestReps: 8 },
+        { sessionId: 'demo-s3', date: now - 21 * MS_DAY, epley1rmKg: 102.5, brzycki1rmKg: 100.5, bestWeightKg: 82.5, bestReps: 7 },
+        { sessionId: 'demo-s4', date: now - 14 * MS_DAY, epley1rmKg: 103.3, brzycki1rmKg: 101.2, bestWeightKg: 82.5, bestReps: 8 },
+        { sessionId: 'demo-s5', date: now - 7 * MS_DAY, epley1rmKg: 104.5, brzycki1rmKg: 102.4, bestWeightKg: 82.5, bestReps: 8 },
+      ],
     },
     {
       exerciseId: 'demo_ex_agachamento',
@@ -315,9 +328,17 @@ function makeDemoFixture(period: PeriodFilter, referenceDate: Date): ProgressScr
       equipment: 'Barra',
       currentE1rmKg: 144,
       deltaKg: 6,
+      currentBrzycki1rmKg: 139.4,
+      brzyckiDeltaKg: 5.8,
       bestWeightKg: 120,
       bestReps: 6,
       sessionCount: 5,
+      history: [
+        { sessionId: 'demo-sq1', date: now - 28 * MS_DAY, epley1rmKg: 138.0, brzycki1rmKg: 133.6, bestWeightKg: 115, bestReps: 6 },
+        { sessionId: 'demo-sq2', date: now - 20 * MS_DAY, epley1rmKg: 140.4, brzycki1rmKg: 135.9, bestWeightKg: 117.5, bestReps: 6 },
+        { sessionId: 'demo-sq3', date: now - 12 * MS_DAY, epley1rmKg: 141.6, brzycki1rmKg: 137.1, bestWeightKg: 117.5, bestReps: 6 },
+        { sessionId: 'demo-sq4', date: now - 4 * MS_DAY, epley1rmKg: 144.0, brzycki1rmKg: 139.4, bestWeightKg: 120, bestReps: 6 },
+      ],
     },
     {
       exerciseId: 'demo_ex_puxada',
@@ -385,6 +406,7 @@ function makeDemoFixture(period: PeriodFilter, referenceDate: Date): ProgressScr
     weeklyStreak: 4,
     periodVolumeKg,
     previousPeriodVolumeKg,
+    previousPeriodWorkoutCount,
     volumeDeltaPercent,
     periodComparisonLabel: window.periodComparisonLabel,
     periodValidSetsCount,
@@ -508,6 +530,7 @@ function makeWorstFixture(period: PeriodFilter, referenceDate: Date): ProgressSc
   // Valores extremos realistas reagindo ao período selecionado
   let periodVolumeKg = periodSessions.reduce((acc, s) => acc + s.volumeKg, 0);
   let previousPeriodVolumeKg: number | null = null;
+  let previousPeriodWorkoutCount = 0;
   let volumeDeltaPercent: number | null = null;
   let periodWorkoutCount = periodSessions.length > 0 ? 1284 : 0;
   let periodValidSetsCount = periodSessions.length > 0 ? 14280 : 0;
@@ -516,22 +539,27 @@ function makeWorstFixture(period: PeriodFilter, referenceDate: Date): ProgressSc
   if (period === '30d') {
     periodVolumeKg = 12845678.9;
     previousPeriodVolumeKg = 98812914;
+    previousPeriodWorkoutCount = 12;
     volumeDeltaPercent = -87;
   } else if (period === '90d') {
     periodVolumeKg = 42500.30000000004;
     previousPeriodVolumeKg = 42500;
+    previousPeriodWorkoutCount = 36;
     volumeDeltaPercent = 0;
   } else if (period === 'tudo') {
     periodVolumeKg = 12345678.9;
     previousPeriodVolumeKg = null;
+    previousPeriodWorkoutCount = 0;
     volumeDeltaPercent = null;
   } else if (isCustomDateRange(period)) {
     previousPeriodVolumeKg = periodVolumeKg > 0 ? 100 : 0;
+    previousPeriodWorkoutCount = periodVolumeKg > 0 ? 3 : 0;
     volumeDeltaPercent = calcVolumeDeltaPercent(periodVolumeKg, previousPeriodVolumeKg);
   } else {
     // '7d'
     periodVolumeKg = Math.round(periodVolumeKg * 100) / 100;
     previousPeriodVolumeKg = 100;
+    previousPeriodWorkoutCount = 3;
     volumeDeltaPercent = calcVolumeDeltaPercent(periodVolumeKg, previousPeriodVolumeKg);
   }
 
@@ -697,6 +725,7 @@ function makeWorstFixture(period: PeriodFilter, referenceDate: Date): ProgressSc
     weeklyStreak: 128,
     periodVolumeKg,
     previousPeriodVolumeKg,
+    previousPeriodWorkoutCount,
     volumeDeltaPercent,
     periodComparisonLabel: window.periodComparisonLabel,
     periodValidSetsCount,
@@ -745,11 +774,13 @@ function makeHugeFixture(period: PeriodFilter, referenceDate: Date): ProgressScr
   const periodValidSetsCount = periodWorkoutCount * 18;
 
   let previousPeriodVolumeKg: number | null = null;
+  let previousPeriodWorkoutCount = 0;
   let volumeDeltaPercent: number | null = null;
   if (window.prevStartTs !== null && window.prevEndTs !== null) {
     const prevSessions = sessions.filter(
       (s) => s.endedAt >= window.prevStartTs! && s.endedAt < window.prevEndTs!
     );
+    previousPeriodWorkoutCount = prevSessions.length;
     previousPeriodVolumeKg = prevSessions.reduce((acc, s) => acc + s.volumeKg, 0);
     volumeDeltaPercent = calcVolumeDeltaPercent(periodVolumeKg, previousPeriodVolumeKg);
   }
@@ -818,6 +849,7 @@ function makeHugeFixture(period: PeriodFilter, referenceDate: Date): ProgressScr
     weeklyStreak: 64,
     periodVolumeKg,
     previousPeriodVolumeKg,
+    previousPeriodWorkoutCount,
     volumeDeltaPercent,
     periodComparisonLabel: window.periodComparisonLabel,
     periodValidSetsCount,

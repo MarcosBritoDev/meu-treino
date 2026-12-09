@@ -28,17 +28,19 @@ import { Card } from './Card';
 import { Text } from './Text';
 import { Button } from './Button';
 import { triggerHaptic } from './haptics';
-import { KG_TO_LB } from '../domain/weight';
+import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { calcEstimated1RM, DEFAULT_MAX_1RM_REPS, type OneRMFormula } from '../domain/progressMath';
+import { useSettingsStore } from '../store/useSettingsStore';
 import type {
   ProgressEvolutionPoint,
   WeightUnit,
 } from '../db/progress';
 
-export type EvolutionMetric = 'volume' | 'sets';
+export type EvolutionMetric = 'volume' | 'sets' | 'e1rm';
 
 export interface ProgressEvolutionChartCardProps {
   unit: WeightUnit;
-  periodLabel: string;
+  periodLabel?: string;
   selectedGroupName: string | null;
   selectedWorkoutId: string | null;
   selectedWorkoutName: string | null;
@@ -84,14 +86,43 @@ function formatDurationCompact(min: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}min`;
 }
 
+function getPointE1rmKg(
+  point: ProgressEvolutionPoint,
+  formula: OneRMFormula,
+  maxReps: number = DEFAULT_MAX_1RM_REPS
+): number {
+  if (formula === 'brzycki') {
+    if (typeof point.brzycki1rmKg === 'number' && point.brzycki1rmKg > 0) {
+      return point.brzycki1rmKg;
+    }
+    if (point.bestWeightKg && point.bestReps) {
+      return calcEstimated1RM(point.bestWeightKg, point.bestReps, 'brzycki', null, maxReps);
+    }
+    return 0;
+  }
+  if (typeof point.epley1rmKg === 'number' && point.epley1rmKg > 0) {
+    return point.epley1rmKg;
+  }
+  if (point.bestWeightKg && point.bestReps) {
+    return calcEstimated1RM(point.bestWeightKg, point.bestReps, 'epley', null, maxReps);
+  }
+  return 0;
+}
+
 function formatMetricValue(
   point: ProgressEvolutionPoint,
   metric: EvolutionMetric,
-  unit: WeightUnit
+  unit: WeightUnit,
+  formula: OneRMFormula,
+  maxReps: number
 ): string {
   if (metric === 'sets') {
     const n = Math.max(0, Math.round(point.validSetsCount));
     return `${formatInt(n)} ${n === 1 ? 'série' : 'séries'}`;
+  }
+  if (metric === 'e1rm') {
+    const kg = getPointE1rmKg(point, formula, maxReps);
+    return kg > 0 ? formatarPeso(kg, unit) : `0 ${unit}`;
   }
   const converted = unit === 'lb' ? point.volumeKg * KG_TO_LB : point.volumeKg;
   return `${formatInt(converted)} ${unit}`;
@@ -100,10 +131,16 @@ function formatMetricValue(
 function getNumericMetricValue(
   point: ProgressEvolutionPoint,
   metric: EvolutionMetric,
-  unit: WeightUnit
+  unit: WeightUnit,
+  formula: OneRMFormula,
+  maxReps: number
 ): number {
   if (metric === 'sets') {
     return Math.max(0, point.validSetsCount);
+  }
+  if (metric === 'e1rm') {
+    const kg = getPointE1rmKg(point, formula, maxReps);
+    return Math.max(0, unit === 'lb' ? kg * KG_TO_LB : kg);
   }
   return Math.max(0, unit === 'lb' ? point.volumeKg * KG_TO_LB : point.volumeKg);
 }
@@ -146,8 +183,17 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
 
+  const oneRmMaxReps = useSettingsStore((s) => s.oneRmMaxReps);
+  const formula = useSettingsStore((s) => s.oneRmFormula);
+  const setFormula = useSettingsStore((s) => s.setOneRmFormula);
   const [metric, setMetric] = useState<EvolutionMetric>('volume');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!selectedExerciseId && metric === 'e1rm') {
+      setMetric('volume');
+    }
+  }, [selectedExerciseId, metric]);
 
   const chartWidthPxRef = useRef<number>(0);
   const pointCountRef = useRef<number>(points.length);
@@ -159,7 +205,7 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
 
   useEffect(() => {
     setSelectedIndex(null);
-  }, [selectedGroupName, selectedWorkoutId, selectedExerciseId, points.length, metric]);
+  }, [selectedGroupName, selectedWorkoutId, selectedExerciseId, points.length, metric, formula]);
 
   const getChartIndexFromLocationX = useCallback(
     (locationX: number): number | null => {
@@ -224,7 +270,7 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
       return { coords: [], yMax: 1, yMid: 0.5, xAxisIndices: [] as number[], linePath: '', areaPath: '' };
     }
 
-    const values = points.map((p) => getNumericMetricValue(p, metric, unit));
+    const values = points.map((p) => getNumericMetricValue(p, metric, unit, formula, oneRmMaxReps));
     const maxVal = Math.max(...values, 1);
     const minVal = isWorkoutCurve ? Math.min(...values) : 0;
     const diff = maxVal - minVal;
@@ -274,7 +320,7 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
     const yMid = (yMax + yMin) / 2;
 
     return { coords, yMax, yMid, xAxisIndices, linePath, areaPath };
-  }, [points, metric, unit, isWorkoutCurve]);
+  }, [points, metric, unit, formula, oneRmMaxReps, isWorkoutCurve]);
 
   const activeIndex =
     selectedIndex !== null && selectedIndex >= 0 && selectedIndex < chartData.coords.length
@@ -361,19 +407,89 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
               Séries
             </Text>
           </Pressable>
+          {selectedExerciseId !== null && (
+            <Pressable
+              onPress={() => {
+                if (metric !== 'e1rm') {
+                  triggerHaptic('selection');
+                  setMetric('e1rm');
+                }
+              }}
+              style={({ pressed }) => [
+                styles.metricToggleBtn,
+                metric === 'e1rm' && styles.metricToggleBtnActive,
+                pressed && styles.pressed,
+              ]}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityState={{ selected: metric === 'e1rm' }}
+            >
+              <Text
+                variant="labelSmall"
+                style={[
+                  styles.metricToggleText,
+                  metric === 'e1rm' && styles.metricToggleTextActive,
+                ]}
+              >
+                1RM
+              </Text>
+            </Pressable>
+          )}
         </View>
       </View>
+
+      {selectedExerciseId !== null && metric === 'e1rm' && (
+        <View style={styles.formulaRow}>
+          <Text variant="labelSmall" color="secondary">
+            {formula === 'epley' ? 'Fórmula Epley' : 'Fórmula Brzycki'}
+          </Text>
+          <View style={styles.formulaToggle}>
+            {(['epley', 'brzycki'] as OneRMFormula[]).map((f) => {
+              const active = formula === f;
+              return (
+                <Pressable
+                  key={f}
+                  onPress={() => {
+                    if (formula !== f) {
+                      triggerHaptic('selection');
+                      setFormula(f);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.formulaToggleBtn,
+                    active && styles.formulaToggleBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text
+                    variant="labelSmall"
+                    style={[
+                      styles.formulaToggleText,
+                      active && styles.formulaToggleTextActive,
+                    ]}
+                  >
+                    {f === 'epley' ? 'Epley' : 'Brzycki'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
       {points.length === 0 ? (
         <View style={styles.emptyBox}>
           <Text variant="bodyMedium" style={styles.emptyTitle}>
             {selectedExerciseName
-              ? `Sem sessões com ${selectedExerciseName} (${periodLabel})`
+              ? `Sem sessões com ${selectedExerciseName}`
               : selectedWorkoutName
-              ? `Sem sessões de ${selectedWorkoutName} (${periodLabel})`
+              ? `Sem sessões de ${selectedWorkoutName}`
               : selectedGroupName
-              ? `Sem sessões de ${selectedGroupName} (${periodLabel})`
-              : `Nenhuma sessão concluída (${periodLabel})`}
+              ? `Sem sessões de ${selectedGroupName}`
+              : 'Nenhuma sessão concluída'}
           </Text>
           <Text variant="bodySmall" color="secondary" style={styles.emptySubtitle}>
             {selectedExerciseName
@@ -414,19 +530,35 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
               {activeCoord ? (
                 <>
                   <Text variant="bodyLarge" tabular style={styles.readoutValue}>
-                    {formatMetricValue(activeCoord.point, metric, unit)}
+                    {formatMetricValue(activeCoord.point, metric, unit, formula, oneRmMaxReps)}
                   </Text>
                   <Text variant="bodySmall" color="secondary" tabular numberOfLines={1}>
-                    {`${activeCoord.point.workoutName} · ${formatShortDate(activeCoord.point.date)} · ${formatDurationCompact(activeCoord.point.durationMin)}`}
+                    {metric === 'e1rm' && activeCoord.point.bestWeightKg && activeCoord.point.bestReps
+                      ? `${formatShortDate(activeCoord.point.date)} · Melhor série: ${formatarPeso(
+                          activeCoord.point.bestWeightKg,
+                          unit
+                        )} × ${activeCoord.point.bestReps}`
+                      : `${activeCoord.point.workoutName} · ${formatShortDate(
+                          activeCoord.point.date
+                        )} · ${formatDurationCompact(activeCoord.point.durationMin)}`}
                   </Text>
                 </>
               ) : latestPoint ? (
                 <>
                   <Text variant="bodyLarge" tabular style={styles.readoutValue}>
-                    {formatMetricValue(latestPoint, metric, unit)}
+                    {formatMetricValue(latestPoint, metric, unit, formula, oneRmMaxReps)}
                   </Text>
                   <Text variant="bodySmall" color="secondary" tabular numberOfLines={1}>
-                    {`Última: ${latestPoint.workoutName} · ${formatShortDate(latestPoint.date)} · ${points.length} ${points.length === 1 ? 'sessão' : 'sessões'}`}
+                    {metric === 'e1rm' && latestPoint.bestWeightKg && latestPoint.bestReps
+                      ? `Última (${formatShortDate(latestPoint.date)}): ${formatarPeso(
+                          latestPoint.bestWeightKg,
+                          unit
+                        )} × ${latestPoint.bestReps} · ${points.length} ${
+                          points.length === 1 ? 'sessão' : 'sessões'
+                        }`
+                      : `Última: ${latestPoint.workoutName} · ${formatShortDate(
+                          latestPoint.date
+                        )} · ${points.length} ${points.length === 1 ? 'sessão' : 'sessões'}`}
                   </Text>
                 </>
               ) : null}
@@ -668,6 +800,36 @@ const createStyles = (colors: ThemeColors) =>
     metricToggleTextActive: {
       color: colors.onPrimary,
       fontFamily: fontFamilies.semiBold,
+    },
+    formulaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    formulaToggle: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceContainer,
+      borderRadius: radii.pill,
+      padding: 2,
+      borderWidth: 1,
+      borderColor: withAlpha(colors.outlineVariant, 0.5),
+    },
+    formulaToggleBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+      borderRadius: radii.pill,
+    },
+    formulaToggleBtnActive: {
+      backgroundColor: colors.surfaceContainerHigh,
+    },
+    formulaToggleText: {
+      color: colors.onSurfaceVariant,
+      fontFamily: fontFamilies.dmSansMedium,
+    },
+    formulaToggleTextActive: {
+      color: colors.primaryText,
+      fontFamily: fontFamilies.outfitSemiBold,
     },
     readoutRow: {
       flexDirection: 'row',

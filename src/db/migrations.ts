@@ -280,4 +280,12 @@ export const migrations: Migration[] = [
       `ALTER TABLE settings ADD COLUMN weekly_goal INTEGER;`,
     ],
   },
+  {
+    version: 13,
+    name: 'add_one_rm_settings_to_settings',
+    sql: [
+      `ALTER TABLE settings ADD COLUMN one_rm_max_reps INTEGER NOT NULL DEFAULT 12;`,
+      `ALTER TABLE settings ADD COLUMN one_rm_formula TEXT NOT NULL DEFAULT 'epley';`,
+    ],
+  },
 ];

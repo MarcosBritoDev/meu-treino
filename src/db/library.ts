@@ -1,11 +1,17 @@
 import { getExpoDb } from './client';
-import { ExerciseItemData } from '../domain/search';
+import { ExerciseItemData, type EvolutionPoint } from '../domain/search';
 import {
   parseSecondaryMuscles,
   serializeSecondaryMuscles,
   sanitizeSecondaryMuscles,
   DefaultTargetType,
 } from '../domain/exerciseCatalog';
+import {
+  calcEpley1RM,
+  calcBrzycki1RM,
+  clampMaxReps,
+  DEFAULT_MAX_1RM_REPS,
+} from '../domain/progressMath';
 
 function queryExercisesWithPR(): ExerciseItemData[] {
   const rawDb = getExpoDb();
@@ -534,15 +540,42 @@ export function getExerciseSessionHistory(
 }
 
 /**
- * Consulta pontos cronológicos de carga máxima por sessão para o gráfico de evolução
+ * Consulta pontos cronológicos de carga máxima e 1RM estimado por sessão para o gráfico de evolução
  */
-export function getExerciseEvolutionPoints(exerciseId: string): { date: number; weight: number }[] {
+export function getExerciseEvolutionPoints(
+  exerciseId: string,
+  maxRepsOverride?: number
+): EvolutionPoint[] {
   try {
     const rawDb = getExpoDb();
-    const rows = rawDb.getAllSync<{ date: number; weight: number }>(
+    let maxReps =
+      maxRepsOverride !== undefined ? clampMaxReps(maxRepsOverride) : DEFAULT_MAX_1RM_REPS;
+    if (maxRepsOverride === undefined) {
+      try {
+        const sRows = rawDb.getAllSync<{ one_rm_max_reps?: number | null }>(
+          'SELECT one_rm_max_reps FROM settings WHERE id = 1 LIMIT 1'
+        );
+        if (sRows.length > 0 && sRows[0].one_rm_max_reps != null) {
+          maxReps = clampMaxReps(sRows[0].one_rm_max_reps);
+        }
+      } catch {
+        // fallback padrão 12
+      }
+    }
+
+    const rows = rawDb.getAllSync<{
+      sessionId: string;
+      date: number;
+      weight: number;
+      reps: number | null;
+      type: string | null;
+    }>(
       `SELECT 
+        s.id AS sessionId,
         s.started_at AS date,
-        MAX(st.weight) AS weight
+        st.weight AS weight,
+        st.reps AS reps,
+        st.type AS type
       FROM sessions s
       JOIN session_exercises se ON se.session_id = s.id
       JOIN sets st ON st.session_exercise_id = se.id
@@ -550,15 +583,44 @@ export function getExerciseEvolutionPoints(exerciseId: string): { date: number; 
         AND st.completed_at IS NOT NULL 
         AND st.is_warmup = 0
         AND s.status = 'completed'
-      GROUP BY s.id
-      ORDER BY s.started_at ASC`,
+      ORDER BY s.started_at ASC, st.completed_at ASC`,
       [exerciseId]
     );
 
-    return rows.map((r) => ({
-      date: Number(r.date),
-      weight: Number(r.weight),
-    }));
+    const sessionMap = new Map<string, EvolutionPoint>();
+    for (const r of rows) {
+      const w = Number(r.weight);
+      if (!Number.isFinite(w) || w <= 0) continue;
+      const reps = Number(r.reps) || 0;
+      const epley = calcEpley1RM(w, reps, r.type, maxReps);
+      const brzycki = calcBrzycki1RM(w, reps, r.type, maxReps);
+
+      const existing = sessionMap.get(r.sessionId);
+      if (!existing) {
+        sessionMap.set(r.sessionId, {
+          date: Number(r.date),
+          weight: w,
+          epley1rmKg: epley,
+          brzycki1rmKg: brzycki,
+          bestSetWeightKg: epley > 0 ? w : undefined,
+          bestSetReps: epley > 0 ? Math.round(reps) : undefined,
+        });
+      } else {
+        if (w > existing.weight) {
+          existing.weight = w;
+        }
+        if (epley > (existing.epley1rmKg ?? 0)) {
+          existing.epley1rmKg = epley;
+          existing.bestSetWeightKg = w;
+          existing.bestSetReps = Math.round(reps);
+        }
+        if (brzycki > (existing.brzycki1rmKg ?? 0)) {
+          existing.brzycki1rmKg = brzycki;
+        }
+      }
+    }
+
+    return Array.from(sessionMap.values());
   } catch (error) {
     console.warn('Erro ao buscar pontos de evolução:', error);
     return [];

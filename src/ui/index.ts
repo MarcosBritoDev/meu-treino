@@ -26,6 +26,7 @@ export * from './AllExercisesSheet';
 export * from './CombinePairSheet';
 export * from './ExerciseCard';
 export * from './ProgressEvolutionChartCard';
+export * from './StrengthCurveCard';
 export * from './WorkoutProgressTab';
 export * from './ConsistencyCalendarCard';
 export * from './WeeklyGoalSheet';

@@ -1,5 +1,6 @@
 import { normalizeMuscleName, parseSecondaryMuscles, sanitizeSecondaryMuscles } from './exerciseCatalog';
 import { isMicroPauseTechnique } from './techniqueMath';
+import { toLocalDateKey } from './consistency';
 
 /**
  * Interface de entrada para apuração de séries por grupo muscular.
@@ -27,53 +28,153 @@ export interface MuscleDistributionItem {
   secondarySets: number;
 }
 
+export type OneRMFormula = 'epley' | 'brzycki';
+
+export const DEFAULT_MAX_1RM_REPS = 12;
+export const MIN_ALLOWED_MAX_REPS = 8;
+export const MAX_ALLOWED_MAX_REPS = 30; // Brzycki quebra em 37 reps
+
+/**
+ * Limita o teto de repetições configurado para estimativa de 1RM entre
+ * `MIN_ALLOWED_MAX_REPS` (8) e `MAX_ALLOWED_MAX_REPS` (30).
+ * Valores nulos/NaN retornam `DEFAULT_MAX_1RM_REPS` (12).
+ */
+export function clampMaxReps(value: number | null | undefined): number {
+  if (value == null) return DEFAULT_MAX_1RM_REPS;
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return DEFAULT_MAX_1RM_REPS;
+  return Math.min(MAX_ALLOWED_MAX_REPS, Math.max(MIN_ALLOWED_MAX_REPS, n));
+}
+
+/**
+ * Retorna `true` se o tipo de série deve ser excluído da estimativa de 1RM
+ * (`warmup`, `drop` e técnicas de micro-pausa como `cluster`, `rest_pause`, etc.).
+ */
+export function isExcludedFrom1RM(type: string | null | undefined): boolean {
+  const normalizedType = type ? type.trim().toLowerCase() : '';
+  if (!normalizedType) return false;
+  return (
+    normalizedType === 'warmup' ||
+    normalizedType === 'drop' ||
+    isMicroPauseTechnique(normalizedType)
+  );
+}
+
+/**
+ * Valida e normaliza entradas para cálculo de 1RM estimado.
+ *
+ * Regras:
+ * - `weightKg` deve estar sempre em quilogramas (unidade canônica do banco); a conversão
+ *   para `lb` ocorre apenas na camada de exibição.
+ * - Exclui séries `warmup`, `drop` e técnicas de micro-pausa via `isExcludedFrom1RM`.
+ * - Aceita séries `normal` e `failure`, desde que `1 <= reps <= clampMaxReps(maxReps)`.
+ */
+function parseValid1RMInput(
+  weightKg: number | null | undefined,
+  reps: number | null | undefined,
+  type?: string | null,
+  maxReps: number = DEFAULT_MAX_1RM_REPS
+): { weightKg: number; reps: number } | null {
+  if (isExcludedFrom1RM(type)) {
+    return null;
+  }
+  if (weightKg == null || reps == null) return null;
+  const w = Number(weightKg);
+  const r = Number(reps);
+  if (!Number.isFinite(w) || !Number.isFinite(r) || w <= 0 || r <= 0) {
+    return null;
+  }
+  const limit = clampMaxReps(maxReps);
+  if (r > limit) {
+    return null;
+  }
+  return { weightKg: w, reps: r };
+}
+
 /**
  * Calcula o 1RM estimado pela fórmula clássica de Epley:
  * 1RM = Carga × (1 + Reps / 30)
  *
  * Regras:
- * - Se weightKg <= 0 ou reps <= 0 (ou nulos/NaN), retorna 0.
- * - Se reps === 1, retorna weightKg arredondado a 1 casa decimal.
- * - Para reps > 1, calcula weightKg * (1 + reps / 30) arredondado a 1 casa decimal.
- *
- * @param weightKg Carga em kg
- * @param reps Número de repetições realizadas
- * @returns 1RM estimado em kg com 1 casa decimal
+ * - `weightKg` deve ser passado em kg (canônico).
+ * - Se inválido, tipo excluído ou `reps > clampMaxReps(maxReps)` (padrão 12), retorna 0.
+ * - Se `reps === 1`, retorna `weightKg` arredondado a 1 casa decimal.
  */
 export function calcEpley1RM(
   weightKg: number | null | undefined,
   reps: number | null | undefined,
-  type?: string | null
+  type?: string | null,
+  maxReps: number = DEFAULT_MAX_1RM_REPS
 ): number {
-  if (type && (type === 'warmup' || type === 'drop' || isMicroPauseTechnique(type))) {
-    return 0;
-  }
-  if (weightKg == null || reps == null) return 0;
-  const w = Number(weightKg);
-  const r = Number(reps);
-  if (isNaN(w) || isNaN(r) || w <= 0 || r <= 0) return 0;
+  const parsed = parseValid1RMInput(weightKg, reps, type, maxReps);
+  if (!parsed) return 0;
 
-  if (r === 1) {
-    return Math.round(w * 10) / 10;
+  if (parsed.reps === 1) {
+    return Math.round(parsed.weightKg * 10) / 10;
   }
 
-  const raw1RM = w * (1 + r / 30);
+  const raw1RM = parsed.weightKg * (1 + parsed.reps / 30);
   return Math.round(raw1RM * 10) / 10;
 }
 
 /**
- * Verifica se uma série é elegível para cálculo de 1RM estimado.
- * Regra: ignora séries 'warmup', 'drop' e micro-pausas (aceita apenas 'normal' e 'failure' concluídas).
+ * Calcula o 1RM estimado pela fórmula de Brzycki:
+ * 1RM = Carga × (36 / (37 - Reps))
+ *
+ * Regras:
+ * - `weightKg` deve ser passado em kg (canônico).
+ * - Se inválido, tipo excluído ou `reps > clampMaxReps(maxReps)` (padrão 12), retorna 0.
+ * - Se `reps === 1`, retorna `weightKg` arredondado a 1 casa decimal (consistente com Epley).
  */
-export function isSetEligibleForE1RM(set: {
-  completedAt?: number | null | boolean;
-  completed_at?: number | null;
-  type?: string | null;
-  isWarmup?: boolean | null;
-  is_warmup?: boolean | number | null;
-  weight?: number | null;
-  reps?: number | null;
-}): boolean {
+export function calcBrzycki1RM(
+  weightKg: number | null | undefined,
+  reps: number | null | undefined,
+  type?: string | null,
+  maxReps: number = DEFAULT_MAX_1RM_REPS
+): number {
+  const parsed = parseValid1RMInput(weightKg, reps, type, maxReps);
+  if (!parsed) return 0;
+
+  if (parsed.reps === 1) {
+    return Math.round(parsed.weightKg * 10) / 10;
+  }
+
+  const raw1RM = parsed.weightKg * (36 / (37 - parsed.reps));
+  return Math.round(raw1RM * 10) / 10;
+}
+
+/**
+ * Calcula o 1RM estimado usando a fórmula escolhida ('epley' ou 'brzycki').
+ */
+export function calcEstimated1RM(
+  weightKg: number | null | undefined,
+  reps: number | null | undefined,
+  formula: OneRMFormula = 'epley',
+  type?: string | null,
+  maxReps: number = DEFAULT_MAX_1RM_REPS
+): number {
+  return formula === 'brzycki'
+    ? calcBrzycki1RM(weightKg, reps, type, maxReps)
+    : calcEpley1RM(weightKg, reps, type, maxReps);
+}
+
+/**
+ * Verifica se uma série é elegível para cálculo de 1RM estimado.
+ * Regra: ignora séries 'warmup', 'drop' e micro-pausas (aceita apenas 'normal' e 'failure' concluídas
+ * com `1 <= reps <= clampMaxReps(maxReps)`).
+ */
+export function isSetEligibleForE1RM(
+  set: {
+    completedAt?: number | null | boolean;
+    completed_at?: number | null;
+    type?: string | null;
+    isWarmup?: boolean | null;
+    is_warmup?: boolean | number | null;
+    weight?: number | null;
+    reps?: number | null;
+  },
+  maxReps: number = DEFAULT_MAX_1RM_REPS
+): boolean {
   if (!set) return false;
 
   // Série deve estar concluída
@@ -89,14 +190,34 @@ export function isSetEligibleForE1RM(set: {
     return false;
   }
 
-  const type = (set.type || 'normal').trim().toLowerCase();
-  if (type === 'warmup' || type === 'drop' || isMicroPauseTechnique(type)) {
+  if (isExcludedFrom1RM(set.type)) {
     return false;
   }
 
   const w = Number(set.weight) || 0;
   const r = Number(set.reps) || 0;
-  return w > 0 && r >= 1;
+  const limit = clampMaxReps(maxReps);
+  return w > 0 && r >= 1 && r <= limit;
+}
+
+export const MIN_PREVIOUS_SESSIONS_FOR_DELTA = 2;
+
+/**
+ * Determina se o chip de variação do volume deve ser exibido.
+ * Só exibe quando há variação numérica válida e o período anterior possui
+ * pelo menos `MIN_PREVIOUS_SESSIONS_FOR_DELTA` sessões.
+ */
+export function shouldShowVolumeDelta(
+  deltaPercent: number | null | undefined,
+  previousCount: number | null | undefined
+): boolean {
+  if (deltaPercent === null || deltaPercent === undefined || !Number.isFinite(deltaPercent)) {
+    return false;
+  }
+  if (previousCount === null || previousCount === undefined || !Number.isFinite(previousCount)) {
+    return false;
+  }
+  return previousCount >= MIN_PREVIOUS_SESSIONS_FOR_DELTA;
 }
 
 /**
@@ -309,16 +430,20 @@ export function calcWeeklyStreak(
     return 0;
   }
 
-  // Helper para contar treinos dentro de uma janela de tempo
-  const countInWeek = (range: { start: number; end: number }) => {
-    let count = 0;
-    for (const t of timestamps) {
-      if (t >= range.start && t <= range.end) {
-        count++;
-      }
+  // Pré-agrupa dias locais distintos por chave de semana (timestamp da segunda-feira local às 00:00)
+  const weekDaysMap = new Map<number, Set<string>>();
+  for (const t of timestamps) {
+    const mondayStart = getWeekRange(new Date(t), 0).start;
+    let daySet = weekDaysMap.get(mondayStart);
+    if (!daySet) {
+      daySet = new Set<string>();
+      weekDaysMap.set(mondayStart, daySet);
     }
-    return count;
-  };
+    daySet.add(toLocalDateKey(t));
+  }
+
+  const countInWeek = (range: { start: number; end: number }) =>
+    weekDaysMap.get(range.start)?.size ?? 0;
 
   // Semana 0 (atual)
   const currentWeekRange = getWeekRange(now, 0);
@@ -361,13 +486,59 @@ const ptBrMuscleSeriesFormatter = new Intl.NumberFormat('pt-BR', {
   maximumFractionDigits: 1,
 });
 
+function roundTo1Decimal(value: number): number {
+  const safe = Number.isFinite(value) ? value : 0;
+  const rounded = Math.round(safe * 10) / 10;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 /**
- * Formata quantidade de séries para exibição (ex.: "14 séries", "9,5 séries", "1.284,5 séries", "1 série")
+ * Converte a distribuição total de séries por músculo em média semanal,
+ * dividindo por `Math.max(1, periodDays / 7)` e arredondando para 1 casa decimal.
  */
-export function formatMuscleSeriesCount(sets: number): string {
-  if (!Number.isFinite(sets) || sets <= 0) return '0 séries';
+export function calcWeeklyAverageSets(
+  distribution: MuscleDistributionItem[],
+  periodDays: number
+): MuscleDistributionItem[] {
+  if (!distribution || !Array.isArray(distribution) || distribution.length === 0) {
+    return [];
+  }
+
+  const safePeriodDays = Number.isFinite(periodDays) && periodDays > 0 ? periodDays : 7;
+  const weeks = Math.max(1, safePeriodDays / 7);
+
+  const averaged: MuscleDistributionItem[] = distribution.map((item) => ({
+    muscle: item.muscle,
+    sets: roundTo1Decimal(item.sets / weeks),
+    primarySets: roundTo1Decimal(item.primarySets / weeks),
+    secondarySets: roundTo1Decimal(item.secondarySets / weeks),
+  }));
+
+  averaged.sort((a, b) => {
+    if (b.sets !== a.sets) {
+      return b.sets - a.sets;
+    }
+    if (b.primarySets !== a.primarySets) {
+      return b.primarySets - a.primarySets;
+    }
+    return a.muscle.localeCompare(b.muscle, 'pt-BR');
+  });
+
+  return averaged;
+}
+
+/**
+ * Formata quantidade de séries para exibição (ex.: "14 séries", "0,5 série", "1 série", "1,5 séries", "1.284,5 séries")
+ * Quando `isWeeklyAverage` é true, acrescenta "/sem" (ex.: "9,5 séries/sem").
+ */
+export function formatMuscleSeriesCount(
+  sets: number,
+  isWeeklyAverage: boolean = false
+): string {
+  const suffix = isWeeklyAverage ? '/sem' : '';
+  if (!Number.isFinite(sets) || sets <= 0) return `0 séries${suffix}`;
   const rounded = Math.round(sets * 10) / 10;
-  if (rounded <= 0) return '0 séries';
+  if (rounded <= 0) return `0 séries${suffix}`;
   const numStr = ptBrMuscleSeriesFormatter.format(rounded);
-  return `${numStr} ${rounded === 1 ? 'série' : 'séries'}`;
+  return `${numStr} ${rounded > 0 && rounded <= 1 ? 'série' : 'séries'}${suffix}`;
 }

@@ -28,6 +28,9 @@ function resolveValidTimestamp(...candidates: (number | null | undefined)[]): nu
 }
 import {
   calcEpley1RM,
+  calcBrzycki1RM,
+  clampMaxReps,
+  DEFAULT_MAX_1RM_REPS,
   calcVolumeDeltaPercent,
   calcMuscleSetsDistribution,
   calcWeeklyStreak,
@@ -89,6 +92,10 @@ export interface ProgressEvolutionPoint {
   durationMin: number;
   volumeKg: number;
   validSetsCount: number;
+  epley1rmKg?: number;
+  brzycki1rmKg?: number;
+  bestWeightKg?: number;
+  bestReps?: number;
 }
 
 export interface PRItem {
@@ -113,6 +120,15 @@ export interface DayBarItem {
   durationMin: number;
 }
 
+export interface Exercise1RMPoint {
+  sessionId: string;
+  date: number;
+  epley1rmKg: number;
+  brzycki1rmKg: number;
+  bestWeightKg: number;
+  bestReps: number;
+}
+
 export interface StrengthProgressionItem {
   exerciseId: string;
   name: string;
@@ -120,9 +136,12 @@ export interface StrengthProgressionItem {
   equipment: string;
   currentE1rmKg: number;
   deltaKg: number;
+  currentBrzycki1rmKg?: number;
+  brzyckiDeltaKg?: number;
   bestWeightKg: number;
   bestReps: number;
   sessionCount: number;
+  history?: Exercise1RMPoint[];
 }
 
 export interface ProgressScreenData {
@@ -135,6 +154,7 @@ export interface ProgressScreenData {
   // Métricas do período selecionado
   periodVolumeKg: number;
   previousPeriodVolumeKg: number | null;
+  previousPeriodWorkoutCount: number;
   volumeDeltaPercent: number | null;
   periodComparisonLabel: string | null;
   periodValidSetsCount: number;
@@ -155,6 +175,7 @@ export interface ProgressFilterParams {
   groupId?: string | null;
   workoutId?: string | null;
   exerciseId?: string | null;
+  maxReps?: number;
 }
 
 /**
@@ -178,13 +199,16 @@ export function getProgressScreenData(
   const rawDb = getExpoDb();
   const now = referenceDate.getTime();
 
-  // 1. Unidade configurada e meta semanal explícita
+  // 1. Unidade configurada, meta semanal explícita e teto de reps para 1RM
   let unit: WeightUnit = 'kg';
   let customWeeklyGoal: number | null = null;
+  let maxReps = filters?.maxReps !== undefined ? clampMaxReps(filters.maxReps) : DEFAULT_MAX_1RM_REPS;
   try {
-    const sRows = rawDb.getAllSync<{ unit?: string; weekly_goal?: number | null }>(
-      'SELECT unit, weekly_goal FROM settings WHERE id = 1 LIMIT 1'
-    );
+    const sRows = rawDb.getAllSync<{
+      unit?: string;
+      weekly_goal?: number | null;
+      one_rm_max_reps?: number | null;
+    }>('SELECT unit, weekly_goal, one_rm_max_reps FROM settings WHERE id = 1 LIMIT 1');
     if (sRows.length > 0) {
       if (sRows[0].unit === 'lb') {
         unit = 'lb';
@@ -196,9 +220,12 @@ export function getProgressScreenData(
       ) {
         customWeeklyGoal = Math.min(7, Math.max(1, Math.floor(sRows[0].weekly_goal)));
       }
+      if (filters?.maxReps === undefined && sRows[0].one_rm_max_reps != null) {
+        maxReps = clampMaxReps(sRows[0].one_rm_max_reps);
+      }
     }
   } catch {
-    // fallback kg
+    // fallback kg / 12 reps
   }
 
   // 2. Meta de frequência semanal (settings.weekly_goal -> grupo ativo -> padrão 3)
@@ -532,12 +559,14 @@ export function getProgressScreenData(
   }
 
   let previousPeriodVolumeKg: number | null = null;
+  let previousPeriodWorkoutCount = 0;
   let volumeDeltaPercent: number | null = null;
 
   if (prevStartTs !== null && prevEndTs !== null) {
     const prevSessions = sessionList.filter(
       (s) => s.endedAt >= prevStartTs! && s.endedAt < prevEndTs!
     );
+    previousPeriodWorkoutCount = prevSessions.length;
     previousPeriodVolumeKg = prevSessions.reduce((acc, curr) => acc + curr.volumeKg, 0);
     volumeDeltaPercent = calcVolumeDeltaPercent(periodVolumeKg, previousPeriodVolumeKg);
   }
@@ -642,8 +671,10 @@ export function getProgressScreenData(
 
   // Agrupar por exercício
   interface ExerciseSessionBest {
+    sessionId: string;
     sessionTime: number;
     maxE1rmKg: number;
+    maxBrzycki1rmKg: number;
     bestWeightKg: number;
     bestReps: number;
   }
@@ -670,15 +701,45 @@ export function getProgressScreenData(
       exerciseMap.set(r.exercise_id, entry);
     }
 
-    const setE1rm = calcEpley1RM(r.weight, r.reps);
+    const setE1rm = calcEpley1RM(r.weight, r.reps, null, maxReps);
+    const setBrzycki = calcBrzycki1RM(r.weight, r.reps, null, maxReps);
+    if (setE1rm <= 0 || setBrzycki <= 0) continue;
+
     const existing = entry.sessions.get(r.session_id);
-    if (!existing || setE1rm > existing.maxE1rmKg) {
+    if (!existing) {
       entry.sessions.set(r.session_id, {
+        sessionId: r.session_id,
         sessionTime: r.session_time,
         maxE1rmKg: setE1rm,
+        maxBrzycki1rmKg: setBrzycki,
         bestWeightKg: r.weight,
         bestReps: r.reps,
       });
+    } else {
+      if (setE1rm > existing.maxE1rmKg) {
+        existing.maxE1rmKg = setE1rm;
+        existing.bestWeightKg = r.weight;
+        existing.bestReps = r.reps;
+      }
+      if (setBrzycki > existing.maxBrzycki1rmKg) {
+        existing.maxBrzycki1rmKg = setBrzycki;
+      }
+    }
+  }
+
+  // Enriquecer evolutionPoints com 1RM estimado quando houver filtro de exercício
+  if (activeExerciseId) {
+    const activeExSessions = exerciseMap.get(activeExerciseId)?.sessions;
+    if (activeExSessions) {
+      for (const pt of evolutionPoints) {
+        const sessBest = activeExSessions.get(pt.sessionId);
+        if (sessBest) {
+          pt.epley1rmKg = sessBest.maxE1rmKg;
+          pt.brzycki1rmKg = sessBest.maxBrzycki1rmKg;
+          pt.bestWeightKg = sessBest.bestWeightKg;
+          pt.bestReps = sessBest.bestReps;
+        }
+      }
     }
   }
 
@@ -702,20 +763,35 @@ export function getProgressScreenData(
 
     let firstSession: ExerciseSessionBest;
     let recentSession: ExerciseSessionBest;
+    let curveSessions: ExerciseSessionBest[];
 
     if (periodSessionsForEx.length >= 2) {
       firstSession = periodSessionsForEx[0];
       recentSession = periodSessionsForEx[periodSessionsForEx.length - 1];
+      curveSessions = periodSessionsForEx;
     } else if (periodSessionsForEx.length === 1) {
       firstSession = chronoSessions[0];
       recentSession = periodSessionsForEx[0];
+      curveSessions = chronoSessions;
     } else {
       firstSession = chronoSessions[0];
       recentSession = chronoSessions[chronoSessions.length - 1];
+      curveSessions = chronoSessions;
     }
 
     const currentE1rmKg = recentSession.maxE1rmKg;
     const deltaKg = Math.round((currentE1rmKg - firstSession.maxE1rmKg) * 10) / 10;
+    const currentBrzycki1rmKg = recentSession.maxBrzycki1rmKg;
+    const brzyckiDeltaKg = Math.round((currentBrzycki1rmKg - firstSession.maxBrzycki1rmKg) * 10) / 10;
+
+    const history: Exercise1RMPoint[] = curveSessions.map((s) => ({
+      sessionId: s.sessionId,
+      date: s.sessionTime,
+      epley1rmKg: s.maxE1rmKg,
+      brzycki1rmKg: s.maxBrzycki1rmKg,
+      bestWeightKg: s.bestWeightKg,
+      bestReps: s.bestReps,
+    }));
 
     eligibleProgression.push({
       exerciseId,
@@ -724,9 +800,12 @@ export function getProgressScreenData(
       equipment: data.equipment,
       currentE1rmKg,
       deltaKg,
+      currentBrzycki1rmKg,
+      brzyckiDeltaKg,
       bestWeightKg: recentSession.bestWeightKg,
       bestReps: recentSession.bestReps,
       sessionCount: data.sessions.size,
+      history,
     });
   }
 
@@ -775,7 +854,7 @@ export function getProgressScreenData(
       const weight = Number.isFinite(r.weight) && r.weight > 0 ? r.weight : 0;
       const reps = Number.isFinite(r.reps) && r.reps >= 1 ? Math.round(r.reps) : 0;
       if (weight <= 0 || reps <= 0) continue;
-      const e1rm = calcEpley1RM(weight, reps);
+      const e1rm = calcEpley1RM(weight, reps, null, maxReps);
       prMap.set(r.exercise_id, {
         exerciseId: r.exercise_id,
         exerciseName: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
@@ -802,6 +881,7 @@ export function getProgressScreenData(
       previousPeriodVolumeKg !== null
         ? Math.round(previousPeriodVolumeKg * 100) / 100
         : null,
+    previousPeriodWorkoutCount,
     volumeDeltaPercent,
     periodComparisonLabel,
     periodValidSetsCount,
