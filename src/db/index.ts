@@ -5,3 +5,4 @@ export * from './client';
 export * from './library';
 export * from './workouts';
 export * from './progress';
+export * from './sessions';

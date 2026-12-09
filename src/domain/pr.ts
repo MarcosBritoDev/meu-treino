@@ -1,4 +1,6 @@
 import { PRResult } from './types';
+import { canGeneratePR } from './sessionMath';
+import { isDumbbellEquipment } from './exerciseCatalog';
 
 /**
  * Detecta se uma nova série constitui Recorde Pessoal (PR).
@@ -76,4 +78,90 @@ export function detectarPR(
   const isPrVolume = currentVolume > maxSingleSetVolume;
 
   return { isPrWeight, isPrVolume };
+}
+
+export interface ChronologicalSetForPR {
+  id: string;
+  weight: number;
+  reps: number;
+  type?: string | null;
+  isWarmup?: boolean;
+  completedAt?: number | null;
+}
+
+export interface RecalculatedPRFlag {
+  id: string;
+  isPrWeight: boolean;
+  isPrVolume: boolean;
+}
+
+/**
+ * Recalcula em ordem cronológica os flags `isPrWeight` e `isPrVolume`
+ * para todas as séries de um exercício.
+ *
+ * Regras:
+ * - Séries não concluídas (`completedAt == null`), de aquecimento (`warmup`),
+ *   `drop` ou técnicas de micro-pausa nunca geram PR e não entram no histórico.
+ * - A primeira série válida histórica estabelece a linha de base (`false, false`),
+ *   alinhado ao comportamento da ActiveSessionScreen.
+ * - Halteres aplicam fator 2× no cálculo de volume unitário.
+ */
+export function recalculateExercisePRFlags(
+  sets: ChronologicalSetForPR[],
+  equipment?: string | null
+): RecalculatedPRFlag[] {
+  const volumeFactor = isDumbbellEquipment(equipment) ? 2 : 1;
+  const validHistory: Array<{ weight: number; reps: number }> = [];
+  const results: RecalculatedPRFlag[] = [];
+
+  for (const s of sets) {
+    const weight = Number(s.weight) || 0;
+    const reps = Number(s.reps) || 0;
+    const isCompleted = s.completedAt !== null && s.completedAt !== undefined;
+
+    if (
+      !isCompleted ||
+      weight <= 0 ||
+      reps <= 0 ||
+      !canGeneratePR({ type: s.type ?? undefined, isWarmup: s.isWarmup })
+    ) {
+      results.push({ id: s.id, isPrWeight: false, isPrVolume: false });
+      continue;
+    }
+
+    if (validHistory.length === 0) {
+      validHistory.push({ weight, reps });
+      results.push({ id: s.id, isPrWeight: false, isPrVolume: false });
+      continue;
+    }
+
+    let maxWeight = 0;
+    let maxRepsAtMaxWeight = 0;
+    let maxSingleSetVolume = 0;
+
+    for (const h of validHistory) {
+      const hVol = h.weight * h.reps * volumeFactor;
+      if (hVol > maxSingleSetVolume) {
+        maxSingleSetVolume = hVol;
+      }
+
+      if (h.weight > maxWeight) {
+        maxWeight = h.weight;
+        maxRepsAtMaxWeight = h.reps;
+      } else if (Math.abs(h.weight - maxWeight) < 0.001 && h.reps > maxRepsAtMaxWeight) {
+        maxRepsAtMaxWeight = h.reps;
+      }
+    }
+
+    const isPrWeight =
+      weight > maxWeight ||
+      (Math.abs(weight - maxWeight) < 0.001 && reps > maxRepsAtMaxWeight);
+    const currentVolume = weight * reps * volumeFactor;
+    const isPrVolume = currentVolume > maxSingleSetVolume;
+
+    validHistory.push({ weight, reps });
+    results.push({ id: s.id, isPrWeight, isPrVolume });
+  }
+
+  return results;
 }
