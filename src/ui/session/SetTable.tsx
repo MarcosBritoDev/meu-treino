@@ -1747,6 +1747,22 @@ const SetRow = memo(function SetRow({
         ? String(Math.max(0, Math.round(Number(set.reps))))
         : ''
       : '';
+  const normalizedDisplayWeight = displayWeight === '—' ? '' : displayWeight;
+
+  const [localWeightText, setLocalWeightText] = useState(normalizedDisplayWeight);
+  const [localRepsText, setLocalRepsText] = useState(displayReps);
+
+  useEffect(() => {
+    if (!isWeightFocused) {
+      setLocalWeightText(normalizedDisplayWeight);
+    }
+  }, [set.id, normalizedDisplayWeight, isWeightFocused]);
+
+  useEffect(() => {
+    if (!isRepsFocused) {
+      setLocalRepsText(displayReps);
+    }
+  }, [set.id, displayReps, isRepsFocused]);
 
   const colWeightStyle = isNarrow ? s.activeColWeightNarrow : s.activeColWeight;
   const colRepsStyle = isNarrow ? s.activeColRepsNarrow : s.activeColReps;
@@ -1953,9 +1969,13 @@ const SetRow = memo(function SetRow({
         <TextInput
           ref={weightInputRef}
           allowFontScaling={true}
-          value={displayWeight === '—' ? '' : displayWeight}
-          onChangeText={(val) => onActiveChange?.(set.id, 'weight', val)}
+          value={isWeightFocused ? localWeightText : normalizedDisplayWeight}
+          onChangeText={(val) => {
+            setLocalWeightText(val);
+            onActiveChange?.(set.id, 'weight', val);
+          }}
           onFocus={() => {
+            setLocalWeightText(normalizedDisplayWeight);
             setIsWeightFocused(true);
             onEditWeight?.(set.id);
             onFocusInput?.(set.id, weightInputRef.current);
@@ -2106,9 +2126,14 @@ const SetRow = memo(function SetRow({
             <TextInput
               ref={repsInputRef}
               allowFontScaling={true}
-              value={displayReps}
-              onChangeText={(val) => onActiveChange?.(set.id, 'reps', val)}
+              value={isRepsFocused ? localRepsText : displayReps}
+              onChangeText={(val) => {
+                const digits = val.replace(/[^0-9]/g, '');
+                setLocalRepsText(digits);
+                onActiveChange?.(set.id, 'reps', digits);
+              }}
               onFocus={() => {
+                setLocalRepsText(displayReps);
                 setIsRepsFocused(true);
                 onEditReps?.(set.id);
                 onFocusInput?.(set.id, repsInputRef.current);
