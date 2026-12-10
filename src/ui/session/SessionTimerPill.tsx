@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, Pressable } from 'react-native';
+import { AppState, Pressable, View } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
-  css,
-  cubicBezier,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
@@ -17,7 +15,6 @@ import { Text } from '../Text';
 import { getSessionTokens } from './tokens';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
 
 interface Props {
   startedAt: number;
@@ -135,16 +132,7 @@ export const SessionTimerPill = React.memo(function SessionTimerPill({
       accessibilityLabel={isPaused ? 'Retomar treino' : 'Pausar treino'}
     >
       {({ pressed }) => (
-        <Animated.View
-          style={[
-            reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-            pressed
-              ? reducedMotion
-                ? pressStyles.pressedOpacityOnly
-                : pressStyles.pressed
-              : pressStyles.idle,
-          ]}
-        >
+        <View style={pressed ? { opacity: 0.78 } : undefined}>
           <Animated.View
             style={[
               styles.liveTimerPill,
@@ -163,35 +151,10 @@ export const SessionTimerPill = React.memo(function SessionTimerPill({
               </Text>
             </Animated.View>
           </Animated.View>
-        </Animated.View>
+        </View>
       )}
     </Pressable>
   );
-});
-
-const pressStyles = css.create({
-  transitionPress: {
-    transitionProperty: ['transform', 'opacity'],
-    transitionDuration: '120ms',
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: '120ms',
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  idle: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.97 }],
-  },
-  pressedOpacityOnly: {
-    opacity: 0.82,
-    transform: [{ scale: 1 }],
-  },
 });
 
 const makeStyles = (colors: ThemeColors) => {

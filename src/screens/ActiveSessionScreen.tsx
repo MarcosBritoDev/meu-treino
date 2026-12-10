@@ -16,8 +16,6 @@ import Animated, {
   Easing,
   ReduceMotion,
   cancelAnimation,
-  css,
-  cubicBezier,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -3876,28 +3874,21 @@ export const ActiveSessionScreen: React.FC = () => {
           accessibilityLabel="Adicionar exercício a este treino"
         >
           {({ pressed }) => (
-            <Animated.View
+            <View
               style={[
                 styles.addExerciseFooterButton,
-                reducedMotion
-                  ? pressStyles.transitionOpacity
-                  : pressStyles.transitionPress,
-                pressed
-                  ? reducedMotion
-                    ? pressStyles.pressedOpacityOnly
-                    : pressStyles.widePressed
-                  : pressStyles.idle,
+                pressed && { opacity: 0.78 },
               ]}
             >
               <Plus size={18} color={colors.primaryText} strokeWidth={2.4} />
               <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
                 Adicionar exercício
               </Text>
-            </Animated.View>
+            </View>
           )}
         </Pressable>
       ) : null,
-    [hasExercises, navigation, sessionId, styles.addExerciseFooterButton, styles.addExerciseFooterText, reducedMotion, colors.primaryText]
+    [hasExercises, navigation, sessionId, styles.addExerciseFooterButton, styles.addExerciseFooterText, colors.primaryText]
   );
 
   const renderExerciseItem = useCallback(
@@ -4015,21 +4006,16 @@ export const ActiveSessionScreen: React.FC = () => {
           accessibilityLabel="Iniciar descanso manual"
         >
           {({ pressed }) => (
-            <Animated.View
+            <View
               style={[
                 styles.topToolButton,
                 isNarrow && styles.topToolButtonNarrow,
-                reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                pressed
-                  ? reducedMotion
-                    ? pressStyles.pressedOpacityOnly
-                    : pressStyles.pressed
-                  : pressStyles.idle,
+                pressed && { opacity: 0.78 },
               ]}
             >
               <Timer size={18} color={colors.onSurfaceVariant} strokeWidth={2} />
               <Text numberOfLines={1} style={styles.topToolLabel}>Descanso</Text>
-            </Animated.View>
+            </View>
           )}
         </Pressable>
 
@@ -4053,20 +4039,15 @@ export const ActiveSessionScreen: React.FC = () => {
             accessibilityLabel="Finalizar treino"
           >
             {({ pressed }) => (
-              <Animated.View
+              <View
                 style={[
                   styles.finishCoralButton,
                   isNarrow && styles.finishCoralButtonNarrow,
-                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : pressStyles.pressed
-                    : pressStyles.idle,
+                  pressed && { opacity: 0.82 },
                 ]}
               >
                 <Text numberOfLines={1} style={styles.finishCoralText}>Finalizar</Text>
-              </Animated.View>
+              </View>
             )}
           </Pressable>
         </View>
@@ -4338,7 +4319,6 @@ export const ActiveSessionScreen: React.FC = () => {
             ? handleClearExerciseNote
             : undefined
         }
-        reducedMotion={reducedMotion}
       />
 
       {/* TOAST DE RECORDE */}
@@ -4361,7 +4341,6 @@ export const ActiveSessionScreen: React.FC = () => {
 };
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
 
 interface NoteEditorModalProps {
   visible: boolean;
@@ -4373,7 +4352,6 @@ interface NoteEditorModalProps {
   onClose: () => void;
   onSave: () => void;
   onClear?: () => void;
-  reducedMotion: boolean;
 }
 
 const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
@@ -4386,7 +4364,6 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   onClose,
   onSave,
   onClear,
-  reducedMotion,
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -4395,7 +4372,6 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   const backdropOpacity = useSharedValue(visible ? 1 : 0);
   const cardOpacity = useSharedValue(visible ? 1 : 0);
-  const cardScale = useSharedValue(visible || reducedMotion ? 1 : 0.95);
 
   useEffect(() => {
     if (visible) {
@@ -4408,7 +4384,6 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
       cancelAnimation(backdropOpacity);
       cancelAnimation(cardOpacity);
-      cancelAnimation(cardScale);
 
       backdropOpacity.set(0);
       cardOpacity.set(0);
@@ -4418,21 +4393,11 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
       cardOpacity.set(
         withTiming(1, { duration: 200, easing: EASE_OUT })
       );
-
-      if (reducedMotion) {
-        cardScale.set(1);
-      } else {
-        cardScale.set(0.95);
-        cardScale.set(
-          withTiming(1, { duration: 200, easing: EASE_OUT, reduceMotion: ReduceMotion.System })
-        );
-      }
     } else {
       wasVisibleRef.current = false;
       if (mounted) {
         cancelAnimation(backdropOpacity);
         cancelAnimation(cardOpacity);
-        cancelAnimation(cardScale);
 
         backdropOpacity.set(
           withTiming(0, { duration: 150, easing: EASE_OUT })
@@ -4448,16 +4413,9 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             }
           )
         );
-        if (reducedMotion) {
-          cardScale.set(1);
-        } else {
-          cardScale.set(
-            withTiming(0.95, { duration: 150, easing: EASE_OUT, reduceMotion: ReduceMotion.System })
-          );
-        }
       }
     }
-  }, [visible, mounted, reducedMotion, backdropOpacity, cardOpacity, cardScale]);
+  }, [visible, mounted, backdropOpacity, cardOpacity]);
 
   const backdropAnimatedStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.get(),
@@ -4465,7 +4423,6 @@ const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
 
   const cardAnimatedStyle = useAnimatedStyle(() => ({
     opacity: cardOpacity.get(),
-    transform: [{ scale: cardScale.get() }],
   }));
 
   if (!mounted) return null;
@@ -4702,24 +4659,17 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
             accessibilityLabel="Calcular porcentagem de carga"
           >
             {({ pressed }) => (
-              <Animated.View
+              <View
                 style={[
                   styles.menuOption,
-                  reducedMotion
-                    ? pressStyles.transitionOpacity
-                    : pressStyles.transitionRowPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
-                    : pressStyles.rowIdle,
+                  pressed && styles.rowPressedHighlightBg,
                 ]}
               >
                 <Percent size={20} color={colors.primaryText} strokeWidth={2} />
                 <Text variant="bodyLarge" style={styles.menuOptionText}>
                   Calcular % de carga
                 </Text>
-              </Animated.View>
+              </View>
             )}
           </Pressable>
 
@@ -4730,17 +4680,10 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
             accessibilityLabel="Alternar série de aquecimento"
           >
             {({ pressed }) => (
-              <Animated.View
+              <View
                 style={[
                   styles.menuOption,
-                  reducedMotion
-                    ? pressStyles.transitionOpacity
-                    : pressStyles.transitionRowPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
-                    : pressStyles.rowIdle,
+                  pressed && styles.rowPressedHighlightBg,
                 ]}
               >
                 <Flame size={20} color={colors.primaryText} strokeWidth={2} />
@@ -4749,7 +4692,7 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
                     ? 'Desmarcar aquecimento'
                     : 'Marcar como aquecimento'}
                 </Text>
-              </Animated.View>
+              </View>
             )}
           </Pressable>
 
@@ -4760,17 +4703,10 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
             accessibilityLabel="Remover série"
           >
             {({ pressed }) => (
-              <Animated.View
+              <View
                 style={[
                   styles.menuOption,
-                  reducedMotion
-                    ? pressStyles.transitionOpacity
-                    : pressStyles.transitionRowPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : [pressStyles.rowPressedHighlight, styles.rowPressedHighlightBg]
-                    : pressStyles.rowIdle,
+                  pressed && styles.rowPressedHighlightBg,
                 ]}
               >
                 <Trash2 size={20} color={colors.error} strokeWidth={2} />
@@ -4780,7 +4716,7 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
                 >
                   Remover série
                 </Text>
-              </Animated.View>
+              </View>
             )}
           </Pressable>
         </Animated.View>
@@ -4788,49 +4724,6 @@ const SetMenuSheet: React.FC<SetMenuSheetProps> = ({
     </Modal>
   );
 };
-
-const pressStyles = css.create({
-  transitionPress: {
-    transitionProperty: ['transform', 'opacity'],
-    transitionDuration: '120ms',
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionRowPress: {
-    transitionProperty: ['transform', 'opacity', 'backgroundColor'],
-    transitionDuration: '120ms',
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: '120ms',
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  idle: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  rowIdle: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-    backgroundColor: 'transparent',
-  },
-  pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.97 }],
-  },
-  widePressed: {
-    opacity: 0.88,
-    transform: [{ scale: 0.985 }],
-  },
-  rowPressedHighlight: {
-    opacity: 0.9,
-    transform: [{ scale: 0.985 }],
-  },
-  pressedOpacityOnly: {
-    opacity: 0.82,
-    transform: [{ scale: 1 }],
-  },
-});
 
 const makeStyles = (colors: ThemeColors) => {
   const T = getSessionTokens(colors);

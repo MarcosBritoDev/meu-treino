@@ -1,11 +1,5 @@
 import React, { useMemo } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
-import Animated, {
-  FadeIn,
-  FadeOut,
-  LinearTransition,
-  useReducedMotion,
-} from 'react-native-reanimated';
 import { fontFamilies, withAlpha, type ThemeColors } from '../theme';
 import { useThemedStyles } from '../theme/ThemeContext';
 import { Text } from './Text';
@@ -35,7 +29,6 @@ export const BarbellVisualizer: React.FC<BarbellVisualizerProps> = ({
   unit,
 }) => {
   const styles = useThemedStyles(makeStyles);
-  const reducedMotion = useReducedMotion();
 
   const expandedPlates = useMemo(() => {
     const list: { key: string; weight: number }[] = [];
@@ -104,11 +97,8 @@ export const BarbellVisualizer: React.FC<BarbellVisualizerProps> = ({
                   const spec = getPlateVisualSpec(plate.weight, unit);
                   const plateHeight = Math.round(MAX_PLATE_HEIGHT * spec.heightRatio);
                   return (
-                    <Animated.View
+                    <View
                       key={plate.key}
-                      entering={reducedMotion ? undefined : FadeIn.duration(180)}
-                      exiting={reducedMotion ? undefined : FadeOut.duration(130)}
-                      layout={reducedMotion ? undefined : LinearTransition.duration(180)}
                       style={styles.plateColumn}
                     >
                       <View style={styles.plateSlot}>
@@ -130,7 +120,7 @@ export const BarbellVisualizer: React.FC<BarbellVisualizerProps> = ({
                       >
                         {formatWeightLabel(plate.weight)}
                       </Text>
-                    </Animated.View>
+                    </View>
                   );
                 })}
                 <View style={styles.sleeveTip} />

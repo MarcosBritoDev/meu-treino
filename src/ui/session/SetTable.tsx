@@ -13,10 +13,7 @@ import {
 import { FlashList, FlashListRef } from '@shopify/flash-list';
 import Animated, {
   cancelAnimation,
-  css,
-  cubicBezier,
   Easing,
-  FadeIn,
   ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
@@ -74,19 +71,7 @@ import {
 } from '../../domain/techniqueMath';
 import { triggerHaptic } from '../haptics';
 
-const PRESS_DURATION = '120ms';
-const CHECK_STATE_DURATION = '150ms';
-const CHECK_UNCHECK_DURATION = '120ms';
-const ROW_STATE_DURATION = '150ms';
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
-
-const ROW_ENTER = FadeIn.duration(150)
-  .easing(EASE_OUT)
-  .reduceMotion(ReduceMotion.System);
-const ROW_ENTER_REDUCED = FadeIn.duration(150)
-  .easing(EASE_OUT)
-  .reduceMotion(ReduceMotion.Never);
 
 type PreviousSetLike =
   | PreviousVM
@@ -239,15 +224,6 @@ export function SetTable(p: SetTableProps) {
   const isNarrow = windowWidth <= 360;
   const innerFlashListRef = useRef<FlashListRef<SetVM>>(null);
 
-  // Rastreia IDs já montados para animar apenas novas séries inseridas após o mount inicial
-  const hasMountedRef = useRef(false);
-  const knownSetIdsRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    hasMountedRef.current = true;
-    knownSetIdsRef.current = new Set(p.sets.map((item) => item.id));
-  }, [p.sets]);
-
   useEffect(() => {
     if (activeMenuSetId !== null && !p.sets.some((item) => item.id === activeMenuSetId)) {
       setActiveMenuSetId(null);
@@ -305,10 +281,6 @@ export function SetTable(p: SetTableProps) {
 
   const setKeyExtractor = useCallback((item: SetVM) => item.id, []);
 
-  const rowEntering = isLargeList ? undefined : reducedMotion ? ROW_ENTER_REDUCED : ROW_ENTER;
-  const isNewRow = (setId: string) =>
-    !isLargeList && hasMountedRef.current && !knownSetIdsRef.current.has(setId);
-
   const truncateRefName = (name?: string) => {
     if (!name) return undefined;
     return name.length > 28 ? `${name.slice(0, 27)}…` : name;
@@ -356,13 +328,11 @@ export function SetTable(p: SetTableProps) {
           ? formatTarget(set, p.unit, refName)
           : '';
       const effort = rawEffort.replace(/\s*da anterior$/i, '');
-      const isNew = isNewRow(set.id);
       const isThreeLetters = badgeLabel.length >= 3;
 
       return (
-        <Animated.View
+        <View
           key={set.id}
-          entering={isNew ? rowEntering : undefined}
           style={s.previewRowWrap}
         >
           <Pressable
@@ -451,7 +421,7 @@ export function SetTable(p: SetTableProps) {
               </Pressable>
             </View>
           </Pressable>
-        </Animated.View>
+        </View>
       );
     };
 
@@ -669,7 +639,6 @@ export function SetTable(p: SetTableProps) {
     const renderQuickRow = (set: SetVM, i: number) => {
       const badgeLabel = displayLabels[i] ?? '';
       const prevItem = previousList[i] ?? (set as any).previous ?? null;
-      const isNew = isNewRow(set.id);
       const isActiveInBar = quickActiveSet?.id === set.id;
 
       const rowNode = (
@@ -697,15 +666,7 @@ export function SetTable(p: SetTableProps) {
         />
       );
 
-      if (isLargeList) {
-        return <View key={set.id}>{rowNode}</View>;
-      }
-
-      return (
-        <Animated.View key={set.id} entering={isNew ? rowEntering : undefined}>
-          {rowNode}
-        </Animated.View>
-      );
+      return <View key={set.id}>{rowNode}</View>;
     };
 
     return (
@@ -844,7 +805,6 @@ export function SetTable(p: SetTableProps) {
   const renderActiveRow = (set: SetVM, i: number) => {
     const badgeLabel = displayLabels[i] ?? '';
     const prevItem = previousList[i] ?? (set as any).previous ?? null;
-    const isNew = isNewRow(set.id);
 
     const rowNode = (
       <SetRow
@@ -871,18 +831,7 @@ export function SetTable(p: SetTableProps) {
       />
     );
 
-    if (isLargeList) {
-      return <View key={set.id}>{rowNode}</View>;
-    }
-
-    return (
-      <Animated.View
-        key={set.id}
-        entering={isNew ? rowEntering : undefined}
-      >
-        {rowNode}
-      </Animated.View>
-    );
+    return <View key={set.id}>{rowNode}</View>;
   };
 
   return (
@@ -1431,21 +1380,14 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
               }
             >
               {({ pressed }) => (
-                <Animated.View
+                <View
                   style={[
                     s.quickConfirmBtn,
-                    reducedMotion
-                      ? pressStyles.transitionOpacity
-                      : pressStyles.transitionPress,
-                    pressed
-                      ? reducedMotion
-                        ? pressStyles.pressedOpacityOnly
-                        : pressStyles.pressed
-                      : pressStyles.idle,
+                    pressed && { opacity: 0.78 },
                   ]}
                 >
                   <Check size={20} color={colors.onPrimary} strokeWidth={2.8} />
-                </Animated.View>
+                </View>
               )}
             </Pressable>
           )}
@@ -1467,10 +1409,7 @@ interface AnimatedCheckButtonProps {
 }
 
 const AnimatedCheckButton = memo(function AnimatedCheckButton({
-  setId,
   done,
-  reducedMotion,
-  disableHeavyMotion = false,
   onPress,
   accessibilityRole,
   accessibilityState,
@@ -1478,51 +1417,6 @@ const AnimatedCheckButton = memo(function AnimatedCheckButton({
 }: AnimatedCheckButtonProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
-  const prevStateRef = useRef<{ id: string; done: boolean }>({ id: setId, done });
-  const circleScaleSV = useSharedValue(1);
-  const iconScaleSV = useSharedValue(1);
-
-  useLayoutEffect(() => {
-    const prev = prevStateRef.current;
-    if (prev.id !== setId) {
-      // Célula reciclada pela FlashList: sincroniza silenciosamente sem re-animar
-      prevStateRef.current = { id: setId, done };
-      cancelAnimation(circleScaleSV);
-      cancelAnimation(iconScaleSV);
-      circleScaleSV.set(1);
-      iconScaleSV.set(1);
-      return;
-    }
-
-    if (!prev.done && done && !reducedMotion && !disableHeavyMotion) {
-      cancelAnimation(circleScaleSV);
-      cancelAnimation(iconScaleSV);
-      circleScaleSV.set(0.9);
-      circleScaleSV.set(
-        withSpring(1, {
-          duration: 240,
-          dampingRatio: 0.72,
-          reduceMotion: ReduceMotion.System,
-        })
-      );
-      iconScaleSV.set(0.82);
-      iconScaleSV.set(withTiming(1, { duration: 150, easing: EASE_OUT }));
-    } else if ((prev.done && !done) || reducedMotion || disableHeavyMotion) {
-      cancelAnimation(circleScaleSV);
-      cancelAnimation(iconScaleSV);
-      circleScaleSV.set(1);
-      iconScaleSV.set(1);
-    }
-
-    prevStateRef.current = { id: setId, done };
-  }, [setId, done, reducedMotion, disableHeavyMotion, circleScaleSV, iconScaleSV]);
-
-  const circleConfirmStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: circleScaleSV.get() }],
-  }));
-  const iconConfirmStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: iconScaleSV.get() }],
-  }));
 
   return (
     <Pressable
@@ -1533,48 +1427,17 @@ const AnimatedCheckButton = memo(function AnimatedCheckButton({
       accessibilityState={accessibilityState}
       accessibilityLabel={accessibilityLabel}
     >
-      {({ pressed }) =>
-        disableHeavyMotion ? (
-          <View style={[s.checkPressable, pressed && { opacity: 0.78 }]}>
-            <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
-              <Check
-                size={17}
-                color={done ? colors.onSuccess : colors.onSurfaceVariant}
-                strokeWidth={done ? 3 : 2.2}
-              />
-            </View>
+      {({ pressed }) => (
+        <View style={[s.checkPressable, pressed && { opacity: 0.78 }]}>
+          <View style={[s.checkCircle, done ? s.checkCircleDone : s.checkCirclePending]}>
+            <Check
+              size={17}
+              color={done ? colors.onSuccess : colors.onSurfaceVariant}
+              strokeWidth={done ? 3 : 2.2}
+            />
           </View>
-        ) : (
-          <Animated.View
-            style={[
-              s.checkPressable,
-              reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-              pressed
-                ? reducedMotion
-                  ? pressStyles.pressedOpacityOnly
-                  : pressStyles.pressed
-                : pressStyles.idle,
-            ]}
-          >
-            <Animated.View
-              style={[
-                s.checkCircle,
-                done ? pressStyles.transitionCheckState : pressStyles.transitionCheckUncheck,
-                done ? s.checkCircleDone : s.checkCirclePending,
-                circleConfirmStyle,
-              ]}
-            >
-              <Animated.View style={iconConfirmStyle}>
-                <Check
-                  size={17}
-                  color={done ? colors.onSuccess : colors.onSurfaceVariant}
-                  strokeWidth={done ? 3 : 2.2}
-                />
-              </Animated.View>
-            </Animated.View>
-          </Animated.View>
-        )
-      }
+        </View>
+      )}
     </Pressable>
   );
 });
@@ -1780,39 +1643,16 @@ const SetRow = memo(function SetRow({
   const colCheckStyle = isNarrow ? s.activeColCheckNarrow : s.activeColCheck;
   const colTechStyle = isNarrow ? s.activeColTechniqueNarrow : s.activeColTechnique;
 
-  const highlightLayers = [
-    { key: 'done', active: done && !current && !isTechniqueActive, layerStyle: s.activeRowDone },
-    { key: 'current', active: current, layerStyle: s.activeRowCurrent },
-    { key: 'dock', active: isTechniqueActive, layerStyle: s.activeRowDockActive },
-  ];
-
   return (
     <View
       style={[
         s.activeRow,
         isNarrow && s.activeRowNarrow,
-        disableHeavyMotion && done && !current && !isTechniqueActive && s.activeRowDone,
-        disableHeavyMotion && current && s.activeRowCurrent,
-        disableHeavyMotion && isTechniqueActive && s.activeRowDockActive,
+        done && !current && !isTechniqueActive && s.activeRowDone,
+        current && s.activeRowCurrent,
+        isTechniqueActive && s.activeRowDockActive,
       ]}
     >
-      {/* Camadas absolutas de destaque para animar apenas opacity e scale sem causar reflow */}
-      {!disableHeavyMotion && highlightLayers.map((layer) => (
-        <Animated.View
-          key={layer.key}
-          pointerEvents="none"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[
-            s.layerFill,
-            layer.layerStyle,
-            pressStyles.transitionStateOpacity,
-            layer.active
-              ? pressStyles.stateVisible
-              : pressStyles.stateHiddenOpacityOnly,
-          ]}
-        />
-      ))}
       {/* 1. SÉRIE BADGE */}
       <View style={s.activeColSerie}>
         {isMicroPause ? (
@@ -2083,24 +1923,17 @@ const SetRow = memo(function SetRow({
                   accessibilityLabel={`Iniciar ${effort || 'técnica'} na série ${label}`}
                 >
                   {({ pressed }) => (
-                    <Animated.View
+                    <View
                       style={[
                         s.techniqueStartBtn,
-                        reducedMotion
-                          ? pressStyles.transitionOpacity
-                          : pressStyles.transitionPress,
-                        pressed
-                          ? reducedMotion
-                            ? pressStyles.pressedOpacityOnly
-                            : pressStyles.pressed
-                          : pressStyles.idle,
+                        pressed && { opacity: 0.78 },
                       ]}
                     >
                       <Play size={12} color={colors.onSurface} fill={colors.onSurface} />
                       <Text allowFontScaling={true} numberOfLines={1} style={s.techniqueStartBtnText}>
                         Iniciar
                       </Text>
-                    </Animated.View>
+                    </View>
                   )}
                 </Pressable>
               ) : (
@@ -2116,17 +1949,10 @@ const SetRow = memo(function SetRow({
                   accessibilityLabel={`${inProgressLabel}, abrir controles da técnica para série ${label}`}
                 >
                   {({ pressed }) => (
-                    <Animated.View
+                    <View
                       style={[
                         s.techniqueProgressBtn,
-                        reducedMotion
-                          ? pressStyles.transitionOpacity
-                          : pressStyles.transitionPress,
-                        pressed
-                          ? reducedMotion
-                            ? pressStyles.pressedOpacityOnly
-                            : pressStyles.pressed
-                          : pressStyles.idle,
+                        pressed && { opacity: 0.78 },
                       ]}
                     >
                       <Timer size={13} color={colors.onPrimaryContainer} strokeWidth={2.2} />
@@ -2137,7 +1963,7 @@ const SetRow = memo(function SetRow({
                       >
                         {inProgressLabel}
                       </Text>
-                    </Animated.View>
+                    </View>
                   )}
                 </Pressable>
               )}
@@ -2203,52 +2029,6 @@ const SetRow = memo(function SetRow({
       )}
     </View>
   );
-});
-
-const pressStyles = css.create({
-  transitionPress: {
-    transitionProperty: ['transform', 'opacity'],
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionCheckState: {
-    transitionProperty: ['backgroundColor', 'opacity'],
-    transitionDuration: CHECK_STATE_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionCheckUncheck: {
-    transitionProperty: ['backgroundColor', 'opacity'],
-    transitionDuration: CHECK_UNCHECK_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionStateOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: ROW_STATE_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  idle: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  stateVisible: {
-    opacity: 1,
-  },
-  stateHiddenOpacityOnly: {
-    opacity: 0,
-  },
-  pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.96 }],
-  },
-  pressedOpacityOnly: {
-    opacity: 0.82,
-    transform: [{ scale: 1 }],
-  },
 });
 
 const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) =>

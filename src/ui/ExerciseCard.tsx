@@ -9,11 +9,6 @@ import {
   Alert,
   useWindowDimensions,
 } from 'react-native';
-import Animated, {
-  css,
-  cubicBezier,
-  useReducedMotion,
-} from 'react-native-reanimated';
 import {
   Clock,
   Plus,
@@ -42,9 +37,6 @@ import { fontFamilies, withAlpha, type ThemeColors, type ThemeDefinition } from 
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { getSessionTokens } from './session/tokens';
 import { triggerHaptic } from './haptics';
-
-const PRESS_DURATION = '120ms';
-const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
 
 export interface ExerciseCardProps {
   index: number;
@@ -152,7 +144,6 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
   const [localNoteModalVisible, setLocalNoteModalVisible] = useState(false);
   const [localNoteValue, setLocalNoteValue] = useState('');
-  const reducedMotion = useReducedMotion();
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const { width: windowWidth } = useWindowDimensions();
@@ -340,20 +331,15 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
             accessibilityLabel={`Descanso ${formatRestShort(restSeconds)}. Tocar para alternar.`}
           >
             {({ pressed }) => (
-              <Animated.View
+              <View
                 style={[
                   styles.restBadgeBtn,
-                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : pressStyles.pressed
-                    : pressStyles.idle,
+                  pressed && { opacity: 0.78 },
                 ]}
               >
                 <Clock size={13} color={colors.primaryText} strokeWidth={2.2} />
                 <Text style={styles.restBadgeText}>{formatRestShort(restSeconds)}</Text>
-              </Animated.View>
+              </View>
             )}
           </Pressable>
 
@@ -366,19 +352,14 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
             accessibilityLabel={`Mais opções para ${exercise.name}`}
           >
             {({ pressed }) => (
-              <Animated.View
+              <View
                 style={[
                   styles.headerMoreBtn,
-                  reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                  pressed
-                    ? reducedMotion
-                      ? pressStyles.pressedOpacityOnly
-                      : pressStyles.pressed
-                    : pressStyles.idle,
+                  pressed && { opacity: 0.78 },
                 ]}
               >
                 <MoreHorizontal size={18} color={colors.onSurfaceVariant} />
-              </Animated.View>
+              </View>
             )}
           </Pressable>
         </View>
@@ -461,20 +442,15 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
                 accessibilityLabel="Adicionar série"
               >
                 {({ pressed }) => (
-                  <Animated.View
+                  <View
                     style={[
                       styles.footerActionBtn,
-                      reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                      pressed
-                        ? reducedMotion
-                          ? pressStyles.pressedOpacityOnly
-                          : pressStyles.pressed
-                        : pressStyles.idle,
+                      pressed && { opacity: 0.78 },
                     ]}
                   >
                     <Plus size={15} color={colors.primaryText} strokeWidth={2.4} />
                     <Text style={styles.addSetText}>Adicionar série</Text>
-                  </Animated.View>
+                  </View>
                 )}
               </Pressable>
 
@@ -489,20 +465,15 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
                 accessibilityLabel="Substituir exercício"
               >
                 {({ pressed }) => (
-                  <Animated.View
+                  <View
                     style={[
                       styles.footerActionBtn,
-                      reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                      pressed
-                        ? reducedMotion
-                          ? pressStyles.pressedOpacityOnly
-                          : pressStyles.pressed
-                        : pressStyles.idle,
+                      pressed && { opacity: 0.78 },
                     ]}
                   >
                     <RefreshCw size={13} color={colors.onSurfaceVariant} strokeWidth={2} />
                     <Text style={styles.swapText}>Substituir</Text>
-                  </Animated.View>
+                  </View>
                 )}
               </Pressable>
 
@@ -518,20 +489,15 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
                   accessibilityLabel="Calculadora de anilhas"
                 >
                   {({ pressed }) => (
-                    <Animated.View
+                    <View
                       style={[
                         styles.footerActionBtn,
-                        reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-                        pressed
-                          ? reducedMotion
-                            ? pressStyles.pressedOpacityOnly
-                            : pressStyles.pressed
-                          : pressStyles.idle,
+                        pressed && { opacity: 0.78 },
                       ]}
                     >
                       <Calculator size={13} color={colors.onSurfaceVariant} strokeWidth={2} />
                       <Text style={styles.swapText}>Anilhas</Text>
-                    </Animated.View>
+                    </View>
                   )}
                 </Pressable>
               )}
@@ -773,31 +739,6 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
       )}
     </View>
   );
-});
-
-const pressStyles = css.create({
-  transitionPress: {
-    transitionProperty: ['transform', 'opacity'],
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  idle: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.97 }],
-  },
-  pressedOpacityOnly: {
-    opacity: 0.82,
-    transform: [{ scale: 1 }],
-  },
 });
 
 const makeStyles = (colors: ThemeColors, theme: ThemeDefinition) => {

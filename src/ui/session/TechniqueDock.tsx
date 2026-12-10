@@ -11,8 +11,6 @@ import {
   findNodeHandle,
 } from 'react-native';
 import Animated, {
-  css,
-  cubicBezier,
   useSharedValue,
   useAnimatedStyle,
   withSpring,
@@ -67,8 +65,6 @@ import { BlockGrid } from './BlockGrid';
 import { F } from './tokens';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
-const PRESS_DURATION = '120ms';
 const SHEET_DISMISS_RATIO = 0.4;
 
 // Projeção exponencial (estilo iOS) para decidir fechamento por velocidade de flick.
@@ -1825,7 +1821,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                         }
                       >
                         {({ pressed }) => (
-                          <Animated.View
+                          <View
                             style={[
                               s.mainActionBtn,
                               isMyoRepsBelowMin
@@ -1833,13 +1829,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                                 : isLastAllowedBlock
                                   ? s.mainActionBtnGreen
                                   : s.mainActionBtnCoral,
-                              reducedMotion
-                                ? pressStyles.transitionOpacity
-                                : pressStyles.transitionPress,
-                              pressed &&
-                                (reducedMotion
-                                  ? pressStyles.actionPressedOpacityOnly
-                                  : pressStyles.actionPressed),
+                              pressed && { opacity: 0.85 },
                             ]}
                           >
                             <Text
@@ -1855,7 +1845,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                                   ? 'Concluir série'
                                   : `Feito · Pausar ${intraRestS}s`}
                             </Text>
-                          </Animated.View>
+                          </View>
                         )}
                       </Pressable>
                     </View>
@@ -1918,19 +1908,12 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                     }
                   >
                     {({ pressed }) => (
-                      <Animated.View
+                      <View
                         style={[
                           s.mainActionBtn,
                           s.mainActionBtnGreen,
                           subReps.length === 0 && s.mainActionBtnDisabled,
-                          reducedMotion
-                            ? pressStyles.transitionOpacity
-                            : pressStyles.transitionPress,
-                          pressed &&
-                            subReps.length > 0 &&
-                            (reducedMotion
-                              ? pressStyles.actionPressedOpacityOnly
-                              : pressStyles.actionPressed),
+                          pressed && subReps.length > 0 && { opacity: 0.85 },
                         ]}
                       >
                         <Text
@@ -1942,7 +1925,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
                         >
                           {subReps.length === 0 ? 'Nenhum bloco feito' : 'Concluir série'}
                         </Text>
-                      </Animated.View>
+                      </View>
                     )}
                   </Pressable>
                 </View>
@@ -2674,51 +2657,18 @@ const StepperPressButton = React.memo(function StepperPressButton({
       accessibilityValue={accessibilityValue}
     >
       {({ pressed }) => (
-        <Animated.View
+        <View
           style={[
             s.stepperBtn,
-            reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
             pressed && s.stepperBtnPressed,
-            pressed &&
-              (reducedMotion
-                ? pressStyles.stepperPressedOpacityOnly
-                : pressStyles.stepperPressed),
+            pressed && { opacity: 0.82 },
           ]}
         >
           {children}
-        </Animated.View>
+        </View>
       )}
     </Pressable>
   );
-});
-
-const pressStyles = css.create({
-  transitionPress: {
-    transitionProperty: ['transform', 'opacity'],
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  stepperPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.97 }],
-  },
-  stepperPressedOpacityOnly: {
-    opacity: 0.82,
-    transform: [{ scale: 1 }],
-  },
-  actionPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.97 }],
-  },
-  actionPressedOpacityOnly: {
-    opacity: 0.88,
-    transform: [{ scale: 1 }],
-  },
 });
 
 const makeStyles = (colors: ThemeColors) =>

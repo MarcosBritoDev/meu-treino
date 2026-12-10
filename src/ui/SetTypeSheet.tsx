@@ -9,7 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import Animated, { css, cubicBezier, useReducedMotion } from 'react-native-reanimated';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { triggerHaptic } from './haptics';
@@ -17,9 +17,6 @@ import { formatWeight, Unit, SetType, canAddDropAtEnd } from '../domain/sessionM
 import { fontFamilies, radii, spacing, withAlpha } from '../theme';
 import type { ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-
-const PRESS_DURATION = '120ms';
-const EASE_OUT_CSS = cubicBezier(0.23, 1, 0.32, 1);
 
 export type SetTypeOptionKey =
   | 'warmup'
@@ -219,18 +216,12 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
         pressRetentionOffset={16}
       >
         {({ pressed }) => (
-          <Animated.View
+          <View
             style={[
               styles.optionCard,
               isAdvanced && styles.advancedCard,
               isDisabled && styles.optionCardDisabled,
               pressed && !isDisabled && styles.optionCardPressed,
-              reducedMotion ? pressStyles.transitionOpacity : pressStyles.transitionPress,
-              pressed && !isDisabled
-                ? reducedMotion
-                  ? pressStyles.pressedOpacityOnly
-                  : pressStyles.pressed
-                : pressStyles.idle,
             ]}
           >
             <View
@@ -267,7 +258,7 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
                 {opt.desc}
               </Text>
             </View>
-          </Animated.View>
+          </View>
         )}
       </Pressable>
     );
@@ -337,31 +328,6 @@ export const SetTypeSheet: React.FC<SetTypeSheetProps> = ({
     </Modal>
   );
 };
-
-const pressStyles = css.create({
-  transitionPress: {
-    transitionProperty: ['transform', 'opacity'],
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT_CSS,
-  },
-  idle: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  pressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.96 }],
-  },
-  pressedOpacityOnly: {
-    opacity: 0.85,
-    transform: [{ scale: 1 }],
-  },
-});
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   keyboardContainer: {

@@ -1,12 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
 import { Target } from 'lucide-react-native';
 import { fontFamilies, radii, spacing, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
@@ -14,8 +7,6 @@ import { BottomSheet } from './BottomSheet';
 import { Button } from './Button';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
-
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 export interface WeeklyGoalSheetProps {
   visible: boolean;
@@ -39,39 +30,23 @@ interface GoalPillProps {
 
 const GoalPill: React.FC<GoalPillProps> = ({ dayCount, selected, onSelect }) => {
   const styles = useThemedStyles(createStyles);
-  const reducedMotion = useReducedMotion();
-  const scale = useSharedValue(1);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
-
-  const handlePressIn = () => {
-    if (!reducedMotion) {
-      scale.value = withTiming(0.94, { duration: 110, easing: EASE_OUT });
-    }
-  };
-
-  const handlePressOut = () => {
-    if (!reducedMotion) {
-      scale.value = withTiming(1, { duration: 160, easing: EASE_OUT });
-    }
-  };
 
   return (
-    <Animated.View style={[styles.pillWrapper, animatedStyle]}>
+    <View style={styles.pillWrapper}>
       <Pressable
         onPress={() => {
           triggerHaptic('selection');
           onSelect(dayCount);
         }}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
         accessible={true}
         accessibilityRole="button"
         accessibilityState={{ selected }}
         accessibilityLabel={`${dayCount} ${dayCount === 1 ? 'treino' : 'treinos'} por semana`}
-        style={[styles.pill, selected && styles.pillSelected]}
+        style={({ pressed }) => [
+          styles.pill,
+          selected && styles.pillSelected,
+          pressed && { opacity: 0.78 },
+        ]}
       >
         <Text
           variant="numberMedium"
@@ -81,7 +56,7 @@ const GoalPill: React.FC<GoalPillProps> = ({ dayCount, selected, onSelect }) => 
           {dayCount}
         </Text>
       </Pressable>
-    </Animated.View>
+    </View>
   );
 };
 

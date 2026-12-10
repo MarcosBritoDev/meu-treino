@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { css, cubicBezier, useReducedMotion } from 'react-native-reanimated';
 import { Check } from 'lucide-react-native';
 import { triggerHaptic } from '../haptics';
 import type { ThemeColors } from '../../theme/colors';
@@ -9,9 +8,6 @@ import { F } from './tokens';
 
 const CELL_GAP = 8;
 const CELL_HEIGHT = 56;
-const STATE_DURATION = '180ms';
-const PRESS_DURATION = '120ms';
-const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
 
 type BlockState = 'pending' | 'current' | 'done';
 
@@ -32,7 +28,6 @@ interface BlockCellProps {
   currentDisplayReps: number;
   targetBlockReps: number;
   isRestingNow: boolean;
-  reducedMotion: boolean;
   onPressDoneBlock: (index: number, reps: number) => void;
 }
 
@@ -44,145 +39,81 @@ const BlockCell = React.memo(function BlockCell({
   currentDisplayReps,
   targetBlockReps,
   isRestingNow,
-  reducedMotion,
   onPressDoneBlock,
 }: BlockCellProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
   const isDone = state === 'done';
   const isCurrent = state === 'current';
-  const isPending = state === 'pending';
-
-  // Preserva o último valor exibido durante o fade-out para evitar salto numérico ao sair de ativo/concluído.
-  const lastDoneRepsRef = useRef<number>(doneReps ?? targetBlockReps);
-  const lastCurrentRepsRef = useRef<number>(currentDisplayReps);
-  useEffect(() => {
-    if (isDone && doneReps !== undefined) {
-      lastDoneRepsRef.current = doneReps;
-    }
-  }, [isDone, doneReps]);
-  useEffect(() => {
-    if (isCurrent) {
-      lastCurrentRepsRef.current = currentDisplayReps;
-    }
-  }, [isCurrent, currentDisplayReps]);
-
-  const shownDoneReps = isDone && doneReps !== undefined ? doneReps : lastDoneRepsRef.current;
-  const shownCurrentReps = isCurrent ? currentDisplayReps : lastCurrentRepsRef.current;
   const cellSizeStyle = { width: cellWidth, height: CELL_HEIGHT };
 
-  return (
-    <View style={[s.cellSlot, cellSizeStyle]}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          animStyles.layerBase,
-          s.blockBox,
-          s.blockBoxPending,
-          reducedMotion ? animStyles.transitionOpacity : animStyles.transitionState,
-          isPending
-            ? animStyles.stateVisible
-            : reducedMotion
-              ? animStyles.stateHiddenOpacityOnly
-              : animStyles.stateHiddenPending,
-        ]}
-        accessible={isPending}
-        accessibilityElementsHidden={!isPending}
-        importantForAccessibility={isPending ? 'yes' : 'no-hide-descendants'}
-        accessibilityLabel={`Bloco ${idx + 1} pendente, meta ${targetBlockReps} repetições`}
-      >
-        <Text allowFontScaling={true} style={s.blockBoxIndexPending}>
-          {`B${idx + 1}`}
-        </Text>
-        <Text allowFontScaling={true} style={s.blockBoxMetaPending}>
-          {`meta ${targetBlockReps}`}
-        </Text>
-      </Animated.View>
-
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          animStyles.layerBase,
-          s.blockBox,
-          s.blockBoxCurrent,
-          reducedMotion ? animStyles.transitionOpacity : animStyles.transitionState,
-          isCurrent
-            ? animStyles.stateVisible
-            : reducedMotion
-              ? animStyles.stateHiddenOpacityOnly
-              : animStyles.stateHiddenCurrent,
-        ]}
-        accessible={isCurrent}
-        accessibilityElementsHidden={!isCurrent}
-        importantForAccessibility={isCurrent ? 'yes' : 'no-hide-descendants'}
-        accessibilityLabel={`Bloco ${idx + 1} em execução agora, ${shownCurrentReps} repetições, meta ${targetBlockReps}`}
-      >
-        <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
-          {`B${idx + 1}`}
-        </Text>
-        <Text allowFontScaling={true} style={s.blockBoxValCurrent}>
-          {shownCurrentReps}
-        </Text>
-        <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
-          {isRestingNow ? 'Próximo' : 'Agora'}
-        </Text>
-      </Animated.View>
-
-      <View
-        style={s.layerFill}
-        pointerEvents={isDone ? 'auto' : 'none'}
-        accessibilityElementsHidden={!isDone}
-        importantForAccessibility={isDone ? 'yes' : 'no-hide-descendants'}
-      >
+  if (isDone) {
+    const shownDoneReps = doneReps ?? targetBlockReps;
+    return (
+      <View style={[s.cellSlot, cellSizeStyle]}>
         <Pressable
-          disabled={!isDone}
           onPress={() => {
-            if (!isDone) return;
             triggerHaptic('selection');
             onPressDoneBlock(idx, shownDoneReps);
           }}
           hitSlop={4}
           pressRetentionOffset={16}
-          style={s.layerFill}
-          accessible={isDone}
+          style={({ pressed }) => [
+            s.layerFill,
+            s.blockBox,
+            s.blockBoxDone,
+            pressed && { opacity: 0.78 },
+          ]}
+          accessible={true}
           accessibilityRole="button"
           accessibilityLabel={`Bloco ${idx + 1} concluído com ${shownDoneReps} repetições. Tocar para editar ou resetar`}
         >
-          {({ pressed }) => (
-            <Animated.View
-              style={[
-                animStyles.layerBase,
-                s.blockBox,
-                s.blockBoxDone,
-                reducedMotion
-                  ? animStyles.transitionOpacity
-                  : pressed && isDone
-                    ? animStyles.transitionPress
-                    : animStyles.transitionState,
-                isDone
-                  ? pressed
-                    ? reducedMotion
-                      ? animStyles.stateDonePressedOpacityOnly
-                      : animStyles.stateDonePressed
-                    : animStyles.stateVisible
-                  : reducedMotion
-                    ? animStyles.stateHiddenOpacityOnly
-                    : animStyles.stateHiddenDone,
-              ]}
-            >
-              <View style={s.blockBoxTopRow}>
-                <Text allowFontScaling={true} style={s.blockBoxIndexDone}>
-                  {`B${idx + 1}`}
-                </Text>
-                <Check size={12} color={colors.onSuccess} strokeWidth={3} />
-              </View>
-              <Text allowFontScaling={true} style={s.blockBoxValDone}>
-                {shownDoneReps}
-              </Text>
-            </Animated.View>
-          )}
+          <View style={s.blockBoxTopRow}>
+            <Text allowFontScaling={true} style={s.blockBoxIndexDone}>
+              {`B${idx + 1}`}
+            </Text>
+            <Check size={12} color={colors.onSuccess} strokeWidth={3} />
+          </View>
+          <Text allowFontScaling={true} style={s.blockBoxValDone}>
+            {shownDoneReps}
+          </Text>
         </Pressable>
       </View>
+    );
+  }
+
+  if (isCurrent) {
+    return (
+      <View
+        style={[s.cellSlot, cellSizeStyle, s.blockBox, s.blockBoxCurrent]}
+        accessible={true}
+        accessibilityLabel={`Bloco ${idx + 1} em execução agora, ${currentDisplayReps} repetições, meta ${targetBlockReps}`}
+      >
+        <Text allowFontScaling={true} style={s.blockBoxIndexCurrent}>
+          {`B${idx + 1}`}
+        </Text>
+        <Text allowFontScaling={true} style={s.blockBoxValCurrent}>
+          {currentDisplayReps}
+        </Text>
+        <Text allowFontScaling={true} style={s.blockBoxNowLabel}>
+          {isRestingNow ? 'Próximo' : 'Agora'}
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[s.cellSlot, cellSizeStyle, s.blockBox, s.blockBoxPending]}
+      accessible={true}
+      accessibilityLabel={`Bloco ${idx + 1} pendente, meta ${targetBlockReps} repetições`}
+    >
+      <Text allowFontScaling={true} style={s.blockBoxIndexPending}>
+        {`B${idx + 1}`}
+      </Text>
+      <Text allowFontScaling={true} style={s.blockBoxMetaPending}>
+        {`meta ${targetBlockReps}`}
+      </Text>
     </View>
   );
 });
@@ -198,7 +129,6 @@ export const BlockGrid = React.memo(function BlockGrid({
   const s = useThemedStyles(makeStyles);
   const { width: windowWidth } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState<number>(0);
-  const reducedMotion = useReducedMotion();
 
   const cols = totalBlocks <= 4 ? Math.max(1, totalBlocks) : 4;
   const effectiveWidth =
@@ -246,7 +176,6 @@ export const BlockGrid = React.memo(function BlockGrid({
                 currentDisplayReps={state === 'current' ? currentBlockDisplayReps : targetBlockReps}
                 targetBlockReps={targetBlockReps}
                 isRestingNow={state === 'current' ? isRestingNow : false}
-                reducedMotion={reducedMotion}
                 onPressDoneBlock={onPressDoneBlock}
               />
             );
@@ -255,59 +184,6 @@ export const BlockGrid = React.memo(function BlockGrid({
       ))}
     </View>
   );
-});
-
-const animStyles = css.create({
-  layerBase: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  transitionState: {
-    transitionProperty: ['opacity', 'transform'],
-    transitionDuration: STATE_DURATION,
-    transitionTimingFunction: EASE_OUT,
-  },
-  transitionPress: {
-    transitionProperty: ['opacity', 'transform'],
-    transitionDuration: PRESS_DURATION,
-    transitionTimingFunction: EASE_OUT,
-  },
-  transitionOpacity: {
-    transitionProperty: 'opacity',
-    transitionDuration: STATE_DURATION,
-    transitionTimingFunction: EASE_OUT,
-  },
-  stateVisible: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  stateHiddenPending: {
-    opacity: 0,
-    transform: [{ scale: 0.97 }],
-  },
-  stateHiddenCurrent: {
-    opacity: 0,
-    transform: [{ scale: 0.95 }],
-  },
-  stateHiddenDone: {
-    opacity: 0,
-    transform: [{ scale: 0.94 }],
-  },
-  stateHiddenOpacityOnly: {
-    opacity: 0,
-    transform: [{ scale: 1 }],
-  },
-  stateDonePressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.97 }],
-  },
-  stateDonePressedOpacityOnly: {
-    opacity: 0.85,
-    transform: [{ scale: 1 }],
-  },
 });
 
 const makeStyles = (colors: ThemeColors) => ({

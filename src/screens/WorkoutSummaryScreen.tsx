@@ -4,8 +4,6 @@ import {
   ScrollView,
   StyleSheet,
   Pressable,
-  Animated,
-  AccessibilityInfo,
   BackHandler,
   TextInput,
 } from 'react-native';
@@ -106,32 +104,6 @@ export const WorkoutSummaryScreen: React.FC = () => {
   const [exerciseLoads, setExerciseLoads] = useState<ExerciseLoadSummary[]>([]);
   const [sessionNote, setSessionNote] = useState('');
   const [hasError, setHasError] = useState(false);
-
-  // Animação de entrada curta respeitando "reduzir movimento"
-  const animOpacity = useRef(new Animated.Value(0)).current;
-  const animTranslateY = useRef(new Animated.Value(14)).current;
-
-  useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
-      if (reduced) {
-        animOpacity.setValue(1);
-        animTranslateY.setValue(0);
-      } else {
-        Animated.parallel([
-          Animated.timing(animOpacity, {
-            toValue: 1,
-            duration: 260,
-            useNativeDriver: true,
-          }),
-          Animated.timing(animTranslateY, {
-            toValue: 0,
-            duration: 260,
-            useNativeDriver: true,
-          }),
-        ]).start();
-      }
-    });
-  }, [animOpacity, animTranslateY]);
 
   const persistSessionNote = useCallback(
     (noteText: string) => {
@@ -503,13 +475,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Animated.View
-          style={{
-            opacity: animOpacity,
-            transform: [{ translateY: animTranslateY }],
-            gap: 22,
-          }}
-        >
+        <View style={{ gap: 22 }}>
           {/* ESTADO DE ERRO AMIGÁVEL COM BOTÃO RECARREGAR */}
           {hasError ? (
             <Card variant="surface" style={styles.errorCard}>
@@ -886,7 +852,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
               </Text>
             </Pressable>
           </View>
-        </Animated.View>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

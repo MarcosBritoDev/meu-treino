@@ -12,15 +12,6 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Animated, {
-  Easing,
-  FadeIn,
-  FadeOut,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
 import {
   AlertCircle,
   ArrowLeft,
@@ -71,8 +62,6 @@ export interface ExportAiSummarySheetProps {
 
 type PickerMode = 'group' | 'workout' | null;
 
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-
 const PERIOD_PRESETS: { value: QuickPeriod; label: string }[] = [
   { value: '7d', label: '7 dias' },
   { value: '30d', label: '30 dias' },
@@ -95,49 +84,28 @@ interface ScalePressableProps {
 const ScalePressable: React.FC<ScalePressableProps> = ({
   onPress,
   disabled = false,
-  scaleTo = 0.97,
   style,
   pressedStyle,
   accessibilityRole = 'button',
   accessibilityLabel,
   accessibilityState,
   children,
-}) => {
-  const reducedMotion = useReducedMotion();
-  const scale = useSharedValue(1);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
-
-  const handlePressIn = () => {
-    if (disabled || reducedMotion) return;
-    scale.value = withTiming(scaleTo, { duration: 120, easing: EASE_OUT });
-  };
-
-  const handlePressOut = () => {
-    if (reducedMotion) return;
-    scale.value = withTiming(1, { duration: 160, easing: EASE_OUT });
-  };
-
-  return (
-    <Animated.View style={animatedStyle}>
-      <Pressable
-        onPress={onPress}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        disabled={disabled}
-        accessible={true}
-        accessibilityRole={accessibilityRole}
-        accessibilityLabel={accessibilityLabel}
-        accessibilityState={accessibilityState}
-        style={({ pressed }) => [style, pressed && !disabled && pressedStyle]}
-      >
-        {children}
-      </Pressable>
-    </Animated.View>
-  );
-};
+}) => (
+  <Pressable
+    onPress={onPress}
+    disabled={disabled}
+    accessible={true}
+    accessibilityRole={accessibilityRole}
+    accessibilityLabel={accessibilityLabel}
+    accessibilityState={accessibilityState}
+    style={({ pressed }) => [
+      style,
+      pressed && !disabled && (pressedStyle ?? { opacity: 0.78 }),
+    ]}
+  >
+    {children}
+  </Pressable>
+);
 
 interface ToggleOptionRowProps {
   title: string;
@@ -202,13 +170,11 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
   const styles = useThemedStyles(createStyles);
   const storeOneRmFormula = useSettingsStore((s) => s.oneRmFormula);
   const { height: windowHeight } = useWindowDimensions();
-  const reducedMotion = useReducedMotion();
 
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodFilter>(initialPeriod);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(groupId ?? null);
   const [selectedWorkoutId, setSelectedWorkoutId] = useState<string | null>(workoutId ?? null);
   const [pickerMode, setPickerMode] = useState<PickerMode>(null);
-  const [animateViewSwitch, setAnimateViewSwitch] = useState(false);
 
   const [includeAiPrompt, setIncludeAiPrompt] = useState(true);
   const [includeProgressionTable, setIncludeProgressionTable] = useState(true);
@@ -246,7 +212,6 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
       setSelectedGroupId(groupId ?? null);
       setSelectedWorkoutId(groupId ? (workoutId ?? null) : null);
       setPickerMode(null);
-      setAnimateViewSwitch(false);
       setCopiedFeedback(false);
     }
   }, [visible, initialPeriod, groupId, workoutId]);
@@ -260,7 +225,6 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
   }, []);
 
   const switchPickerMode = useCallback((next: PickerMode) => {
-    setAnimateViewSwitch(true);
     setPickerMode(next);
   }, []);
 
@@ -336,11 +300,6 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
   const previewSummary = formatExportPreviewSummary(sessionCount, markdown.length);
   const scrollMaxHeight = Math.max(240, Math.round(windowHeight * 0.54));
 
-  const viewEntering =
-    animateViewSwitch && !reducedMotion ? FadeIn.duration(180).easing(EASE_OUT) : undefined;
-  const rowEntering = !reducedMotion ? FadeIn.duration(160).easing(EASE_OUT) : undefined;
-  const rowExiting = !reducedMotion ? FadeOut.duration(120).easing(EASE_OUT) : undefined;
-
   const handleCopy = async () => {
     if (!hasSessions || !markdown) return;
     try {
@@ -386,9 +345,8 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
     const activeId = isGroupPicker ? selectedGroupId : selectedWorkoutId;
 
     return (
-      <Animated.View
+      <View
         key={`picker-${pickerMode}`}
-        entering={viewEntering}
         style={styles.pickerRoot}
       >
         <View style={styles.pickerHeader}>
@@ -484,7 +442,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
             );
           })}
         </ScrollView>
-      </Animated.View>
+      </View>
     );
   };
 
@@ -498,7 +456,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
         {pickerMode !== null ? (
         renderInlinePicker()
       ) : (
-        <Animated.View key="main-form" entering={viewEntering} style={styles.root}>
+        <View key="main-form" style={styles.root}>
           <ScrollView
             style={{ maxHeight: scrollMaxHeight }}
             contentContainerStyle={styles.scrollContent}
@@ -578,7 +536,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
                 </ScalePressable>
 
                 {selectedGroupId !== null ? (
-                  <Animated.View entering={rowEntering} exiting={rowExiting}>
+                  <View>
                     <View style={styles.divider} />
                     <ScalePressable
                       scaleTo={0.985}
@@ -615,7 +573,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
                         />
                       </View>
                     </ScalePressable>
-                  </Animated.View>
+                  </View>
                 ) : null}
               </View>
             </View>
@@ -657,20 +615,18 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
 
             {/* Resumo ou aviso de período vazio */}
             {!hasSessions ? (
-              <Animated.View
+              <View
                 key="empty-warning"
-                entering={rowEntering}
                 style={styles.warningBox}
               >
                 <AlertCircle size={18} color={colors.error} strokeWidth={2} />
                 <Text variant="bodySmall" style={styles.warningText}>
                   Nenhuma sessão concluída neste período. Escolha outro intervalo ou escopo para exportar.
                 </Text>
-              </Animated.View>
+              </View>
             ) : (
-              <Animated.View
+              <View
                 key="ready-preview"
-                entering={rowEntering}
                 style={styles.previewBox}
               >
                 <View style={styles.previewIconBadge}>
@@ -684,7 +640,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
                     .md
                   </Text>
                 </View>
-              </Animated.View>
+              </View>
             )}
           </ScrollView>
 
@@ -717,7 +673,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
               accessibilityLabel="Compartilhar arquivo Markdown"
             />
           </View>
-        </Animated.View>
+        </View>
         )}
       </View>
       {__DEV__ ? (

@@ -1,12 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
 import {
   Award,
   Calendar,
@@ -34,8 +27,6 @@ import {
   MONTH_NAMES_PT,
   WEEKDAY_SHORT_LABELS,
 } from '../domain/consistency';
-
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 export interface ConsistencyCalendarCardProps {
   sessions: SessionHistoryItem[];
@@ -79,25 +70,9 @@ interface DayCellButtonProps {
 const DayCellButton: React.FC<DayCellButtonProps> = React.memo(
   ({ cell, isSelected, onSelect }) => {
     const styles = useThemedStyles(createStyles);
-    const reducedMotion = useReducedMotion();
-    const scale = useSharedValue(1);
-
-    const animStyle = useAnimatedStyle(() => ({
-      transform: [{ scale: scale.value }],
-    }));
 
     const isTrained = cell.isCurrentMonth && cell.workoutCount > 0;
     const isInteractive = cell.isCurrentMonth && !cell.isFuture;
-
-    const handlePressIn = () => {
-      if (!isInteractive || reducedMotion) return;
-      scale.value = withTiming(0.92, { duration: 100, easing: EASE_OUT });
-    };
-
-    const handlePressOut = () => {
-      if (!isInteractive || reducedMotion) return;
-      scale.value = withTiming(1, { duration: 150, easing: EASE_OUT });
-    };
 
     if (!cell.isCurrentMonth) {
       return (
@@ -110,15 +85,13 @@ const DayCellButton: React.FC<DayCellButtonProps> = React.memo(
     }
 
     return (
-      <Animated.View style={[styles.dayCellSlot, animStyle]}>
+      <View style={styles.dayCellSlot}>
         <Pressable
           onPress={() => {
             if (!isInteractive) return;
             triggerHaptic('light');
             onSelect(cell);
           }}
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
           disabled={!isInteractive}
           accessible={true}
           accessibilityRole="button"
@@ -128,13 +101,14 @@ const DayCellButton: React.FC<DayCellButtonProps> = React.memo(
               : 'sem treino'
           }`}
           accessibilityState={{ selected: isSelected, disabled: !isInteractive }}
-          style={[
+          style={({ pressed }) => [
             styles.dayCircle,
             isTrained && styles.dayCircleTrained,
             !isTrained && cell.isToday && styles.dayCircleToday,
             isTrained && cell.isToday && styles.dayCircleTodayTrained,
             isSelected && styles.dayCircleSelected,
             cell.isFuture && styles.dayCircleFuture,
+            pressed && isInteractive && { opacity: 0.78 },
           ]}
         >
           <Text
@@ -155,7 +129,7 @@ const DayCellButton: React.FC<DayCellButtonProps> = React.memo(
             <View style={styles.multiDot} />
           )}
         </Pressable>
-      </Animated.View>
+      </View>
     );
   }
 );
@@ -171,20 +145,11 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const reducedMotion = useReducedMotion();
 
   const now = useMemo(() => referenceDate ?? new Date(), [referenceDate]);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
-
-  // Animação direcional suave ao trocar de mês
-  const gridOpacity = useSharedValue(1);
-  const gridTranslateX = useSharedValue(0);
-
-  // Animação de entrada do painel de detalhe do dia selecionado
-  const detailOpacity = useSharedValue(0);
-  const detailScale = useSharedValue(0.97);
 
   const isViewingCurrentMonth =
     viewYear === now.getFullYear() && viewMonth === now.getMonth();
@@ -216,39 +181,9 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
     return null;
   }, [calendar.weeks, selectedDateKey]);
 
-  useEffect(() => {
-    if (selectedCell) {
-      if (reducedMotion) {
-        detailOpacity.value = withTiming(1, { duration: 120 });
-        detailScale.value = 1;
-      } else {
-        detailOpacity.value = 0;
-        detailScale.value = 0.97;
-        detailOpacity.value = withTiming(1, { duration: 180, easing: EASE_OUT });
-        detailScale.value = withTiming(1, { duration: 200, easing: EASE_OUT });
-      }
-    }
-  }, [selectedCell, reducedMotion, detailOpacity, detailScale]);
-
-  const animateMonthSwitch = useCallback(
-    (direction: -1 | 1) => {
-      if (reducedMotion) {
-        gridOpacity.value = 0.6;
-        gridOpacity.value = withTiming(1, { duration: 120 });
-        return;
-      }
-      gridOpacity.value = 0.4;
-      gridTranslateX.value = direction * 14;
-      gridOpacity.value = withTiming(1, { duration: 180, easing: EASE_OUT });
-      gridTranslateX.value = withTiming(0, { duration: 200, easing: EASE_OUT });
-    },
-    [reducedMotion, gridOpacity, gridTranslateX]
-  );
-
   const handlePrevMonth = () => {
     triggerHaptic('light');
     setSelectedDateKey(null);
-    animateMonthSwitch(-1);
     if (viewMonth === 0) {
       setViewYear((y) => y - 1);
       setViewMonth(11);
@@ -261,7 +196,6 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
     if (isViewingCurrentMonth) return;
     triggerHaptic('light');
     setSelectedDateKey(null);
-    animateMonthSwitch(1);
     if (viewMonth === 11) {
       setViewYear((y) => y + 1);
       setViewMonth(0);
@@ -274,7 +208,6 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
     if (isViewingCurrentMonth) return;
     triggerHaptic('selection');
     setSelectedDateKey(null);
-    animateMonthSwitch(1);
     setViewYear(now.getFullYear());
     setViewMonth(now.getMonth());
   };
@@ -282,16 +215,6 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
   const handleSelectDay = useCallback((cell: CalendarDayCell) => {
     setSelectedDateKey((prev) => (prev === cell.dateKey ? null : cell.dateKey));
   }, []);
-
-  const gridAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: gridOpacity.value,
-    transform: [{ translateX: gridTranslateX.value }],
-  }));
-
-  const detailAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: detailOpacity.value,
-    transform: [{ scale: detailScale.value }],
-  }));
 
   return (
     <Card variant="surface" style={styles.card}>
@@ -440,7 +363,7 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
       </View>
 
       {/* GRADE MENSAL */}
-      <Animated.View style={[styles.gridContainer, gridAnimatedStyle]}>
+      <View style={styles.gridContainer}>
         {calendar.weeks.map((week) => (
           <View key={week.weekIndex} style={styles.weekRow}>
             {week.days.map((day) => (
@@ -466,11 +389,11 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
             </View>
           </View>
         ))}
-      </Animated.View>
+      </View>
 
       {/* DETALHE DO DIA SELECIONADO */}
       {selectedCell && (
-        <Animated.View style={[styles.selectedDayPanel, detailAnimatedStyle]}>
+        <View style={styles.selectedDayPanel}>
           <View style={styles.selectedDayHeader}>
             <Text variant="labelSmall" style={styles.selectedDayTitle}>
               {formatSelectedDateTitle(selectedCell)}
@@ -530,7 +453,7 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
               ))}
             </View>
           )}
-        </Animated.View>
+        </View>
       )}
 
       {/* RESUMO DO MÊS */}
