@@ -67,6 +67,10 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { getExpoDb } from '../db/client';
 import { ensureSessionRecoveryColumns } from '../db/sessions';
 import {
+  cancelRestNotification,
+  scheduleRestNotification,
+} from '../utils/restNotifications';
+import {
   getActiveSessionFixture,
   type DevFixtureMode,
 } from '../dev/activeSessionFixtures';
@@ -1055,6 +1059,7 @@ export const ActiveSessionScreen: React.FC = () => {
       rest_label: null,
       rest_triggered_set_id: null,
     });
+    void cancelRestNotification();
   }, [persistSessionRuntime]);
 
   const startRestTimer = useCallback(
@@ -1079,8 +1084,9 @@ export const ActiveSessionScreen: React.FC = () => {
         rest_label: label,
         rest_triggered_set_id: triggeredBySetId,
       });
+      void scheduleRestNotification(endTs, label, restAlert);
     },
-    [defaultRestS, persistSessionRuntime]
+    [defaultRestS, persistSessionRuntime, restAlert]
   );
 
   const handleAdjustRest = useCallback(
@@ -1099,8 +1105,13 @@ export const ActiveSessionScreen: React.FC = () => {
         rest_end_at: nextEnd,
         rest_total_s: nextTotal,
       });
+      if (nextEnd > Date.now()) {
+        void scheduleRestNotification(nextEnd, restLabel, restAlert);
+      } else {
+        void cancelRestNotification();
+      }
     },
-    [persistSessionRuntime]
+    [persistSessionRuntime, restAlert, restLabel]
   );
 
   const handleRestFinished = useCallback(() => {
@@ -3093,6 +3104,7 @@ export const ActiveSessionScreen: React.FC = () => {
         [now, finalTotalPausedS, sessionId]
       );
       persistedActiveTechniqueBySession.delete(sessionId);
+      void cancelRestNotification();
       triggerHaptic('success');
       setFinishModalVisible(false);
       navigation.replace('WorkoutSummary', {
@@ -3135,6 +3147,7 @@ export const ActiveSessionScreen: React.FC = () => {
         [Date.now(), sessionId]
       );
       persistedActiveTechniqueBySession.delete(sessionId);
+      void cancelRestNotification();
       triggerHaptic('medium');
       setDiscardModalVisible(false);
       navigation.reset({

@@ -16,6 +16,7 @@ import { AppNavigator } from './src/navigation';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { useSettingsStore } from './src/store/useSettingsStore';
 import { getActiveInProgressSession } from './src/db/sessions';
+import { initRestNotifications } from './src/utils/restNotifications';
 
 function AppContent() {
   const [fontsLoaded] = useFonts({
@@ -33,6 +34,7 @@ function AppContent() {
 
   useEffect(() => {
     loadSettings();
+    void initRestNotifications();
   }, [loadSettings]);
 
   if (isReady && bootInitialStateRef.current === null) {
