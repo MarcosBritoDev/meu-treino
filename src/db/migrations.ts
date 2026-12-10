@@ -295,4 +295,19 @@ export const migrations: Migration[] = [
       `ALTER TABLE settings ADD COLUMN show_progression_hints INTEGER NOT NULL DEFAULT 1;`,
     ],
   },
+  {
+    version: 15,
+    name: 'add_session_recovery_fields',
+    sql: [
+      `ALTER TABLE sessions ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE sessions ADD COLUMN paused_at INTEGER;`,
+      `ALTER TABLE sessions ADD COLUMN rest_end_at INTEGER;`,
+      `ALTER TABLE sessions ADD COLUMN rest_total_s INTEGER;`,
+      `ALTER TABLE sessions ADD COLUMN rest_label TEXT;`,
+      `ALTER TABLE sessions ADD COLUMN rest_triggered_set_id TEXT;`,
+      `ALTER TABLE sessions ADD COLUMN active_technique_set_id TEXT;`,
+      `ALTER TABLE sessions ADD COLUMN technique_dock_mode TEXT;`,
+      `ALTER TABLE sessions ADD COLUMN expanded_exercise_id TEXT;`,
+    ],
+  },
 ];

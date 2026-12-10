@@ -67,6 +67,7 @@ import { SetTypeSheet, SetTypeOptionKey } from '../ui/SetTypeSheet';
 import { triggerHaptic } from '../ui/haptics';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getExpoDb } from '../db/client';
+import { ensureSessionRecoveryColumns } from '../db/sessions';
 import {
   getActiveSessionFixture,
   type DevFixtureMode,
@@ -245,7 +246,7 @@ export const ActiveSessionScreen: React.FC = () => {
   const exercisesRef = useRef<ActiveExerciseItem[]>(exercises);
   exercisesRef.current = exercises;
   const [refExerciseNamesMap, setRefExerciseNamesMap] = useState<Record<string, string>>({});
-  const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
+  const [expandedExerciseId, setExpandedExerciseIdState] = useState<string | null>(null);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
 
   // Descanso (Timer fixo inferior)
@@ -324,6 +325,47 @@ export const ActiveSessionScreen: React.FC = () => {
     });
     return () => subscription.remove();
   }, [flushDeferredDb]);
+  const restEndTimestampRef = useRef<number>(0);
+  const restTotalSecondsRef = useRef<number>(90);
+
+  const persistSessionRuntime = useCallback(
+    (fields: {
+      is_paused?: number;
+      paused_at?: number | null;
+      total_paused_s?: number;
+      rest_end_at?: number | null;
+      rest_total_s?: number | null;
+      rest_label?: string | null;
+      rest_triggered_set_id?: string | null;
+      active_technique_set_id?: string | null;
+      technique_dock_mode?: 'sheet' | 'mini' | null;
+      expanded_exercise_id?: string | null;
+    }) => {
+      if (isDevFixtureActive || !sessionId) return;
+      const entries = Object.entries(fields).filter(([, value]) => value !== undefined);
+      if (entries.length === 0) return;
+      try {
+        const rawDb = getExpoDb();
+        ensureSessionRecoveryColumns(rawDb);
+        const setClause = entries.map(([col]) => `${col} = ?`).join(', ');
+        const params = entries.map(([, val]) => val ?? null);
+        params.push(sessionId);
+        rawDb.runSync(`UPDATE sessions SET ${setClause} WHERE id = ?`, params);
+      } catch (err) {
+        console.warn('Erro ao persistir estado da sessão ativa:', err);
+      }
+    },
+    [isDevFixtureActive, sessionId]
+  );
+
+  const setExpandedExerciseId = useCallback(
+    (nextId: string | null) => {
+      setExpandedExerciseIdState(nextId);
+      persistSessionRuntime({ expanded_exercise_id: nextId });
+    },
+    [persistSessionRuntime]
+  );
+
   const nextSetToggleSeq = useCallback((setId: string) => {
     const next = (setToggleSeqRef.current.get(setId) ?? 0) + 1;
     setToggleSeqRef.current.set(setId, next);
@@ -339,18 +381,27 @@ export const ActiveSessionScreen: React.FC = () => {
         if (sessionId) {
           if (next) {
             const current = persistedActiveTechniqueBySession.get(sessionId);
+            const nextMode = current?.setId === next ? current.mode : 'sheet';
             persistedActiveTechniqueBySession.set(sessionId, {
               setId: next,
-              mode: current?.setId === next ? current.mode : 'sheet',
+              mode: nextMode,
+            });
+            persistSessionRuntime({
+              active_technique_set_id: next,
+              technique_dock_mode: nextMode,
             });
           } else {
             persistedActiveTechniqueBySession.delete(sessionId);
+            persistSessionRuntime({
+              active_technique_set_id: null,
+              technique_dock_mode: null,
+            });
           }
         }
         return next;
       });
     },
-    [sessionId]
+    [persistSessionRuntime, sessionId]
   );
 
   const setTechniqueDockMode = useCallback(
@@ -364,9 +415,10 @@ export const ActiveSessionScreen: React.FC = () => {
             mode: nextMode,
           });
         }
+        persistSessionRuntime({ technique_dock_mode: nextMode });
       }
     },
-    [sessionId]
+    [persistSessionRuntime, sessionId]
   );
 
   // Sheets e Modais
@@ -461,6 +513,7 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!sessionId) return;
     try {
       const rawDb = getExpoDb();
+      ensureSessionRecoveryColumns(rawDb);
 
       // Garantir coluna de notas da sessão
       try {
@@ -474,8 +527,31 @@ export const ActiveSessionScreen: React.FC = () => {
         name_snapshot: string;
         started_at: number;
         total_paused_s: number;
+        is_paused: number | null;
+        paused_at: number | null;
+        rest_end_at: number | null;
+        rest_total_s: number | null;
+        rest_label: string | null;
+        rest_triggered_set_id: string | null;
+        active_technique_set_id: string | null;
+        technique_dock_mode: string | null;
+        expanded_exercise_id: string | null;
       }>(
-        `SELECT id, workout_id, name_snapshot, started_at, total_paused_s
+        `SELECT
+          id,
+          workout_id,
+          name_snapshot,
+          started_at,
+          total_paused_s,
+          is_paused,
+          paused_at,
+          rest_end_at,
+          rest_total_s,
+          rest_label,
+          rest_triggered_set_id,
+          active_technique_set_id,
+          technique_dock_mode,
+          expanded_exercise_id
          FROM sessions
          WHERE id = ?`,
         [sessionId]
@@ -488,6 +564,36 @@ export const ActiveSessionScreen: React.FC = () => {
       setSessionWorkoutId(s.workout_id ?? null);
       setStartedAt(s.started_at);
       setTotalPausedS(s.total_paused_s || 0);
+      const restoredPaused = Boolean(s.is_paused);
+      setIsPaused(restoredPaused);
+      setPausedAt(restoredPaused ? (s.paused_at ?? Date.now()) : null);
+
+      const nowMs = Date.now();
+      if (s.rest_end_at && s.rest_end_at > nowMs) {
+        const restoredTotal = Math.max(1, s.rest_total_s || 90);
+        restEndTimestampRef.current = s.rest_end_at;
+        restTotalSecondsRef.current = restoredTotal;
+        setRestLabel(s.rest_label || 'Descanso');
+        setRestTotalSeconds(restoredTotal);
+        setRestEndTimestamp(s.rest_end_at);
+        setRestTriggeredBySetId(s.rest_triggered_set_id ?? null);
+        setRestActive(true);
+      } else {
+        restEndTimestampRef.current = 0;
+        setRestActive(false);
+        setRestEndTimestamp(0);
+        setRestTriggeredBySetId(null);
+        if (s.rest_end_at != null) {
+          try {
+            rawDb.runSync(
+              `UPDATE sessions
+               SET rest_end_at = NULL, rest_total_s = NULL, rest_label = NULL, rest_triggered_set_id = NULL
+               WHERE id = ?`,
+              [sessionId]
+            );
+          } catch {}
+        }
+      }
 
       // Nome do grupo se houver
       if (s.workout_id) {
@@ -815,15 +921,23 @@ export const ActiveSessionScreen: React.FC = () => {
       }
       setRefExerciseNamesMap(refMap);
 
-      // Restaura técnica ativa salva em memória ou série de micro-pausa com andamento não concluído
+      // Restaura técnica ativa salva no SQLite (ou memória) ou série de micro-pausa com andamento não concluído
       if (sessionId) {
-        const saved = persistedActiveTechniqueBySession.get(sessionId);
+        const dbSaved =
+          s.active_technique_set_id
+            ? {
+                setId: s.active_technique_set_id,
+                mode: (s.technique_dock_mode === 'mini' ? 'mini' : 'sheet') as 'sheet' | 'mini',
+              }
+            : null;
+        const saved = dbSaved ?? persistedActiveTechniqueBySession.get(sessionId);
         const savedExists =
           saved &&
           items.some((ex) =>
             ex.sets.some((st) => st.id === saved.setId && st.completedAt === null)
           );
         if (savedExists && saved) {
+          persistedActiveTechniqueBySession.set(sessionId, saved);
           setActiveTechniqueSetIdState(saved.setId);
           setTechniqueDockModeState(saved.mode);
         } else {
@@ -847,9 +961,19 @@ export const ActiveSessionScreen: React.FC = () => {
             });
             setActiveTechniqueSetIdState(fallbackSetId);
             setTechniqueDockModeState('mini');
+            persistSessionRuntime({
+              active_technique_set_id: fallbackSetId,
+              technique_dock_mode: 'mini',
+            });
           } else {
             persistedActiveTechniqueBySession.delete(sessionId);
             setActiveTechniqueSetIdState(null);
+            if (s.active_technique_set_id) {
+              persistSessionRuntime({
+                active_technique_set_id: null,
+                technique_dock_mode: null,
+              });
+            }
           }
         }
       }
@@ -865,19 +989,25 @@ export const ActiveSessionScreen: React.FC = () => {
         return next;
       });
 
-      // Expande o primeiro exercício com séries pendentes
+      // Restaura exercício expandido salvo ou expande o primeiro com séries pendentes
+      const savedExpandedValid =
+        s.expanded_exercise_id && items.some((item) => item.id === s.expanded_exercise_id)
+          ? s.expanded_exercise_id
+          : null;
       const firstIncomplete = items.find((item) =>
-        item.sets.some((s) => s.completedAt === null)
+        item.sets.some((st) => st.completedAt === null)
       );
-      if (firstIncomplete) {
-        setExpandedExerciseId(firstIncomplete.id);
+      if (savedExpandedValid) {
+        setExpandedExerciseIdState(savedExpandedValid);
+      } else if (firstIncomplete) {
+        setExpandedExerciseIdState(firstIncomplete.id);
       } else if (items.length > 0) {
-        setExpandedExerciseId(items[0].id);
+        setExpandedExerciseIdState(items[0].id);
       }
     } catch (err) {
       console.warn('Erro ao carregar sessão ativa:', err);
     }
-  }, [sessionId, unit, devFixtureMode]);
+  }, [sessionId, unit, devFixtureMode, persistSessionRuntime]);
 
   useEffect(() => {
     hasHydratedProgressRef.current = false;
@@ -896,25 +1026,38 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!isPaused) {
       setIsPaused(true);
       setPausedAt(now);
+      persistSessionRuntime({
+        is_paused: 1,
+        paused_at: now,
+      });
     } else {
-      if (pausedAt) {
-        const pauseDiffS = Math.floor((now - pausedAt) / 1000);
-        const newTotalPaused = totalPausedS + pauseDiffS;
-        setTotalPausedS(newTotalPaused);
-        try {
-          const rawDb = getSessionDb();
-          rawDb.runSync(`UPDATE sessions SET total_paused_s = ? WHERE id = ?`, [
-            newTotalPaused,
-            sessionId || '',
-          ]);
-        } catch {}
-      }
+      const pauseDiffS = pausedAt ? Math.max(0, Math.floor((now - pausedAt) / 1000)) : 0;
+      const newTotalPaused = totalPausedS + pauseDiffS;
+      setTotalPausedS(newTotalPaused);
       setIsPaused(false);
       setPausedAt(null);
+      persistSessionRuntime({
+        total_paused_s: newTotalPaused,
+        is_paused: 0,
+        paused_at: null,
+      });
     }
-  }, [isPaused, pausedAt, totalPausedS, getSessionDb, sessionId]);
+  }, [isPaused, pausedAt, totalPausedS, persistSessionRuntime]);
 
   const [restLabel, setRestLabel] = useState<string>('Descanso');
+
+  const clearRestTimer = useCallback(() => {
+    restEndTimestampRef.current = 0;
+    setRestActive(false);
+    setRestEndTimestamp(0);
+    setRestTriggeredBySetId(null);
+    persistSessionRuntime({
+      rest_end_at: null,
+      rest_total_s: null,
+      rest_label: null,
+      rest_triggered_set_id: null,
+    });
+  }, [persistSessionRuntime]);
 
   const startRestTimer = useCallback(
     (
@@ -924,36 +1067,53 @@ export const ActiveSessionScreen: React.FC = () => {
       triggeredBySetId: string | null = null
     ) => {
       const total = Math.max(minFloor, seconds || defaultRestS || 90);
+      const endTs = Date.now() + total * 1000;
+      restEndTimestampRef.current = endTs;
+      restTotalSecondsRef.current = total;
       setRestLabel(label);
       setRestTotalSeconds(total);
-      setRestEndTimestamp(Date.now() + total * 1000);
+      setRestEndTimestamp(endTs);
       setRestTriggeredBySetId(triggeredBySetId);
       setRestActive(true);
+      persistSessionRuntime({
+        rest_end_at: endTs,
+        rest_total_s: total,
+        rest_label: label,
+        rest_triggered_set_id: triggeredBySetId,
+      });
     },
-    [defaultRestS]
+    [defaultRestS, persistSessionRuntime]
   );
 
-  const handleAdjustRest = useCallback((deltaSeconds: number) => {
-    triggerHaptic('light');
-    setRestEndTimestamp((prev) => prev + deltaSeconds * 1000);
-    if (deltaSeconds > 0) {
-      setRestTotalSeconds((prev) => prev + deltaSeconds);
-    }
-  }, []);
+  const handleAdjustRest = useCallback(
+    (deltaSeconds: number) => {
+      triggerHaptic('light');
+      const nextEnd = restEndTimestampRef.current + deltaSeconds * 1000;
+      restEndTimestampRef.current = nextEnd;
+      setRestEndTimestamp(nextEnd);
+      let nextTotal = restTotalSecondsRef.current;
+      if (deltaSeconds > 0) {
+        nextTotal = restTotalSecondsRef.current + deltaSeconds;
+        restTotalSecondsRef.current = nextTotal;
+        setRestTotalSeconds(nextTotal);
+      }
+      persistSessionRuntime({
+        rest_end_at: nextEnd,
+        rest_total_s: nextTotal,
+      });
+    },
+    [persistSessionRuntime]
+  );
 
   const handleRestFinished = useCallback(() => {
-    setRestActive(false);
-    setRestEndTimestamp(0);
-    setRestTriggeredBySetId(null);
+    clearRestTimer();
     triggerHaptic('light');
-  }, []);
+  }, [clearRestTimer]);
 
   const handleSkipRest = useCallback(() => {
     triggerHaptic('light');
-    setRestActive(false);
-    setRestEndTimestamp(0);
-    setRestTriggeredBySetId(null);
-  }, []);
+    clearRestTimer();
+  }, [clearRestTimer]);
 
   const evaluateSetPR = (
     rawDb: ReturnType<typeof getSessionDb>,
@@ -1003,11 +1163,8 @@ export const ActiveSessionScreen: React.FC = () => {
     if (isAlreadyCompleted) {
       // Desmarca a série (haptic leve disparado no toque em SetTable)
       if (restActive && restTriggeredBySetId === setItem.id) {
-        setRestActive(false);
-        
+        clearRestTimer();
         setRestTotalSeconds(0);
-        setRestEndTimestamp(0);
-        setRestTriggeredBySetId(null);
       }
 
       setExercises((prev) =>
@@ -1030,13 +1187,13 @@ export const ActiveSessionScreen: React.FC = () => {
         )
       );
 
-      scheduleDeferredDb(() => {
-        if (setToggleSeqRef.current.get(setItem.id) !== seq) return;
+      // Persistência imediata de desmarcar série para sobreviver a kill de memória
+      try {
         getSessionDb().runSync(
           `UPDATE sets SET completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
           [setItem.id]
         );
-      });
+      } catch {}
     } else {
       if (!canCompleteSetWithWeight(setItem.weight, exercise.equipment)) {
         setWeightErrorSetId(setItem.id);
@@ -1081,8 +1238,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
       if (isNextDrop) {
         // Se a próxima série for drop: NÃO inicia o cronômetro, zera descanso ativo e exibe toast único
-        setRestActive(false);
-        
+        clearRestTimer();
         setRestTotalSeconds(0);
         setToastMessage('Sem descanso! Reduza a carga para o Drop');
         setToastVisible(true);
@@ -1103,8 +1259,7 @@ export const ActiveSessionScreen: React.FC = () => {
 
         if (pairSkip.skip) {
           // Se for Exercício A com série correspondente em B: NÃO dispara descanso, zera timer ativo e exibe toast único
-          setRestActive(false);
-          
+          clearRestTimer();
           setRestTotalSeconds(0);
           setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
           setToastVisible(true);
@@ -1142,6 +1297,14 @@ export const ActiveSessionScreen: React.FC = () => {
           }));
         }
       }
+
+      // Persistência imediata da conclusão para sobreviver a kill de memória do Android
+      try {
+        getSessionDb().runSync(
+          `UPDATE sets SET completed_at = ? WHERE id = ?`,
+          [completedTime, setItem.id]
+        );
+      } catch {}
 
       const prSummary = `Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`;
 
@@ -1240,11 +1403,8 @@ export const ActiveSessionScreen: React.FC = () => {
         restTriggeredBySetId &&
         exercise.sets.some((s) => s.id === restTriggeredBySetId)
       ) {
-        setRestActive(false);
-        
+        clearRestTimer();
         setRestTotalSeconds(0);
-        setRestEndTimestamp(0);
-        setRestTriggeredBySetId(null);
       }
 
       setToastMessage('Séries desmarcadas');
@@ -1991,11 +2151,8 @@ export const ActiveSessionScreen: React.FC = () => {
       );
 
       if (restActive && restTriggeredBySetId === setId) {
-        setRestActive(false);
-        
+        clearRestTimer();
         setRestTotalSeconds(0);
-        setRestEndTimestamp(0);
-        setRestTriggeredBySetId(null);
       }
 
       triggerHaptic('light');
@@ -2069,11 +2226,8 @@ export const ActiveSessionScreen: React.FC = () => {
     );
 
     if (isTruncatedReset && wasAlreadyCompleted && restActive && restTriggeredBySetId === setId) {
-      setRestActive(false);
-      
+      clearRestTimer();
       setRestTotalSeconds(0);
-      setRestEndTimestamp(0);
-      setRestTriggeredBySetId(null);
     }
 
     if (isCompleteAll && !wasAlreadyCompleted) {
@@ -2244,11 +2398,8 @@ export const ActiveSessionScreen: React.FC = () => {
 
     // 2. Cancela o timer de descanso geral caso tenha sido disparado por essa série
     if (restActive && restTriggeredBySetId === targetSetId) {
-      setRestActive(false);
-      
+      clearRestTimer();
       setRestTotalSeconds(0);
-      setRestEndTimestamp(0);
-      setRestTriggeredBySetId(null);
     }
 
     // 3. Atualiza fonte de verdade local e revalida flags de PR das séries restantes do exercício
@@ -2432,11 +2583,8 @@ export const ActiveSessionScreen: React.FC = () => {
         setActiveTechniqueSetId(null);
       }
       if (restActive && restTriggeredBySetId === setId) {
-        setRestActive(false);
-        
+        clearRestTimer();
         setRestTotalSeconds(0);
-        setRestEndTimestamp(0);
-        setRestTriggeredBySetId(null);
       }
       triggerHaptic('medium');
       setToastMessage('Série removida');
@@ -2642,11 +2790,8 @@ export const ActiveSessionScreen: React.FC = () => {
         setActiveTechniqueSetId(null);
       }
       if (restActive && restTriggeredBySetId === set.id) {
-        setRestActive(false);
-        
+        clearRestTimer();
         setRestTotalSeconds(0);
-        setRestEndTimestamp(0);
-        setRestTriggeredBySetId(null);
       }
       triggerHaptic('medium');
       setToastMessage('Série removida');
@@ -2925,11 +3070,31 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!sessionId) return;
     try {
       flushDeferredDb();
+      const now = Date.now();
+      const extraPausedS =
+        isPaused && pausedAt != null
+          ? Math.max(0, Math.floor((now - pausedAt) / 1000))
+          : 0;
+      const finalTotalPausedS = Math.max(0, totalPausedS + extraPausedS);
       const rawDb = getExpoDb();
-      rawDb.runSync(`UPDATE sessions SET status = 'completed', ended_at = ? WHERE id = ?`, [
-        Date.now(),
-        sessionId,
-      ]);
+      rawDb.runSync(
+        `UPDATE sessions
+         SET status = 'completed',
+             ended_at = ?,
+             total_paused_s = ?,
+             is_paused = 0,
+             paused_at = NULL,
+             rest_end_at = NULL,
+             rest_total_s = NULL,
+             rest_label = NULL,
+             rest_triggered_set_id = NULL,
+             active_technique_set_id = NULL,
+             technique_dock_mode = NULL,
+             expanded_exercise_id = NULL
+         WHERE id = ?`,
+        [now, finalTotalPausedS, sessionId]
+      );
+      persistedActiveTechniqueBySession.delete(sessionId);
       triggerHaptic('success');
       setFinishModalVisible(false);
       navigation.replace('WorkoutSummary', {
@@ -2955,10 +3120,23 @@ export const ActiveSessionScreen: React.FC = () => {
     try {
       flushDeferredDb();
       const rawDb = getExpoDb();
-      rawDb.runSync(`UPDATE sessions SET status = 'discarded', ended_at = ? WHERE id = ?`, [
-        Date.now(),
-        sessionId,
-      ]);
+      rawDb.runSync(
+        `UPDATE sessions
+         SET status = 'discarded',
+             ended_at = ?,
+             is_paused = 0,
+             paused_at = NULL,
+             rest_end_at = NULL,
+             rest_total_s = NULL,
+             rest_label = NULL,
+             rest_triggered_set_id = NULL,
+             active_technique_set_id = NULL,
+             technique_dock_mode = NULL,
+             expanded_exercise_id = NULL
+         WHERE id = ?`,
+        [Date.now(), sessionId]
+      );
+      persistedActiveTechniqueBySession.delete(sessionId);
       triggerHaptic('medium');
       setDiscardModalVisible(false);
       navigation.reset({

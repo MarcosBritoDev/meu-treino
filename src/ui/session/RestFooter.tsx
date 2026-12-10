@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -57,7 +57,7 @@ export const RestFooter = React.memo(function RestFooter({
   const [remainingS, setRemainingS] = useState(() =>
     restActive ? Math.max(0, Math.ceil((restEndTimestamp - Date.now()) / 1000)) : 0
   );
-  const wasVisibleRef = useRef(false);
+  const wasVisibleRef = useRef(visible);
   const onRestFinishedRef = useRef(onRestFinished);
   onRestFinishedRef.current = onRestFinished;
 
@@ -86,7 +86,16 @@ export const RestFooter = React.memo(function RestFooter({
       }
     }, 500);
 
-    return () => clearInterval(interval);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncRemaining();
+      }
+    });
+
+    return () => {
+      clearInterval(interval);
+      appStateSub.remove();
+    };
   }, [restActive, restEndTimestamp]);
 
   const containerOpacity = useSharedValue(visible ? 1 : 0);

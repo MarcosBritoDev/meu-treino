@@ -128,6 +128,15 @@ export const sessions = sqliteTable('sessions', {
   endedAt: integer('ended_at'),
   status: text('status').notNull().default('in_progress'), // 'in_progress' | 'completed' | 'discarded'
   totalPausedS: integer('total_paused_s').notNull().default(0),
+  isPaused: integer('is_paused', { mode: 'boolean' }).notNull().default(false),
+  pausedAt: integer('paused_at'),
+  restEndAt: integer('rest_end_at'),
+  restTotalS: integer('rest_total_s'),
+  restLabel: text('rest_label'),
+  restTriggeredSetId: text('rest_triggered_set_id'),
+  activeTechniqueSetId: text('active_technique_set_id'),
+  techniqueDockMode: text('technique_dock_mode'),
+  expandedExerciseId: text('expanded_exercise_id'),
   note: text('note'),
 });
 

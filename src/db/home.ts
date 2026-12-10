@@ -1,4 +1,5 @@
 import { getExpoDb } from './client';
+import { ensureSessionRecoveryColumns } from './sessions';
 import { estimarDuracao } from '../domain/duration';
 import { calcularVolume } from '../domain/sessionMath';
 import {
@@ -61,13 +62,17 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
   // 2. Verifica se há treino em andamento
   let activeSession: ActiveSessionData | null = null;
   try {
+    ensureSessionRecoveryColumns(rawDb);
     const actRows = rawDb.getAllSync<{
       id: string;
       workout_id: string | null;
       name_snapshot: string;
       started_at: number;
+      total_paused_s: number | null;
+      is_paused: number | null;
+      paused_at: number | null;
     }>(
-      `SELECT id, workout_id, name_snapshot, started_at
+      `SELECT id, workout_id, name_snapshot, started_at, total_paused_s, is_paused, paused_at
        FROM sessions
        WHERE status = 'in_progress'
        ORDER BY started_at DESC
@@ -76,12 +81,14 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
 
     if (actRows.length > 0) {
       const act = actRows[0];
+      const refMs = act.is_paused && act.paused_at ? act.paused_at : now;
+      const pausedMs = Math.max(0, act.total_paused_s ?? 0) * 1000;
       activeSession = {
         id: act.id,
         name: act.name_snapshot,
         startedAt: act.started_at,
         workoutId: act.workout_id,
-        elapsedSeconds: Math.max(0, Math.floor((now - act.started_at) / 1000)),
+        elapsedSeconds: Math.max(0, Math.floor((refMs - act.started_at - pausedMs) / 1000)),
       };
     }
   } catch (err) {

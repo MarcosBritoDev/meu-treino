@@ -832,3 +832,79 @@ export function updateCompletedSession(
     };
   });
 }
+
+export interface BootActiveSession {
+  sessionId: string;
+  workoutId?: string;
+}
+
+let recoveryColumnsEnsured = false;
+
+/**
+ * Garante que as colunas de recuperação da sessão existam na tabela `sessions`,
+ * útil inclusive durante Fast Refresh quando `initializeDatabase` ainda não rodou.
+ */
+export function ensureSessionRecoveryColumns(
+  rawDb: Pick<ExpoDbLike, 'getAllSync' | 'runSync'> & Partial<Pick<ExpoDbLike, 'execSync'>>
+): void {
+  if (recoveryColumnsEnsured) return;
+  try {
+    const cols = rawDb.getAllSync<{ name: string }>(`PRAGMA table_info(sessions)`);
+    const existing = new Set(cols.map((c) => c.name));
+    const statements: [string, string][] = [
+      ['is_paused', `ALTER TABLE sessions ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0;`],
+      ['paused_at', `ALTER TABLE sessions ADD COLUMN paused_at INTEGER;`],
+      ['rest_end_at', `ALTER TABLE sessions ADD COLUMN rest_end_at INTEGER;`],
+      ['rest_total_s', `ALTER TABLE sessions ADD COLUMN rest_total_s INTEGER;`],
+      ['rest_label', `ALTER TABLE sessions ADD COLUMN rest_label TEXT;`],
+      ['rest_triggered_set_id', `ALTER TABLE sessions ADD COLUMN rest_triggered_set_id TEXT;`],
+      ['active_technique_set_id', `ALTER TABLE sessions ADD COLUMN active_technique_set_id TEXT;`],
+      ['technique_dock_mode', `ALTER TABLE sessions ADD COLUMN technique_dock_mode TEXT;`],
+      ['expanded_exercise_id', `ALTER TABLE sessions ADD COLUMN expanded_exercise_id TEXT;`],
+    ];
+    for (const [colName, sql] of statements) {
+      if (!existing.has(colName)) {
+        if (rawDb.execSync) {
+          rawDb.execSync(sql);
+        } else {
+          rawDb.runSync(sql);
+        }
+      }
+    }
+    try {
+      rawDb.runSync(
+        `INSERT OR IGNORE INTO _migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+        [15, 'add_session_recovery_fields', Date.now()]
+      );
+    } catch {
+      // ignora caso _migrations ainda não exista em testes isolados
+    }
+    recoveryColumnsEnsured = true;
+  } catch {
+    // não marca como ensured se falhou
+  }
+}
+
+/**
+ * Retorna a sessão `in_progress` mais recente para restauração automática no cold boot.
+ */
+export function getActiveInProgressSession(): BootActiveSession | null {
+  try {
+    const rawDb = getExpoDb();
+    ensureSessionRecoveryColumns(rawDb);
+    const rows = rawDb.getAllSync<{ id: string; workout_id: string | null }>(
+      `SELECT id, workout_id
+       FROM sessions
+       WHERE status = 'in_progress'
+       ORDER BY started_at DESC
+       LIMIT 1`
+    );
+    if (rows.length === 0) return null;
+    return {
+      sessionId: rows[0].id,
+      workoutId: rows[0].workout_id ?? undefined,
+    };
+  } catch {
+    return null;
+  }
+}

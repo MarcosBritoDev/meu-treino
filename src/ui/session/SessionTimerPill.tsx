@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable } from 'react-native';
+import { AppState, Pressable } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -64,7 +64,15 @@ export const SessionTimerPill = React.memo(function SessionTimerPill({
     if (isPaused) return;
 
     const interval = setInterval(updateTimer, 1000);
-    return () => clearInterval(interval);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        updateTimer();
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      appStateSub.remove();
+    };
   }, [startedAt, totalPausedS, isPaused, pausedAt]);
 
   const formattedTimer = useMemo(() => {
