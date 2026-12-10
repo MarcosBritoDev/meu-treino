@@ -1,11 +1,10 @@
-import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
   StyleSheet,
   Pressable,
-  PanResponder,
-  LayoutChangeEvent,
 } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Svg, {
   Path,
   Circle,
@@ -28,6 +27,7 @@ import { Card } from './Card';
 import { Text } from './Text';
 import { Button } from './Button';
 import { triggerHaptic } from './haptics';
+import { useChartScrubGesture } from './useChartScrubGesture';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import { calcEstimated1RM, DEFAULT_MAX_1RM_REPS, type OneRMFormula } from '../domain/progressMath';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -195,34 +195,26 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
     }
   }, [selectedExerciseId, metric]);
 
-  const chartWidthPxRef = useRef<number>(0);
-  const pointCountRef = useRef<number>(points.length);
-  const selectedIndexRef = useRef<number | null>(selectedIndex);
   const isWorkoutCurve = selectedWorkoutId !== null || selectedExerciseId !== null;
-
-  pointCountRef.current = points.length;
-  selectedIndexRef.current = selectedIndex;
 
   useEffect(() => {
     setSelectedIndex(null);
   }, [selectedGroupName, selectedWorkoutId, selectedExerciseId, points.length, metric, formula]);
 
-  const getChartIndexFromLocationX = useCallback(
-    (locationX: number): number | null => {
-      const count = pointCountRef.current;
-      const widthPx = chartWidthPxRef.current;
-      if (count <= 0 || widthPx <= 0 || !Number.isFinite(locationX)) return null;
-      if (count === 1) return 0;
+  const handleSelectScrubIndex = useCallback((nextIndex: number) => {
+    triggerHaptic('selection');
+    setSelectedIndex(nextIndex);
+  }, []);
 
-      const svgX = (locationX / widthPx) * CHART_VIEWBOX_WIDTH;
-      const span = CHART_END_X - CHART_START_X;
-      const ratio = span > 0 ? (svgX - CHART_START_X) / span : 0;
-      const clamped = Math.max(0, Math.min(1, ratio));
-      const idx = Math.round(clamped * (count - 1));
-      return Math.max(0, Math.min(count - 1, idx));
-    },
-    []
-  );
+  const { panGesture, handleChartLayout, getChartIndexFromLocationX } = useChartScrubGesture({
+    pointCount: points.length,
+    minPoints: 1,
+    viewBoxWidth: CHART_VIEWBOX_WIDTH,
+    chartStartX: CHART_START_X,
+    chartEndX: CHART_END_X,
+    selectedIndex,
+    onSelectIndex: handleSelectScrubIndex,
+  });
 
   const handleChartTap = useCallback(
     (locationX: number) => {
@@ -233,37 +225,6 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
     },
     [getChartIndexFromLocationX]
   );
-
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, g) =>
-          pointCountRef.current >= 1 &&
-          Math.abs(g.dx) > Math.abs(g.dy) &&
-          Math.abs(g.dx) > 6,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (e) => {
-          const nextIndex = getChartIndexFromLocationX(e.nativeEvent.locationX);
-          if (nextIndex !== null && nextIndex !== selectedIndexRef.current) {
-            triggerHaptic('selection');
-            setSelectedIndex(nextIndex);
-          }
-        },
-        onPanResponderMove: (e) => {
-          const nextIndex = getChartIndexFromLocationX(e.nativeEvent.locationX);
-          if (nextIndex !== null && nextIndex !== selectedIndexRef.current) {
-            triggerHaptic('selection');
-            setSelectedIndex(nextIndex);
-          }
-        },
-      }),
-    [getChartIndexFromLocationX]
-  );
-
-  const handleChartLayout = useCallback((e: LayoutChangeEvent) => {
-    chartWidthPxRef.current = e.nativeEvent.layout.width;
-  }, []);
 
   const chartData = useMemo(() => {
     if (points.length === 0) {
@@ -582,11 +543,11 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
             )}
           </View>
 
-          <View
-            style={styles.chartTouchArea}
-            onLayout={handleChartLayout}
-            {...panResponder.panHandlers}
-          >
+          <GestureDetector gesture={panGesture}>
+            <View
+              style={styles.chartTouchArea}
+              onLayout={handleChartLayout}
+            >
             <Pressable
               onPress={(e) => handleChartTap(e.nativeEvent.locationX)}
               style={styles.chartPressable}
@@ -743,7 +704,8 @@ export const ProgressEvolutionChartCard: React.FC<ProgressEvolutionChartCardProp
                 })}
               </Svg>
             </Pressable>
-          </View>
+            </View>
+          </GestureDetector>
         </>
       )}
     </Card>

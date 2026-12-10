@@ -1,17 +1,15 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
-  Modal,
   View,
   StyleSheet,
   Pressable,
   ScrollView,
-  PanResponder,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X, ChevronLeft, ChevronRight, Calendar } from 'lucide-react-native';
 import { radii, spacing, fontFamilies } from '../theme';
 import type { ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { BottomSheet } from './BottomSheet';
 import { Text } from './Text';
 import { triggerHaptic } from './haptics';
 
@@ -82,7 +80,6 @@ export const DateRangePickerSheet: React.FC<DateRangePickerSheetProps> = ({
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const insets = useSafeAreaInsets();
   const now = useMemo(() => new Date(), []);
   const todayEnd = useMemo(
     () => getEndOfDay(now.getFullYear(), now.getMonth(), now.getDate()),
@@ -121,22 +118,6 @@ export const DateRangePickerSheet: React.FC<DateRangePickerSheetProps> = ({
       }
     }
   }, [visible, initialStartTs, initialEndTs, now]);
-
-  // Gesto de deslizar para baixo para fechar
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_, gestureState) => gestureState.dy > 10,
-        onPanResponderRelease: (_, gestureState) => {
-          if (gestureState.dy > 60) {
-            triggerHaptic('light');
-            onClose();
-          }
-        },
-      }),
-    [onClose]
-  );
 
   // Navegação entre meses
   const handlePrevMonth = useCallback(() => {
@@ -314,36 +295,7 @@ export const DateRangePickerSheet: React.FC<DateRangePickerSheetProps> = ({
   if (!visible) return null;
 
   return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View style={styles.overlay}>
-        {/* Fundo preto 65% que fecha ao toque */}
-        <Pressable
-          style={styles.backdrop}
-          onPress={() => {
-            triggerHaptic('light');
-            onClose();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Fechar painel de datas"
-        />
-
-        {/* Conteúdo do Bottom Sheet com raio 28px no topo */}
-        <View
-          style={[
-            styles.sheetContainer,
-            { paddingBottom: Math.max(spacing.lg, insets.bottom + 8) },
-          ]}
-        >
-          {/* Alça de arrastar (Drag Handle) */}
-          <View {...panResponder.panHandlers} style={styles.handleArea}>
-            <View style={styles.handle} />
-          </View>
-
+    <BottomSheet visible={visible} onClose={onClose}>
           {/* Cabeçalho do Sheet */}
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
@@ -580,45 +532,15 @@ export const DateRangePickerSheet: React.FC<DateRangePickerSheetProps> = ({
               </Text>
             </Pressable>
           </View>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 };
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: colors.overlay,
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  sheetContainer: {
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderTopLeftRadius: radii.sheet,
-    borderTopRightRadius: radii.sheet,
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    maxHeight: '92%',
-  },
-  handleArea: {
-    paddingVertical: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.outlineVariant,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.margin,
     paddingBottom: spacing.sm,
   },
   headerTitleRow: {
@@ -638,7 +560,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   scrollContent: {
-    paddingHorizontal: spacing.margin,
     paddingBottom: spacing.md,
     gap: spacing.md,
   },
@@ -791,7 +712,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
 
   // Rodapé fixo
   footer: {
-    paddingHorizontal: spacing.margin,
     paddingTop: spacing.sm,
     gap: spacing.sm,
     borderTopWidth: 1,

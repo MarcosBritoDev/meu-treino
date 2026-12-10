@@ -351,7 +351,6 @@ const makeStyles = (colors: ThemeColors) =>
   },
   cardContainerDragging: {
     zIndex: 9999,
-    elevation: 8,
   },
   exerciseCard: {
     height: ITEM_HEIGHT,
@@ -370,11 +369,7 @@ const makeStyles = (colors: ThemeColors) =>
   exerciseCardDragging: {
     backgroundColor: colors.primaryContainer,
     borderColor: colors.primary,
-    shadowColor: colors.onPrimary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
+    opacity: 0.96,
   },
   exerciseCardLeft: {
     flexDirection: 'row',

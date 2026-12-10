@@ -5,9 +5,9 @@ import {
   View,
   Pressable,
   Modal,
-  PanResponder,
   useWindowDimensions,
 } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -63,6 +63,7 @@ import {
   triggerHaptic,
   type DateRangeResult,
 } from '../ui';
+import { useChartScrubGesture } from '../ui/useChartScrubGesture';
 import {
   getExerciseById,
   getExerciseRecords,
@@ -147,6 +148,625 @@ function getAnchorIndices(length: number, maxLabels = 4): number[] {
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
+interface EvolutionChartPoint {
+  date: number;
+  weight: number;
+  epley1rmKg?: number;
+  brzycki1rmKg?: number;
+  bestSetWeightKg?: number;
+  bestSetReps?: number;
+}
+
+interface ExerciseEvolutionChartProps {
+  points: EvolutionChartPoint[];
+  activePeakValueKg: number;
+  unit: 'kg' | 'lb';
+  chartMetric: 'weight' | 'e1rm';
+  onChangeChartMetric: (metric: 'weight' | 'e1rm') => void;
+  oneRmFormula: OneRMFormula;
+  onChangeOneRmFormula: (formula: OneRMFormula) => void;
+  period: EvolutionPeriodFilter;
+  onChangePeriod: (period: EvolutionPeriodFilter) => void;
+  isCustomPeriod: boolean;
+  onOpenDatePicker: () => void;
+  getEvolutionPointValueKg: (pt: EvolutionChartPoint) => number;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+}
+
+const ExerciseEvolutionChart = React.memo(function ExerciseEvolutionChart({
+  points,
+  activePeakValueKg,
+  unit,
+  chartMetric,
+  onChangeChartMetric,
+  oneRmFormula,
+  onChangeOneRmFormula,
+  period,
+  onChangePeriod,
+  isCustomPeriod,
+  onOpenDatePicker,
+  getEvolutionPointValueKg,
+  colors,
+  styles,
+}: ExerciseEvolutionChartProps) {
+  const [selectedPointIndex, setSelectedPointIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedPointIndex(null);
+  }, [points.length, chartMetric, period, oneRmFormula]);
+
+  const handleSelectScrubIndex = useCallback((nextIndex: number) => {
+    triggerHaptic('selection');
+    setSelectedPointIndex(nextIndex);
+  }, []);
+
+  const { panGesture, handleChartLayout, getChartIndexFromLocationX } = useChartScrubGesture({
+    pointCount: points.length,
+    minPoints: 2,
+    viewBoxWidth: CHART_VIEWBOX_WIDTH,
+    chartStartX: CHART_START_X,
+    chartEndX: CHART_END_X,
+    selectedIndex: selectedPointIndex,
+    onSelectIndex: handleSelectScrubIndex,
+  });
+
+  const handleStepChartPoint = useCallback(
+    (direction: -1 | 1) => {
+      const count = points.length;
+      if (count < 2) return;
+      triggerHaptic('selection');
+      setSelectedPointIndex((prev) => {
+        if (prev === null) {
+          return direction === -1 ? count - 1 : 0;
+        }
+        const next = prev + direction;
+        if (next < 0) return 0;
+        if (next >= count) return null;
+        return next;
+      });
+    },
+    [points.length]
+  );
+
+  const handleChartTap = useCallback(
+    (locationX: number) => {
+      const nextIndex = getChartIndexFromLocationX(locationX);
+      if (nextIndex === null) return;
+      triggerHaptic('selection');
+      setSelectedPointIndex((prev) => (prev === nextIndex ? null : nextIndex));
+    },
+    [getChartIndexFromLocationX]
+  );
+
+  const hasEnoughPoints = points.length >= 2;
+  const topY = 20;
+  const bottomY = 110;
+  const startX = CHART_START_X;
+  const endX = CHART_END_X;
+
+  const { coords, yMax, yMin, midWeight, linePath, areaPath, xAxisIndices } = useMemo(() => {
+    if (!hasEnoughPoints) {
+      return {
+        coords: [] as {
+          x: number;
+          y: number;
+          weight: number;
+          date: number;
+          bestSetWeightKg?: number;
+          bestSetReps?: number;
+        }[],
+        yMax: 0,
+        yMin: 0,
+        midWeight: 0,
+        linePath: '',
+        areaPath: '',
+        xAxisIndices: [] as number[],
+      };
+    }
+
+    const weights = points.map((p) => getEvolutionPointValueKg(p));
+    const minW = Math.min(...weights);
+    const maxW = Math.max(...weights);
+    const diff = maxW - minW;
+
+    const computedYMax = diff === 0 ? maxW + 2 : maxW + diff * 0.15;
+    const computedYMin = diff === 0 ? Math.max(0, minW - 2) : Math.max(0, minW - diff * 0.15);
+    const rawRange = computedYMax - computedYMin;
+    const yRange = Number.isFinite(rawRange) && rawRange > 0 ? rawRange : 1;
+
+    const chartWidth = endX - startX;
+    const chartHeight = bottomY - topY;
+
+    const computedCoords = points.map((p, idx) => {
+      const safeWeight = getEvolutionPointValueKg(p);
+      const x = startX + (idx / (points.length - 1)) * chartWidth;
+      const normalizedY = (safeWeight - computedYMin) / yRange;
+      const y = bottomY - normalizedY * chartHeight;
+      return {
+        x,
+        y,
+        weight: safeWeight,
+        date: p.date,
+        bestSetWeightKg: p.bestSetWeightKg,
+        bestSetReps: p.bestSetReps,
+      };
+    });
+
+    const computedLinePath = computedCoords.reduce(
+      (acc, c, idx) => (idx === 0 ? `M ${c.x} ${c.y}` : `${acc} L ${c.x} ${c.y}`),
+      ''
+    );
+
+    const computedAreaPath =
+      computedCoords.length > 0
+        ? `${computedLinePath} L ${computedCoords[computedCoords.length - 1].x} ${bottomY + 5} L ${computedCoords[0].x} ${bottomY + 5} Z`
+        : '';
+
+    return {
+      coords: computedCoords,
+      yMax: computedYMax,
+      yMin: computedYMin,
+      midWeight: (computedYMax + computedYMin) / 2,
+      linePath: computedLinePath,
+      areaPath: computedAreaPath,
+      xAxisIndices: getAnchorIndices(computedCoords.length, 4),
+    };
+  }, [hasEnoughPoints, points, getEvolutionPointValueKg, startX, endX]);
+
+  const activeIndex =
+    selectedPointIndex !== null &&
+    selectedPointIndex >= 0 &&
+    selectedPointIndex < coords.length
+      ? selectedPointIndex
+      : null;
+  const activePoint = activeIndex !== null ? coords[activeIndex] : null;
+  const showAllCircles = coords.length <= 15;
+
+  const customLabel =
+    typeof period === 'object' && period.type === 'custom'
+      ? period.label || formatCompactDateRange(period.startTs, period.endTs)
+      : 'Datas';
+
+  return (
+    <View style={styles.chartContainer}>
+      <View style={styles.chartHeaderRow}>
+        <View style={styles.chartTopBar}>
+          <View style={styles.chartPeakRow}>
+            {activePoint ? (
+              <>
+                <Text variant="labelSmall" color="secondary" numberOfLines={1}>
+                  {`${formatChartPointDate(activePoint.date)} ·`}
+                </Text>
+                <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
+                  {formatarPeso(activePoint.weight, unit)}
+                </Text>
+                {chartMetric === 'e1rm' && activePoint.bestSetWeightKg && activePoint.bestSetReps ? (
+                  <Text variant="labelSmall" color="secondary" tabular numberOfLines={1}>
+                    {`(${formatarPeso(activePoint.bestSetWeightKg, unit)} × ${activePoint.bestSetReps})`}
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <Text variant="labelSmall" color="secondary">
+                  {chartMetric === 'e1rm' ? 'Pico 1RM:' : 'Pico atual:'}
+                </Text>
+                <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
+                  {points.length > 0 ? formatarPeso(activePeakValueKg, unit) : '—'}
+                </Text>
+              </>
+            )}
+          </View>
+
+          {hasEnoughPoints && (
+            <View style={styles.chartStepperRow}>
+              {activePoint && (
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    setSelectedPointIndex(null);
+                  }}
+                  hitSlop={8}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Voltar para pico atual"
+                  style={({ pressed }) => [
+                    styles.chartStepperBtn,
+                    pressed && styles.chartStepperBtnPressed,
+                  ]}
+                >
+                  <X size={14} color={colors.onSurfaceVariant} strokeWidth={2} />
+                </Pressable>
+              )}
+
+              <Pressable
+                onPress={() => handleStepChartPoint(-1)}
+                disabled={activeIndex === 0}
+                hitSlop={8}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Sessão anterior no gráfico"
+                style={({ pressed }) => [
+                  styles.chartStepperBtn,
+                  activeIndex === 0 && styles.chartStepperBtnDisabled,
+                  pressed && activeIndex !== 0 && styles.chartStepperBtnPressed,
+                ]}
+              >
+                <ChevronLeft
+                  size={16}
+                  color={activeIndex === 0 ? colors.textMuted : colors.onSurfaceVariant}
+                  strokeWidth={2}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => handleStepChartPoint(1)}
+                hitSlop={8}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  activeIndex === coords.length - 1
+                    ? 'Voltar para pico atual'
+                    : 'Próxima sessão no gráfico'
+                }
+                style={({ pressed }) => [
+                  styles.chartStepperBtn,
+                  pressed && styles.chartStepperBtnPressed,
+                ]}
+              >
+                <ChevronRight
+                  size={16}
+                  color={colors.onSurfaceVariant}
+                  strokeWidth={2}
+                />
+              </Pressable>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.metricControlsRow}>
+          <View style={styles.metricPillGroup} accessibilityRole="tablist">
+            {([
+              { key: 'weight', label: 'Carga' },
+              { key: 'e1rm', label: '1RM est.' },
+            ] as const).map((item) => {
+              const isActive = chartMetric === item.key;
+              return (
+                <Pressable
+                  key={item.key}
+                  onPress={() => {
+                    if (chartMetric !== item.key) {
+                      triggerHaptic('selection');
+                      onChangeChartMetric(item.key);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.metricPillBtn,
+                    isActive && styles.metricPillBtnActive,
+                    pressed && styles.periodChipPressed,
+                  ]}
+                  accessible={true}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isActive }}
+                >
+                  <Text
+                    variant="labelSmall"
+                    style={[
+                      styles.metricPillText,
+                      isActive && styles.metricPillTextActive,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {chartMetric === 'e1rm' && (
+            <View style={styles.metricPillGroup} accessibilityRole="tablist">
+              {(['epley', 'brzycki'] as OneRMFormula[]).map((f) => {
+                const isActive = oneRmFormula === f;
+                return (
+                  <Pressable
+                    key={f}
+                    onPress={() => {
+                      if (oneRmFormula !== f) {
+                        triggerHaptic('selection');
+                        onChangeOneRmFormula(f);
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.metricPillBtn,
+                      isActive && styles.metricPillBtnActive,
+                      pressed && styles.periodChipPressed,
+                    ]}
+                    accessible={true}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isActive }}
+                  >
+                    <Text
+                      variant="labelSmall"
+                      style={[
+                        styles.metricPillText,
+                        isActive && styles.metricPillTextActive,
+                      ]}
+                    >
+                      {f === 'epley' ? 'Epley' : 'Brzycki'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </View>
+
+        <View style={styles.periodChipsRow}>
+          {(['4 sem', '3 meses', 'tudo'] as const).map((p) => {
+            const isSelected = period === p;
+            return (
+              <Pressable
+                key={p}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  onChangePeriod(p);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                style={({ pressed }) => [
+                  styles.periodChip,
+                  isSelected && styles.periodChipSelected,
+                  pressed && styles.periodChipPressed,
+                ]}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                accessibilityLabel={`Filtrar por ${p}`}
+              >
+                <Text
+                  variant="labelSmall"
+                  style={[
+                    styles.periodChipText,
+                    isSelected && styles.periodChipTextSelected,
+                  ]}
+                >
+                  {p}
+                </Text>
+              </Pressable>
+            );
+          })}
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic('selection');
+              onOpenDatePicker();
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            style={({ pressed }) => [
+              styles.periodChip,
+              styles.periodDateChip,
+              isCustomPeriod && styles.periodChipSelected,
+              pressed && styles.periodChipPressed,
+            ]}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isCustomPeriod }}
+            accessibilityLabel={
+              isCustomPeriod
+                ? `Período personalizado: ${customLabel}. Toque para alterar`
+                : 'Selecionar intervalo de datas'
+            }
+          >
+            <Calendar
+              size={13}
+              color={isCustomPeriod ? colors.onPrimary : colors.onSurfaceVariant}
+              strokeWidth={2}
+            />
+            <Text
+              variant="labelSmall"
+              numberOfLines={1}
+              style={[
+                styles.periodChipText,
+                isCustomPeriod && styles.periodChipTextSelected,
+              ]}
+            >
+              {customLabel}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {!hasEnoughPoints ? (
+        <View style={styles.chartEmptyState}>
+          <Text variant="bodySmall" color="secondary" style={styles.chartEmptyText}>
+            {points.length === 0
+              ? 'Nenhuma sessão registrada neste período.'
+              : 'Apenas 1 sessão neste período. São necessárias pelo menos 2 sessões para traçar a evolução.'}
+          </Text>
+          <Pressable
+            onPress={() => {
+              triggerHaptic('selection');
+              onChangePeriod('tudo');
+            }}
+            style={({ pressed }) => [
+              styles.chartResetButton,
+              pressed && styles.periodChipPressed,
+            ]}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Voltar para todo o período"
+          >
+            <Text variant="labelSmall" style={styles.chartResetButtonText}>
+              Mostrar tudo
+            </Text>
+          </Pressable>
+        </View>
+      ) : (
+        <>
+          <GestureDetector gesture={panGesture}>
+            <Pressable
+              onLayout={handleChartLayout}
+              onPress={(e) => handleChartTap(e.nativeEvent.locationX)}
+              pressRetentionOffset={{ top: 16, bottom: 16, left: 16, right: 16 }}
+              accessible={true}
+              accessibilityRole="adjustable"
+              accessibilityLabel={
+                activePoint
+                  ? `${formatChartPointDate(activePoint.date)}: ${formatarPeso(activePoint.weight, unit)}`
+                  : 'Gráfico de evolução de carga. Toque ou deslize para inspecionar os treinos.'
+              }
+              style={styles.svgWrapper}
+            >
+              <Svg viewBox="0 0 340 130" style={styles.svgStyle} pointerEvents="none">
+                <Defs>
+                  <LinearGradient id="evolutionGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor={colors.primary} stopOpacity="0.30" />
+                    <Stop offset="100%" stopColor={colors.primary} stopOpacity="0.0" />
+                  </LinearGradient>
+                </Defs>
+
+                <Line
+                  x1={startX - 10}
+                  x2={endX + 15}
+                  y1={topY}
+                  y2={topY}
+                  stroke={colors.outline}
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.25}
+                />
+                <SvgText
+                  x={6}
+                  y={topY + 4}
+                  fill={colors.onSurfaceVariant}
+                  fontSize={10}
+                  fontFamily="Outfit"
+                  fontWeight="600"
+                >
+                  {formatWeightNumber(yMax, unit)}
+                </SvgText>
+
+                <Line
+                  x1={startX - 10}
+                  x2={endX + 15}
+                  y1={(topY + bottomY) / 2}
+                  y2={(topY + bottomY) / 2}
+                  stroke={colors.outline}
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.25}
+                />
+                <SvgText
+                  x={6}
+                  y={(topY + bottomY) / 2 + 4}
+                  fill={colors.onSurfaceVariant}
+                  fontSize={10}
+                  fontFamily="Outfit"
+                  fontWeight="600"
+                >
+                  {formatWeightNumber(midWeight, unit)}
+                </SvgText>
+
+                <Line
+                  x1={startX - 10}
+                  x2={endX + 15}
+                  y1={bottomY}
+                  y2={bottomY}
+                  stroke={colors.outline}
+                  strokeOpacity={0.25}
+                />
+                <SvgText
+                  x={6}
+                  y={bottomY + 4}
+                  fill={colors.onSurfaceVariant}
+                  fontSize={10}
+                  fontFamily="Outfit"
+                  fontWeight="600"
+                >
+                  {formatWeightNumber(yMin, unit)}
+                </SvgText>
+
+                {areaPath ? <Path d={areaPath} fill="url(#evolutionGrad)" /> : null}
+
+                {linePath ? (
+                  <Path
+                    d={linePath}
+                    fill="none"
+                    stroke={colors.primaryText}
+                    strokeWidth={3}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ) : null}
+
+                {activePoint && (
+                  <Line
+                    x1={activePoint.x}
+                    x2={activePoint.x}
+                    y1={topY}
+                    y2={bottomY}
+                    stroke={colors.primaryText}
+                    strokeWidth={1.25}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.55}
+                  />
+                )}
+
+                {coords.map((c, idx) => {
+                  const isLast = idx === coords.length - 1;
+                  const isSelected = activeIndex === idx;
+                  const isHighlighted = activeIndex !== null ? isSelected : isLast;
+                  if (!showAllCircles && !isLast && !isSelected) return null;
+                  return (
+                    <React.Fragment key={`pt-${idx}`}>
+                      {isHighlighted && (
+                        <Circle
+                          cx={c.x}
+                          cy={c.y}
+                          r={10}
+                          fill={colors.primary}
+                          fillOpacity={0.2}
+                        />
+                      )}
+                      <Circle
+                        cx={c.x}
+                        cy={c.y}
+                        r={isHighlighted ? 6 : 4.5}
+                        fill={isHighlighted ? colors.primary : colors.surfaceContainer}
+                        stroke={isHighlighted ? colors.background : colors.primaryText}
+                        strokeWidth={isHighlighted ? 2 : 2.5}
+                      />
+                    </React.Fragment>
+                  );
+                })}
+              </Svg>
+            </Pressable>
+          </GestureDetector>
+
+          <View style={styles.xAxisRow}>
+            {xAxisIndices.map((idx) => {
+              const c = coords[idx];
+              const isLast = idx === coords.length - 1;
+              return (
+                <Text
+                  key={`label-${idx}`}
+                  variant="labelSmall"
+                  tabular
+                  numberOfLines={1}
+                  style={[
+                    styles.xAxisLabel,
+                    isLast && styles.xAxisLabelLast,
+                  ]}
+                >
+                  {formatPtBrDateDayMonth(c.date)}
+                </Text>
+              );
+            })}
+          </View>
+        </>
+      )}
+    </View>
+  );
+});
+
 export const ExerciseDetailScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
@@ -183,18 +803,9 @@ export const ExerciseDetailScreen: React.FC = () => {
   const [toastMessage, setToastMessage] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [visibleHistoryCount, setVisibleHistoryCount] = useState(HISTORY_PAGE_SIZE);
-  const [selectedPointIndex, setSelectedPointIndex] = useState<number | null>(null);
-  const [chartWidthPx, setChartWidthPx] = useState(0);
-
-  const selectedPointIndexRef = useRef<number | null>(null);
-  selectedPointIndexRef.current = selectedPointIndex;
-  const chartWidthPxRef = useRef(0);
-  chartWidthPxRef.current = chartWidthPx;
-  const pointCountRef = useRef(0);
 
   useEffect(() => {
     setVisibleHistoryCount(HISTORY_PAGE_SIZE);
-    setSelectedPointIndex(null);
   }, [exerciseId, devFixtureMode, period]);
 
   // Carrega / recarrega os dados do exercício
@@ -273,73 +884,9 @@ export const ExerciseDetailScreen: React.FC = () => {
     return Math.max(...evolutionStats.points.map((p) => getEvolutionPointValueKg(p)));
   }, [evolutionStats.points, getEvolutionPointValueKg]);
 
-  pointCountRef.current = evolutionStats.points.length;
-
-  const getChartIndexFromLocationX = useCallback((locationX: number): number | null => {
-    const count = pointCountRef.current;
-    const widthPx = chartWidthPxRef.current;
-    if (count <= 0 || widthPx <= 0 || !Number.isFinite(locationX)) return null;
-    if (count === 1) return 0;
-
-    const svgX = (locationX / widthPx) * CHART_VIEWBOX_WIDTH;
-    const span = CHART_END_X - CHART_START_X;
-    const ratio = span > 0 ? (svgX - CHART_START_X) / span : 0;
-    const clampedRatio = Math.max(0, Math.min(1, ratio));
-    const idx = Math.round(clampedRatio * (count - 1));
-    return Math.max(0, Math.min(count - 1, idx));
+  const handleOpenDatePicker = useCallback(() => {
+    setDatePickerVisible(true);
   }, []);
-
-  const handleStepChartPoint = useCallback((direction: -1 | 1) => {
-    const count = pointCountRef.current;
-    if (count < 2) return;
-    triggerHaptic('selection');
-    setSelectedPointIndex((prev) => {
-      if (prev === null) {
-        return direction === -1 ? count - 1 : 0;
-      }
-      const next = prev + direction;
-      if (next < 0) return 0;
-      if (next >= count) return null;
-      return next;
-    });
-  }, []);
-
-  const handleChartTap = useCallback(
-    (locationX: number) => {
-      const nextIndex = getChartIndexFromLocationX(locationX);
-      if (nextIndex === null) return;
-      triggerHaptic('selection');
-      setSelectedPointIndex((prev) => (prev === nextIndex ? null : nextIndex));
-    },
-    [getChartIndexFromLocationX]
-  );
-
-  const chartPanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, g) =>
-          pointCountRef.current >= 2 &&
-          Math.abs(g.dx) > Math.abs(g.dy) &&
-          Math.abs(g.dx) > 6,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (e) => {
-          const nextIndex = getChartIndexFromLocationX(e.nativeEvent.locationX);
-          if (nextIndex !== null && nextIndex !== selectedPointIndexRef.current) {
-            triggerHaptic('selection');
-            setSelectedPointIndex(nextIndex);
-          }
-        },
-        onPanResponderMove: (e) => {
-          const nextIndex = getChartIndexFromLocationX(e.nativeEvent.locationX);
-          if (nextIndex !== null && nextIndex !== selectedPointIndexRef.current) {
-            triggerHaptic('selection');
-            setSelectedPointIndex(nextIndex);
-          }
-        },
-      }),
-    [getChartIndexFromLocationX]
-  );
 
   // Consulta histórico de sessões
   const sessionHistory = useMemo(() => {
@@ -490,522 +1037,6 @@ export const ExerciseDetailScreen: React.FC = () => {
       </SafeAreaView>
     );
   }
-
-  // Renderização do gráfico SVG vetorial limpo (mantendo cabeçalho e filtro sempre visíveis quando há >= 2 sessões totais)
-  const renderEvolutionChart = () => {
-    if (rawEvolutionPoints.length < 2) return null;
-
-    const points = evolutionStats.points;
-    const hasEnoughPoints = points.length >= 2;
-
-    const weights = hasEnoughPoints
-      ? points.map((p) => getEvolutionPointValueKg(p))
-      : [0];
-    const minW = Math.min(...weights);
-    const maxW = Math.max(...weights);
-    const diff = maxW - minW;
-
-    const yMax = diff === 0 ? maxW + 2 : maxW + diff * 0.15;
-    const yMin = diff === 0 ? Math.max(0, minW - 2) : Math.max(0, minW - diff * 0.15);
-    const rawRange = yMax - yMin;
-    const yRange = Number.isFinite(rawRange) && rawRange > 0 ? rawRange : 1;
-
-    const startX = CHART_START_X;
-    const endX = CHART_END_X;
-    const topY = 20;
-    const bottomY = 110;
-    const chartWidth = endX - startX;
-    const chartHeight = bottomY - topY;
-
-    const coords = hasEnoughPoints
-      ? points.map((p, idx) => {
-          const safeWeight = getEvolutionPointValueKg(p);
-          const x = startX + (idx / (points.length - 1)) * chartWidth;
-          const normalizedY = (safeWeight - yMin) / yRange;
-          const y = bottomY - normalizedY * chartHeight;
-          return {
-            x,
-            y,
-            weight: safeWeight,
-            date: p.date,
-            bestSetWeightKg: p.bestSetWeightKg,
-            bestSetReps: p.bestSetReps,
-          };
-        })
-      : [];
-
-    const activeIndex =
-      selectedPointIndex !== null &&
-      selectedPointIndex >= 0 &&
-      selectedPointIndex < coords.length
-        ? selectedPointIndex
-        : null;
-    const activePoint = activeIndex !== null ? coords[activeIndex] : null;
-
-    const showAllCircles = coords.length <= 15;
-    const xAxisIndices = getAnchorIndices(coords.length, 4);
-
-    const linePath = coords.reduce(
-      (acc, c, idx) => (idx === 0 ? `M ${c.x} ${c.y}` : `${acc} L ${c.x} ${c.y}`),
-      ''
-    );
-
-    const areaPath = coords.length > 0
-      ? `${linePath} L ${coords[coords.length - 1].x} ${bottomY + 5} L ${coords[0].x} ${bottomY + 5} Z`
-      : '';
-
-    const midWeight = (yMax + yMin) / 2;
-    const customLabel = isCustomPeriod
-      ? period.label || formatCompactDateRange(period.startTs, period.endTs)
-      : 'Datas';
-
-    return (
-      <View style={styles.chartContainer}>
-        <View style={styles.chartHeaderRow}>
-          <View style={styles.chartTopBar}>
-            <View style={styles.chartPeakRow}>
-              {activePoint ? (
-                <>
-                  <Text variant="labelSmall" color="secondary" numberOfLines={1}>
-                    {`${formatChartPointDate(activePoint.date)} ·`}
-                  </Text>
-                  <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
-                    {formatarPeso(activePoint.weight, unit)}
-                  </Text>
-                  {chartMetric === 'e1rm' && activePoint.bestSetWeightKg && activePoint.bestSetReps ? (
-                    <Text variant="labelSmall" color="secondary" tabular numberOfLines={1}>
-                      {`(${formatarPeso(activePoint.bestSetWeightKg, unit)} × ${activePoint.bestSetReps})`}
-                    </Text>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <Text variant="labelSmall" color="secondary">
-                    {chartMetric === 'e1rm' ? 'Pico 1RM:' : 'Pico atual:'}
-                  </Text>
-                  <Text variant="bodyLarge" tabular style={styles.chartPeakValue}>
-                    {points.length > 0 ? formatarPeso(activePeakValueKg, unit) : '—'}
-                  </Text>
-                </>
-              )}
-            </View>
-
-            {hasEnoughPoints && (
-              <View style={styles.chartStepperRow}>
-                {activePoint && (
-                  <Pressable
-                    onPress={() => {
-                      triggerHaptic('light');
-                      setSelectedPointIndex(null);
-                    }}
-                    hitSlop={8}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Voltar para pico atual"
-                    style={({ pressed }) => [
-                      styles.chartStepperBtn,
-                      pressed && styles.chartStepperBtnPressed,
-                    ]}
-                  >
-                    <X size={14} color={colors.onSurfaceVariant} strokeWidth={2} />
-                  </Pressable>
-                )}
-
-                <Pressable
-                  onPress={() => handleStepChartPoint(-1)}
-                  disabled={activeIndex === 0}
-                  hitSlop={8}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel="Sessão anterior no gráfico"
-                  style={({ pressed }) => [
-                    styles.chartStepperBtn,
-                    activeIndex === 0 && styles.chartStepperBtnDisabled,
-                    pressed && activeIndex !== 0 && styles.chartStepperBtnPressed,
-                  ]}
-                >
-                  <ChevronLeft
-                    size={16}
-                    color={activeIndex === 0 ? colors.textMuted : colors.onSurfaceVariant}
-                    strokeWidth={2}
-                  />
-                </Pressable>
-
-                <Pressable
-                  onPress={() => handleStepChartPoint(1)}
-                  hitSlop={8}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    activeIndex === coords.length - 1
-                      ? 'Voltar para pico atual'
-                      : 'Próxima sessão no gráfico'
-                  }
-                  style={({ pressed }) => [
-                    styles.chartStepperBtn,
-                    pressed && styles.chartStepperBtnPressed,
-                  ]}
-                >
-                  <ChevronRight
-                    size={16}
-                    color={colors.onSurfaceVariant}
-                    strokeWidth={2}
-                  />
-                </Pressable>
-              </View>
-            )}
-          </View>
-
-          {/* Alternador Carga | 1RM e fórmula Epley | Brzycki */}
-          <View style={styles.metricControlsRow}>
-            <View style={styles.metricPillGroup} accessibilityRole="tablist">
-              {([
-                { key: 'weight', label: 'Carga' },
-                { key: 'e1rm', label: '1RM est.' },
-              ] as const).map((item) => {
-                const isActive = chartMetric === item.key;
-                return (
-                  <Pressable
-                    key={item.key}
-                    onPress={() => {
-                      if (chartMetric !== item.key) {
-                        triggerHaptic('selection');
-                        setChartMetric(item.key);
-                      }
-                    }}
-                    style={({ pressed }) => [
-                      styles.metricPillBtn,
-                      isActive && styles.metricPillBtnActive,
-                      pressed && styles.periodChipPressed,
-                    ]}
-                    accessible={true}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: isActive }}
-                  >
-                    <Text
-                      variant="labelSmall"
-                      style={[
-                        styles.metricPillText,
-                        isActive && styles.metricPillTextActive,
-                      ]}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {chartMetric === 'e1rm' && (
-              <View style={styles.metricPillGroup} accessibilityRole="tablist">
-                {(['epley', 'brzycki'] as OneRMFormula[]).map((f) => {
-                  const isActive = oneRmFormula === f;
-                  return (
-                    <Pressable
-                      key={f}
-                      onPress={() => {
-                        if (oneRmFormula !== f) {
-                          triggerHaptic('selection');
-                          setOneRmFormula(f);
-                        }
-                      }}
-                      style={({ pressed }) => [
-                        styles.metricPillBtn,
-                        isActive && styles.metricPillBtnActive,
-                        pressed && styles.periodChipPressed,
-                      ]}
-                      accessible={true}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: isActive }}
-                    >
-                      <Text
-                        variant="labelSmall"
-                        style={[
-                          styles.metricPillText,
-                          isActive && styles.metricPillTextActive,
-                        ]}
-                      >
-                        {f === 'epley' ? 'Epley' : 'Brzycki'}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-          </View>
-
-          {/* Seletor de período ergonômico em trilho com 3 presets + Datas */}
-          <View style={styles.periodChipsRow}>
-            {(['4 sem', '3 meses', 'tudo'] as const).map((p) => {
-              const isSelected = period === p;
-              return (
-                <Pressable
-                  key={p}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setPeriod(p);
-                  }}
-                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                  style={({ pressed }) => [
-                    styles.periodChip,
-                    isSelected && styles.periodChipSelected,
-                    pressed && styles.periodChipPressed,
-                  ]}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isSelected }}
-                  accessibilityLabel={`Filtrar por ${p}`}
-                >
-                  <Text
-                    variant="labelSmall"
-                    style={[
-                      styles.periodChipText,
-                      isSelected && styles.periodChipTextSelected,
-                    ]}
-                  >
-                    {p}
-                  </Text>
-                </Pressable>
-              );
-            })}
-
-            <Pressable
-              onPress={() => {
-                triggerHaptic('selection');
-                setDatePickerVisible(true);
-              }}
-              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-              style={({ pressed }) => [
-                styles.periodChip,
-                styles.periodDateChip,
-                isCustomPeriod && styles.periodChipSelected,
-                pressed && styles.periodChipPressed,
-              ]}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isCustomPeriod }}
-              accessibilityLabel={
-                isCustomPeriod
-                  ? `Período personalizado: ${customLabel}. Toque para alterar`
-                  : 'Selecionar intervalo de datas'
-              }
-            >
-              <Calendar
-                size={13}
-                color={isCustomPeriod ? colors.onPrimary : colors.onSurfaceVariant}
-                strokeWidth={2}
-              />
-              <Text
-                variant="labelSmall"
-                numberOfLines={1}
-                style={[
-                  styles.periodChipText,
-                  isCustomPeriod && styles.periodChipTextSelected,
-                ]}
-              >
-                {customLabel}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {!hasEnoughPoints ? (
-          <View style={styles.chartEmptyState}>
-            <Text variant="bodySmall" color="secondary" style={styles.chartEmptyText}>
-              {points.length === 0
-                ? 'Nenhuma sessão registrada neste período.'
-                : 'Apenas 1 sessão neste período. São necessárias pelo menos 2 sessões para traçar a evolução.'}
-            </Text>
-            <Pressable
-              onPress={() => {
-                triggerHaptic('selection');
-                setPeriod('tudo');
-              }}
-              style={({ pressed }) => [
-                styles.chartResetButton,
-                pressed && styles.periodChipPressed,
-              ]}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Voltar para todo o período"
-            >
-              <Text variant="labelSmall" style={styles.chartResetButtonText}>
-                Mostrar tudo
-              </Text>
-            </Pressable>
-          </View>
-        ) : (
-          <>
-
-        {/* Gráfico vetorial interativo (toque ou arraste horizontal para inspecionar pontos) */}
-        <Pressable
-          onLayout={(e) => setChartWidthPx(e.nativeEvent.layout.width)}
-          onPress={(e) => handleChartTap(e.nativeEvent.locationX)}
-          pressRetentionOffset={{ top: 16, bottom: 16, left: 16, right: 16 }}
-          accessible={true}
-          accessibilityRole="adjustable"
-          accessibilityLabel={
-            activePoint
-              ? `${formatChartPointDate(activePoint.date)}: ${formatarPeso(activePoint.weight, unit)}`
-              : 'Gráfico de evolução de carga. Toque ou deslize para inspecionar os treinos.'
-          }
-          style={styles.svgWrapper}
-          {...chartPanResponder.panHandlers}
-        >
-          <Svg viewBox="0 0 340 130" style={styles.svgStyle} pointerEvents="none">
-            <Defs>
-              <LinearGradient id="evolutionGrad" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor={colors.primary} stopOpacity="0.30" />
-                <Stop offset="100%" stopColor={colors.primary} stopOpacity="0.0" />
-              </LinearGradient>
-            </Defs>
-
-            {/* Linhas de grade sutis */}
-            <Line
-              x1={startX - 10}
-              x2={endX + 15}
-              y1={topY}
-              y2={topY}
-              stroke={colors.outline}
-              strokeDasharray="3 3"
-              strokeOpacity={0.25}
-            />
-            <SvgText
-              x={6}
-              y={topY + 4}
-              fill={colors.onSurfaceVariant}
-              fontSize={10}
-              fontFamily="Outfit"
-              fontWeight="600"
-            >
-              {formatWeightNumber(yMax, unit)}
-            </SvgText>
-
-            <Line
-              x1={startX - 10}
-              x2={endX + 15}
-              y1={(topY + bottomY) / 2}
-              y2={(topY + bottomY) / 2}
-              stroke={colors.outline}
-              strokeDasharray="3 3"
-              strokeOpacity={0.25}
-            />
-            <SvgText
-              x={6}
-              y={(topY + bottomY) / 2 + 4}
-              fill={colors.onSurfaceVariant}
-              fontSize={10}
-              fontFamily="Outfit"
-              fontWeight="600"
-            >
-              {formatWeightNumber(midWeight, unit)}
-            </SvgText>
-
-            <Line
-              x1={startX - 10}
-              x2={endX + 15}
-              y1={bottomY}
-              y2={bottomY}
-              stroke={colors.outline}
-              strokeOpacity={0.25}
-            />
-            <SvgText
-              x={6}
-              y={bottomY + 4}
-              fill={colors.onSurfaceVariant}
-              fontSize={10}
-              fontFamily="Outfit"
-              fontWeight="600"
-            >
-              {formatWeightNumber(yMin, unit)}
-            </SvgText>
-
-            {/* Área sombreada suave */}
-            {areaPath ? <Path d={areaPath} fill="url(#evolutionGrad)" /> : null}
-
-    {/* Curva coral da evolução */}
-            {linePath ? (
-              <Path
-                d={linePath}
-                fill="none"
-                stroke={colors.primaryText}
-                strokeWidth={3}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-
-            {/* Linha guia vertical discreta para o ponto selecionado */}
-            {activePoint && (
-              <Line
-                x1={activePoint.x}
-                x2={activePoint.x}
-                y1={topY}
-                y2={bottomY}
-                stroke={colors.primaryText}
-                strokeWidth={1.25}
-                strokeDasharray="3 3"
-                strokeOpacity={0.55}
-              />
-            )}
-
-            {/* Pontos nas coordenadas (oculta intermediários se > 15 pontos, exceto o ativo) */}
-            {coords.map((c, idx) => {
-              const isLast = idx === coords.length - 1;
-              const isSelected = activeIndex === idx;
-              const isHighlighted = activeIndex !== null ? isSelected : isLast;
-              if (!showAllCircles && !isLast && !isSelected) return null;
-              return (
-                <React.Fragment key={`pt-${idx}`}>
-                  {isHighlighted && (
-                    <Circle
-                      cx={c.x}
-                      cy={c.y}
-                      r={10}
-                      fill={colors.primary}
-                      fillOpacity={0.2}
-                    />
-                  )}
-                  <Circle
-                    cx={c.x}
-                    cy={c.y}
-                    r={isHighlighted ? 6 : 4.5}
-                    fill={isHighlighted ? colors.primary : colors.surfaceContainer}
-                    stroke={isHighlighted ? colors.background : colors.primaryText}
-                    strokeWidth={isHighlighted ? 2 : 2.5}
-                  />
-                </React.Fragment>
-              );
-            })}
-          </Svg>
-        </Pressable>
-
-        {/* Eixo X com no máximo 4 datas-âncora em Outfit tabular */}
-        <View style={styles.xAxisRow}>
-          {xAxisIndices.map((idx) => {
-            const c = coords[idx];
-            const isLast = idx === coords.length - 1;
-            return (
-              <Text
-                key={`label-${idx}`}
-                variant="labelSmall"
-                tabular
-                numberOfLines={1}
-                style={[
-                  styles.xAxisLabel,
-                  isLast && styles.xAxisLabelLast,
-                ]}
-              >
-                {formatPtBrDateDayMonth(c.date)}
-              </Text>
-            );
-          })}
-        </View>
-          </>
-        )}
-      </View>
-    );
-  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -1284,7 +1315,24 @@ export const ExerciseDetailScreen: React.FC = () => {
               )}
             </View>
 
-            {renderEvolutionChart()}
+            {rawEvolutionPoints.length >= 2 && (
+              <ExerciseEvolutionChart
+                points={evolutionStats.points}
+                activePeakValueKg={activePeakValueKg}
+                unit={unit}
+                chartMetric={chartMetric}
+                onChangeChartMetric={setChartMetric}
+                oneRmFormula={oneRmFormula}
+                onChangeOneRmFormula={setOneRmFormula}
+                period={period}
+                onChangePeriod={setPeriod}
+                isCustomPeriod={isCustomPeriod}
+                onOpenDatePicker={handleOpenDatePicker}
+                getEvolutionPointValueKg={getEvolutionPointValueKg}
+                colors={colors}
+                styles={styles}
+              />
+            )}
           </View>
         )}
 

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Modal,
   View,
   StyleSheet,
   Pressable,
@@ -8,12 +7,12 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  PanResponder,
 } from 'react-native';
 import { X, Check, Trash2, Info } from 'lucide-react-native';
 import { radii, spacing, fontFamilies, withAlpha } from '../theme';
 import type { ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { BottomSheet } from './BottomSheet';
 import { Text } from './Text';
 import { ConfirmModal } from './ConfirmModal';
 import { triggerHaptic } from './haptics';
@@ -59,6 +58,7 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
 
   const [showDiscardModal, setShowDiscardModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [reopenKey, setReopenKey] = useState(0);
 
   // Inicializa os campos quando o modal abre ou initialData muda
   useEffect(() => {
@@ -101,17 +101,6 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
     onClose();
   };
 
-  // PanResponder para fechar por arrasto da alça
-  const panResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: (_, gestureState) => gestureState.dy > 10,
-    onPanResponderRelease: (_, gestureState) => {
-      if (gestureState.dy > 60) {
-        handleRequestClose();
-      }
-    },
-  });
-
   // Salvar formulário com validações completas
   const handleSave = () => {
     const trimmedName = name.trim();
@@ -148,61 +137,26 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
     setError(null);
   };
 
-  if (!visible) return null;
-
   const title = mode === 'edit' ? 'Editar grupo' : 'Novo grupo';
   const saveLabel = mode === 'edit' ? 'Salvar alterações' : 'Criar grupo';
 
   return (
     <>
-      <Modal
-        transparent
+      <BottomSheet
+        key={reopenKey}
         visible={visible}
-        animationType="fade"
-        onRequestClose={handleRequestClose}
+        onClose={handleRequestClose}
+        title={title}
       >
-        <View style={styles.overlay}>
-          {/* Backdrop escuro 65% que fecha ao toque */}
-          <Pressable
-            style={styles.backdrop}
-            onPress={handleRequestClose}
-            accessibilityRole="button"
-            accessibilityLabel="Fechar formulário"
-          />
-
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.keyboardAvoid}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.keyboardAvoid}
+        >
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.scrollContent}
           >
-            <View style={styles.sheetContainer}>
-              {/* Brilho sutil no topo do sheet */}
-              <View style={styles.topGlow} />
-
-              {/* Alça de arrastar (Drag Handle) */}
-              <View {...panResponder.panHandlers} style={styles.handleArea}>
-                <View style={styles.handle} />
-              </View>
-
-              {/* Cabeçalho */}
-              <View style={styles.header}>
-                <Text variant="headline" style={styles.sheetTitle}>
-                  {title}
-                </Text>
-                <Pressable
-                  onPress={handleRequestClose}
-                  style={styles.closeButton}
-                  accessibilityRole="button"
-                  accessibilityLabel="Fechar"
-                >
-                  <X size={18} color={colors.onSurfaceVariant} strokeWidth={2} />
-                </Pressable>
-              </View>
-
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.scrollContent}
-              >
                 {/* CAMPO 1: Nome do grupo * */}
                 <View style={styles.fieldSection}>
                   <View style={styles.labelRow}>
@@ -422,11 +376,9 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
                     </Pressable>
                   </>
                 )}
-              </ScrollView>
-            </View>
-          </KeyboardAvoidingView>
-        </View>
-      </Modal>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </BottomSheet>
 
       {/* Modal de confirmação de descarte de alterações */}
       <ConfirmModal
@@ -437,7 +389,10 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
         cancelLabel="Continuar editando"
         isDanger={true}
         onConfirm={handleConfirmDiscard}
-        onCancel={() => setShowDiscardModal(false)}
+        onCancel={() => {
+          setShowDiscardModal(false);
+          setReopenKey((k) => k + 1);
+        }}
       />
 
       {/* Modal de confirmação de exclusão do grupo */}
@@ -460,80 +415,10 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
 };
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
   keyboardAvoid: {
     width: '100%',
-    justifyContent: 'flex-end',
-  },
-  sheetContainer: {
-    backgroundColor: colors.surfaceContainer, // #23201D
-    borderTopLeftRadius: radii.sheet, // 28px
-    borderTopRightRadius: radii.sheet,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
-    maxHeight: '92%',
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: withAlpha(colors.onSurface, 0.08),
-    shadowColor: colors.overlay,
-    shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 20,
-  },
-  topGlow: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 1,
-    backgroundColor: withAlpha(colors.onSurface, 0.08),
-    borderTopLeftRadius: radii.sheet,
-    borderTopRightRadius: radii.sheet,
-  },
-  handleArea: {
-    paddingVertical: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  handle: {
-    width: 48,
-    height: 6,
-    borderRadius: radii.pill,
-    backgroundColor: withAlpha(colors.onSurface, 0.2),
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingTop: 4,
-    paddingBottom: 16,
-  },
-  sheetTitle: {
-    fontFamily: fontFamilies.outfitBold,
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.onSurface,
-    letterSpacing: -0.3,
-  },
-  closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: withAlpha(colors.onSurface, 0.05),
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   scrollContent: {
-    paddingHorizontal: 24,
     paddingBottom: 12,
   },
   fieldSection: {

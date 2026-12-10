@@ -57,24 +57,34 @@ export const RestFooter = React.memo(function RestFooter({
   const [remainingS, setRemainingS] = useState(() =>
     restActive ? Math.max(0, Math.ceil((restEndTimestamp - Date.now()) / 1000)) : 0
   );
+  const prevRemainingRef = useRef<number>(remainingS);
   const wasVisibleRef = useRef(visible);
   const onRestFinishedRef = useRef(onRestFinished);
   onRestFinishedRef.current = onRestFinished;
 
   useEffect(() => {
     if (!restActive) {
-      setRemainingS(0);
+      if (prevRemainingRef.current !== 0) {
+        prevRemainingRef.current = 0;
+        setRemainingS(0);
+      }
       return;
     }
 
     const syncRemaining = () => {
       const remaining = Math.ceil((restEndTimestamp - Date.now()) / 1000);
       if (remaining <= 0) {
-        setRemainingS(0);
+        if (prevRemainingRef.current !== 0) {
+          prevRemainingRef.current = 0;
+          setRemainingS(0);
+        }
         onRestFinishedRef.current();
         return false;
       }
-      setRemainingS(remaining);
+      if (remaining !== prevRemainingRef.current) {
+        prevRemainingRef.current = remaining;
+        setRemainingS(remaining);
+      }
       return true;
     };
 
