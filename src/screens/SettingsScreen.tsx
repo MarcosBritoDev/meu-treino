@@ -24,6 +24,7 @@ import {
   triggerHaptic,
 } from '../ui';
 import { useSettingsStore, WorkoutLogMode } from '../store/useSettingsStore';
+import { formatLastBackupStatus } from '../db/backup';
 import type { ThemePreference } from '../theme/colors';
 import {
   Zap,
@@ -62,8 +63,11 @@ export const SettingsScreen: React.FC = () => {
     setOneRmMaxReps,
     showProgressionHints,
     setShowProgressionHints,
+    lastBackupAt,
     resetOnboarding,
   } = useSettingsStore();
+
+  const backupStatus = formatLastBackupStatus(lastBackupAt);
 
   const [nameInput, setNameInput] = useState(userName || '');
   const [notesSheetOpen, setNotesSheetOpen] = useState(false);
@@ -469,8 +473,14 @@ export const SettingsScreen: React.FC = () => {
                   <Text variant="bodyLarge" style={styles.rowTitle}>
                     Backup e dados locais
                   </Text>
-                  <Text variant="bodySmall" color="secondary">
-                    Exportar, importar e restaurar fichas
+                  <Text
+                    variant="bodySmall"
+                    color={backupStatus.isOverdue ? undefined : 'secondary'}
+                    style={backupStatus.isOverdue ? { color: colors.primary } : undefined}
+                  >
+                    {lastBackupAt === null
+                      ? backupStatus.label
+                      : `Último backup: ${backupStatus.label}`}
                   </Text>
                 </View>
               </View>

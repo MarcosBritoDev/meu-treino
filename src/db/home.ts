@@ -416,6 +416,16 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
     console.warn('Erro ao carregar último treino:', err);
   }
 
+  let completedSessionsCount = 0;
+  try {
+    const countRows = rawDb.getAllSync<{ count: number }>(
+      "SELECT COUNT(*) as count FROM sessions WHERE status = 'completed'"
+    );
+    completedSessionsCount = countRows[0]?.count ?? 0;
+  } catch {
+    // fallback
+  }
+
   return {
     greeting,
     formattedDate,
@@ -426,5 +436,6 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
     recommendedWorkout,
     weekStatus,
     lastCompletedSession,
+    completedSessionsCount,
   };
 }

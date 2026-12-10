@@ -310,4 +310,11 @@ export const migrations: Migration[] = [
       `ALTER TABLE sessions ADD COLUMN expanded_exercise_id TEXT;`,
     ],
   },
+  {
+    version: 16,
+    name: 'add_last_backup_at_to_settings',
+    sql: [
+      `ALTER TABLE settings ADD COLUMN last_backup_at INTEGER NULL;`,
+    ],
+  },
 ];

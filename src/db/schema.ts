@@ -27,6 +27,7 @@ export const settings = sqliteTable('settings', {
   showProgressionHints: integer('show_progression_hints', { mode: 'boolean' })
     .notNull()
     .default(true),
+  lastBackupAt: integer('last_backup_at'),
 });
 
 /**

@@ -31,6 +31,28 @@ export function getDb() {
 }
 
 /**
+ * Executa uma função síncrona dentro de uma transação SQLite (BEGIN IMMEDIATE / COMMIT / ROLLBACK).
+ */
+export function runInTransaction<T>(
+  rawDb: { execSync: (sql: string) => void },
+  fn: () => T
+): T {
+  rawDb.execSync('BEGIN IMMEDIATE;');
+  try {
+    const result = fn();
+    rawDb.execSync('COMMIT;');
+    return result;
+  } catch (error) {
+    try {
+      rawDb.execSync('ROLLBACK;');
+    } catch {
+      // ignora erro secundário de rollback
+    }
+    throw error;
+  }
+}
+
+/**
  * Inicializa o banco de dados, executa as migrações versionadas pendentes
  * e aplica o seed inicial de exercícios e configurações se necessário.
  */

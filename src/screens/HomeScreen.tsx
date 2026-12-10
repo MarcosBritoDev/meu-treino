@@ -21,6 +21,8 @@ import {
   Weight,
   Zap,
   Moon,
+  FolderArchive,
+  X,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
@@ -44,6 +46,8 @@ import {
 } from '../dev/BreakUIToggle';
 import type { DevFixtureMode } from '../dev/activeSessionFixtures';
 import { getHomeFixture } from '../dev/homeFixtures';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { shouldRemindBackup } from '../db/backup';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -59,6 +63,8 @@ export const HomeScreen: React.FC = () => {
   const [data, setData] = useState<HomeScreenData | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [discardModalVisible, setDiscardModalVisible] = useState(false);
+  const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
+  const lastBackupAt = useSettingsStore((s) => s.lastBackupAt);
 
   const handleChangeDevFixture = useCallback((next: DevFixtureMode) => {
     setDevFixtureMode(next);
@@ -722,6 +728,50 @@ export const HomeScreen: React.FC = () => {
                 </Card>
               )}
             </View>
+
+            {!backupReminderDismissed &&
+              shouldRemindBackup(lastBackupAt, data?.completedSessionsCount ?? 0) && (
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('light');
+                    navigation.navigate('Backup');
+                  }}
+                  style={({ pressed }) => [
+                    styles.backupBanner,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Lembrete de backup: toque para exportar seus treinos"
+                >
+                  <View style={styles.backupBannerIcon}>
+                    <FolderArchive size={16} color={colors.primary} strokeWidth={1.85} />
+                  </View>
+                  <View style={styles.backupBannerTexts}>
+                    <Text variant="bodyMedium" style={styles.backupBannerTitle}>
+                      Faça um backup dos seus treinos
+                    </Text>
+                    <Text variant="bodySmall" color="secondary" numberOfLines={1}>
+                      {lastBackupAt === null
+                        ? 'Você ainda não exportou seus dados locais.'
+                        : 'Seu último backup tem mais de 15 dias.'}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      triggerHaptic('light');
+                      setBackupReminderDismissed(true);
+                    }}
+                    hitSlop={8}
+                    style={styles.backupBannerDismiss}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dispensar lembrete de backup"
+                  >
+                    <X size={16} color={colors.onSurfaceVariant} strokeWidth={2} />
+                  </Pressable>
+                </Pressable>
+              )}
           </>
         )}
       </ScrollView>
@@ -1371,5 +1421,43 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontSize: 13,
     color: colors.onSurfaceVariant,
     textAlign: 'center',
+  },
+  backupBanner: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceContainerLow,
+    borderWidth: 1,
+    borderColor: withAlpha(colors.primary, 0.22),
+  },
+  backupBannerIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: withAlpha(colors.primary, 0.12),
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  backupBannerTexts: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  backupBannerTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  backupBannerDismiss: {
+    padding: 4,
+    borderRadius: radii.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
 });

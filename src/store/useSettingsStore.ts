@@ -25,6 +25,7 @@ export interface SettingsState {
   oneRmMaxReps: number;
   oneRmFormula: OneRMFormula;
   showProgressionHints: boolean;
+  lastBackupAt: number | null;
   onboarded: boolean;
   isReady: boolean;
   dbError: string | null;
@@ -40,6 +41,7 @@ export interface SettingsState {
   setOneRmMaxReps: (maxReps: number) => Promise<void>;
   setOneRmFormula: (formula: OneRMFormula) => Promise<void>;
   setShowProgressionHints: (enabled: boolean) => Promise<void>;
+  setLastBackupAt: (timestamp: number | null) => Promise<void>;
   setOnboarded: (onboarded: boolean) => Promise<void>;
   completeOnboarding: (data: {
     unit: 'kg' | 'lb';
@@ -64,6 +66,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   oneRmMaxReps: DEFAULT_MAX_1RM_REPS,
   oneRmFormula: 'epley',
   showProgressionHints: true,
+  lastBackupAt: null,
   onboarded: false,
   isReady: false,
   dbError: null,
@@ -85,6 +88,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         one_rm_max_reps?: number | null;
         one_rm_formula?: string | null;
         show_progression_hints?: number | null;
+        last_backup_at?: number | null;
         onboarded: number;
       }>('SELECT * FROM settings WHERE id = 1 LIMIT 1');
 
@@ -105,6 +109,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             row.show_progression_hints === undefined || row.show_progression_hints === null
               ? true
               : Boolean(row.show_progression_hints),
+          lastBackupAt:
+            typeof row.last_backup_at === 'number' && Number.isFinite(row.last_backup_at)
+              ? row.last_backup_at
+              : null,
           onboarded: Boolean(row.onboarded),
           isReady: true,
           dbError: null,
@@ -233,6 +241,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       ]);
     } catch (err) {
       console.warn('Erro ao atualizar sugestão de aumento de carga:', err);
+    }
+  },
+
+  setLastBackupAt: async (timestamp: number | null) => {
+    set({ lastBackupAt: timestamp });
+    try {
+      const rawDb = getExpoDb();
+      rawDb.runSync('UPDATE settings SET last_backup_at = ? WHERE id = 1', [timestamp]);
+    } catch (err) {
+      console.warn('Erro ao atualizar data do último backup:', err);
     }
   },
 

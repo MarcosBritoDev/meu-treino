@@ -6,3 +6,4 @@ export * from './library';
 export * from './workouts';
 export * from './progress';
 export * from './sessions';
+export * from './backup';

@@ -65,6 +65,7 @@ export interface HomeScreenData {
   recommendedWorkout: RecommendedWorkoutData | null;
   weekStatus: WeekStatusData;
   lastCompletedSession: LastCompletedSessionData | null;
+  completedSessionsCount?: number;
 }
 
 /**
