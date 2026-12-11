@@ -15,6 +15,11 @@ let drizzleDbInstance: ReturnType<typeof drizzle<typeof schema>> | null = null;
 export function getExpoDb(): SQLite.SQLiteDatabase {
   if (!expoDbInstance) {
     expoDbInstance = SQLite.openDatabaseSync(DB_NAME);
+    expoDbInstance.execSync(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA temp_store = MEMORY;
+    `);
   }
   return expoDbInstance;
 }
@@ -30,25 +35,52 @@ export function getDb() {
   return drizzleDbInstance;
 }
 
+const txDepthByDb = new WeakMap<object, number>();
+
 /**
- * Executa uma função síncrona dentro de uma transação SQLite (BEGIN IMMEDIATE / COMMIT / ROLLBACK).
+ * Executa uma função síncrona dentro de uma transação SQLite.
+ * Suporta chamadas aninhadas via SAVEPOINT para evitar erro de transação duplicada.
  */
 export function runInTransaction<T>(
   rawDb: { execSync: (sql: string) => void },
   fn: () => T
 ): T {
-  rawDb.execSync('BEGIN IMMEDIATE;');
+  const depth = txDepthByDb.get(rawDb) ?? 0;
+  txDepthByDb.set(rawDb, depth + 1);
+
+  if (depth === 0) {
+    rawDb.execSync('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      rawDb.execSync('COMMIT;');
+      return result;
+    } catch (error) {
+      try {
+        rawDb.execSync('ROLLBACK;');
+      } catch {
+        // ignora erro secundário de rollback
+      }
+      throw error;
+    } finally {
+      txDepthByDb.set(rawDb, 0);
+    }
+  }
+
+  const savepoint = `sp_tx_${depth}`;
+  rawDb.execSync(`SAVEPOINT ${savepoint};`);
   try {
     const result = fn();
-    rawDb.execSync('COMMIT;');
+    rawDb.execSync(`RELEASE ${savepoint};`);
     return result;
   } catch (error) {
     try {
-      rawDb.execSync('ROLLBACK;');
+      rawDb.execSync(`ROLLBACK TO ${savepoint}; RELEASE ${savepoint};`);
     } catch {
       // ignora erro secundário de rollback
     }
     throw error;
+  } finally {
+    txDepthByDb.set(rawDb, depth);
   }
 }
 
@@ -62,6 +94,8 @@ export async function initializeDatabase(): Promise<void> {
   // Executa pragmas recomendados para performance e integridade offline
   rawDb.execSync(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
     PRAGMA foreign_keys = ON;
   `);
 
@@ -111,27 +145,29 @@ export async function initializeDatabase(): Promise<void> {
   const exerciseCount = existingExercises[0]?.count ?? 0;
 
   if (exerciseCount === 0) {
-    // Insere seed em lote
-    for (const ex of seedExercises) {
-      rawDb.runSync(
-        `INSERT INTO exercises (
-          id, name, muscle_group, equipment, kind, default_increment, default_rest_s, notes, is_custom, archived, secondary_muscles, default_target_type
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          ex.id,
-          ex.name,
-          ex.muscleGroup,
-          ex.equipment,
-          ex.kind,
-          ex.defaultIncrement ?? 2.5,
-          ex.defaultRestS ?? 90,
-          ex.notes ?? null,
-          ex.isCustom ? 1 : 0,
-          ex.archived ? 1 : 0,
-          ex.secondaryMuscles ?? '[]',
-          ex.defaultTargetType ?? 'reps',
-        ]
-      );
-    }
+    // Insere seed em lote dentro de uma única transação
+    runInTransaction(rawDb, () => {
+      for (const ex of seedExercises) {
+        rawDb.runSync(
+          `INSERT INTO exercises (
+            id, name, muscle_group, equipment, kind, default_increment, default_rest_s, notes, is_custom, archived, secondary_muscles, default_target_type
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            ex.id,
+            ex.name,
+            ex.muscleGroup,
+            ex.equipment,
+            ex.kind,
+            ex.defaultIncrement ?? 2.5,
+            ex.defaultRestS ?? 90,
+            ex.notes ?? null,
+            ex.isCustom ? 1 : 0,
+            ex.archived ? 1 : 0,
+            ex.secondaryMuscles ?? '[]',
+            ex.defaultTargetType ?? 'reps',
+          ]
+        );
+      }
+    });
   }
 }

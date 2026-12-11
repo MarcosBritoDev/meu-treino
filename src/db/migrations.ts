@@ -317,4 +317,22 @@ export const migrations: Migration[] = [
       `ALTER TABLE settings ADD COLUMN last_backup_at INTEGER NULL;`,
     ],
   },
+  {
+    version: 17,
+    name: 'add_fk_and_timestamp_indexes',
+    sql: [
+      `CREATE INDEX IF NOT EXISTS idx_workouts_group_id ON workouts(group_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_workout_exercises_workout_id ON workout_exercises(workout_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_workout_exercises_exercise_id ON workout_exercises(exercise_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_workout_exercise_sets_we_id ON workout_exercise_sets(workout_exercise_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_workout_id ON sessions(workout_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at);`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_ended_at ON sessions(ended_at);`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_status_ended_started ON sessions(status, ended_at, started_at);`,
+      `CREATE INDEX IF NOT EXISTS idx_session_exercises_session_id ON session_exercises(session_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_session_exercises_exercise_id ON session_exercises(exercise_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_sets_session_exercise_id ON sets(session_exercise_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_sets_completed_at ON sets(completed_at);`,
+    ],
+  },
 ];

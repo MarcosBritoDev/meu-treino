@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, index } from 'drizzle-orm/sqlite-core';
 
 /**
  * 1. Settings (Configurações do usuário)
@@ -67,30 +67,41 @@ export const groups = sqliteTable('groups', {
 /**
  * 4. Workouts (Fichas de treino, ex: Treino A, Treino B)
  */
-export const workouts = sqliteTable('workouts', {
-  id: text('id').primaryKey(),
-  groupId: text('group_id').references(() => groups.id),
-  name: text('name').notNull(),
-  position: integer('position').notNull().default(0),
-  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-});
+export const workouts = sqliteTable(
+  'workouts',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').references(() => groups.id),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+  },
+  (table) => [index('idx_workouts_group_id').on(table.groupId)]
+);
 
 /**
  * 5. Workout Exercises (Exercícios pertencentes a um treino modelo)
  */
-export const workoutExercises = sqliteTable('workout_exercises', {
-  id: text('id').primaryKey(),
-  workoutId: text('workout_id').notNull().references(() => workouts.id),
-  exerciseId: text('exercise_id').notNull().references(() => exercises.id),
-  position: integer('position').notNull().default(0),
-  targetSets: integer('target_sets').notNull().default(3),
-  repMin: integer('rep_min').notNull().default(8),
-  repMax: integer('rep_max').notNull().default(12),
-  restS: integer('rest_s').notNull().default(90),
-  note: text('note'),
-  supersetId: text('superset_id'),
-  supersetType: text('superset_type').$type<'biset' | 'superset'>(),
-});
+export const workoutExercises = sqliteTable(
+  'workout_exercises',
+  {
+    id: text('id').primaryKey(),
+    workoutId: text('workout_id').notNull().references(() => workouts.id),
+    exerciseId: text('exercise_id').notNull().references(() => exercises.id),
+    position: integer('position').notNull().default(0),
+    targetSets: integer('target_sets').notNull().default(3),
+    repMin: integer('rep_min').notNull().default(8),
+    repMax: integer('rep_max').notNull().default(12),
+    restS: integer('rest_s').notNull().default(90),
+    note: text('note'),
+    supersetId: text('superset_id'),
+    supersetType: text('superset_type').$type<'biset' | 'superset'>(),
+  },
+  (table) => [
+    index('idx_workout_exercises_workout_id').on(table.workoutId),
+    index('idx_workout_exercises_exercise_id').on(table.exerciseId),
+  ]
+);
 
 /**
  * 5.1. Workout Exercise Sets (Séries planejadas individuais de um exercício na ficha)
@@ -98,98 +109,125 @@ export const workoutExercises = sqliteTable('workout_exercises', {
  * reps_mode: 'reps' | 'reps_range' | 'reps_max' | 'amrap' | 'time' | 'time_range'
  * effort_mode: 'none' | 'rpe' | 'rpe_range' | 'rir' | 'percent_1rm' | 'percent_1rm_exercise' | 'last_week_plus' | 'last_session_plus'
  */
-export const workoutExerciseSets = sqliteTable('workout_exercise_sets', {
-  id: text('id').primaryKey(),
-  workoutExerciseId: text('workout_exercise_id')
-    .notNull()
-    .references(() => workoutExercises.id, { onDelete: 'cascade' }),
-  position: integer('position').notNull(),
-  type: text('type').notNull().default('normal'),
-  repsMode: text('reps_mode').notNull().default('reps_range'),
-  minReps: integer('min_reps'),
-  maxReps: integer('max_reps'),
-  effortMode: text('effort_mode').notNull().default('none'),
-  effortValue: real('effort_value'),
-  effortValueMax: real('effort_value_max'),
-  effortRefExerciseId: text('effort_ref_exercise_id'),
-  restS: integer('rest_s'),
-  dropPercent: real('drop_percent'),
-  techniqueConfig: text('technique_config'),
-});
+export const workoutExerciseSets = sqliteTable(
+  'workout_exercise_sets',
+  {
+    id: text('id').primaryKey(),
+    workoutExerciseId: text('workout_exercise_id')
+      .notNull()
+      .references(() => workoutExercises.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    type: text('type').notNull().default('normal'),
+    repsMode: text('reps_mode').notNull().default('reps_range'),
+    minReps: integer('min_reps'),
+    maxReps: integer('max_reps'),
+    effortMode: text('effort_mode').notNull().default('none'),
+    effortValue: real('effort_value'),
+    effortValueMax: real('effort_value_max'),
+    effortRefExerciseId: text('effort_ref_exercise_id'),
+    restS: integer('rest_s'),
+    dropPercent: real('drop_percent'),
+    techniqueConfig: text('technique_config'),
+  },
+  (table) => [index('idx_workout_exercise_sets_we_id').on(table.workoutExerciseId)]
+);
 
 /**
  * 6. Sessions (Sessões de treino executadas ou em andamento)
  * status: 'in_progress' | 'completed' | 'discarded'
  */
-export const sessions = sqliteTable('sessions', {
-  id: text('id').primaryKey(),
-  workoutId: text('workout_id').references(() => workouts.id),
-  nameSnapshot: text('name_snapshot').notNull(),
-  startedAt: integer('started_at').notNull(),
-  endedAt: integer('ended_at'),
-  status: text('status').notNull().default('in_progress'), // 'in_progress' | 'completed' | 'discarded'
-  totalPausedS: integer('total_paused_s').notNull().default(0),
-  isPaused: integer('is_paused', { mode: 'boolean' }).notNull().default(false),
-  pausedAt: integer('paused_at'),
-  restEndAt: integer('rest_end_at'),
-  restTotalS: integer('rest_total_s'),
-  restLabel: text('rest_label'),
-  restTriggeredSetId: text('rest_triggered_set_id'),
-  activeTechniqueSetId: text('active_technique_set_id'),
-  techniqueDockMode: text('technique_dock_mode'),
-  expandedExerciseId: text('expanded_exercise_id'),
-  note: text('note'),
-});
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    workoutId: text('workout_id').references(() => workouts.id),
+    nameSnapshot: text('name_snapshot').notNull(),
+    startedAt: integer('started_at').notNull(),
+    endedAt: integer('ended_at'),
+    status: text('status').notNull().default('in_progress'), // 'in_progress' | 'completed' | 'discarded'
+    totalPausedS: integer('total_paused_s').notNull().default(0),
+    isPaused: integer('is_paused', { mode: 'boolean' }).notNull().default(false),
+    pausedAt: integer('paused_at'),
+    restEndAt: integer('rest_end_at'),
+    restTotalS: integer('rest_total_s'),
+    restLabel: text('rest_label'),
+    restTriggeredSetId: text('rest_triggered_set_id'),
+    activeTechniqueSetId: text('active_technique_set_id'),
+    techniqueDockMode: text('technique_dock_mode'),
+    expandedExerciseId: text('expanded_exercise_id'),
+    note: text('note'),
+  },
+  (table) => [
+    index('idx_sessions_workout_id').on(table.workoutId),
+    index('idx_sessions_started_at').on(table.startedAt),
+    index('idx_sessions_ended_at').on(table.endedAt),
+    index('idx_sessions_status_ended_started').on(table.status, table.endedAt, table.startedAt),
+  ]
+);
 
 /**
  * 7. Session Exercises (Exercícios executados em uma sessão específica)
  */
-export const sessionExercises = sqliteTable('session_exercises', {
-  id: text('id').primaryKey(),
-  sessionId: text('session_id').notNull().references(() => sessions.id),
-  exerciseId: text('exercise_id').notNull().references(() => exercises.id),
-  position: integer('position').notNull().default(0),
-  targetSets: integer('target_sets').notNull().default(3),
-  repMin: integer('rep_min').notNull().default(8),
-  repMax: integer('rep_max').notNull().default(12),
-  restS: integer('rest_s').notNull().default(90),
-  note: text('note'),
-  isSessionOnly: integer('is_session_only', { mode: 'boolean' }).notNull().default(false),
-  supersetId: text('superset_id'),
-  supersetType: text('superset_type').$type<'biset' | 'superset'>(),
-});
+export const sessionExercises = sqliteTable(
+  'session_exercises',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id').notNull().references(() => sessions.id),
+    exerciseId: text('exercise_id').notNull().references(() => exercises.id),
+    position: integer('position').notNull().default(0),
+    targetSets: integer('target_sets').notNull().default(3),
+    repMin: integer('rep_min').notNull().default(8),
+    repMax: integer('rep_max').notNull().default(12),
+    restS: integer('rest_s').notNull().default(90),
+    note: text('note'),
+    isSessionOnly: integer('is_session_only', { mode: 'boolean' }).notNull().default(false),
+    supersetId: text('superset_id'),
+    supersetType: text('superset_type').$type<'biset' | 'superset'>(),
+  },
+  (table) => [
+    index('idx_session_exercises_session_id').on(table.sessionId),
+    index('idx_session_exercises_exercise_id').on(table.exerciseId),
+  ]
+);
 
 /**
  * 8. Sets (Séries realizadas em cada exercício da sessão)
  * weight: real (Sempre armazenado em kg com 2 casas decimais)
  */
-export const sets = sqliteTable('sets', {
-  id: text('id').primaryKey(),
-  sessionExerciseId: text('session_exercise_id').notNull().references(() => sessionExercises.id),
-  index: integer('index').notNull(),
-  weight: real('weight').notNull(),
-  reps: integer('reps').notNull(),
-  rpe: real('rpe'),
-  isWarmup: integer('is_warmup', { mode: 'boolean' }).notNull().default(false),
-  completedAt: integer('completed_at'),
-  isPrWeight: integer('is_pr_weight', { mode: 'boolean' }).notNull().default(false),
-  isPrVolume: integer('is_pr_volume', { mode: 'boolean' }).notNull().default(false),
+export const sets = sqliteTable(
+  'sets',
+  {
+    id: text('id').primaryKey(),
+    sessionExerciseId: text('session_exercise_id').notNull().references(() => sessionExercises.id),
+    index: integer('index').notNull(),
+    weight: real('weight').notNull(),
+    reps: integer('reps').notNull(),
+    rpe: real('rpe'),
+    isWarmup: integer('is_warmup', { mode: 'boolean' }).notNull().default(false),
+    completedAt: integer('completed_at'),
+    isPrWeight: integer('is_pr_weight', { mode: 'boolean' }).notNull().default(false),
+    isPrVolume: integer('is_pr_volume', { mode: 'boolean' }).notNull().default(false),
 
-  // Snapshot do planejamento de treino
-  type: text('type').notNull().default('normal'),
-  repsMode: text('reps_mode').notNull().default('reps_range'),
-  minReps: integer('min_reps'),
-  maxReps: integer('max_reps'),
-  effortMode: text('effort_mode').notNull().default('none'),
-  effortValue: real('effort_value'),
-  effortValueMax: real('effort_value_max'),
-  effortRefExerciseId: text('effort_ref_exercise_id'),
-  restS: integer('rest_s'),
-  isSessionOnly: integer('is_session_only', { mode: 'boolean' }).notNull().default(false),
-  dropPercent: real('drop_percent'),
-  techniqueConfig: text('technique_config'),
-  subReps: text('sub_reps'),
-});
+    // Snapshot do planejamento de treino
+    type: text('type').notNull().default('normal'),
+    repsMode: text('reps_mode').notNull().default('reps_range'),
+    minReps: integer('min_reps'),
+    maxReps: integer('max_reps'),
+    effortMode: text('effort_mode').notNull().default('none'),
+    effortValue: real('effort_value'),
+    effortValueMax: real('effort_value_max'),
+    effortRefExerciseId: text('effort_ref_exercise_id'),
+    restS: integer('rest_s'),
+    isSessionOnly: integer('is_session_only', { mode: 'boolean' }).notNull().default(false),
+    dropPercent: real('drop_percent'),
+    techniqueConfig: text('technique_config'),
+    subReps: text('sub_reps'),
+  },
+  (table) => [
+    index('idx_sets_session_exercise_id').on(table.sessionExerciseId),
+    index('idx_sets_completed_at').on(table.completedAt),
+  ]
+);
 
 export type Setting = typeof settings.$inferSelect;
 export type InsertSetting = typeof settings.$inferInsert;

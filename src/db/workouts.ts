@@ -1,4 +1,4 @@
-import { getExpoDb } from './client';
+import { getExpoDb, runInTransaction } from './client';
 import { estimarDuracao } from '../domain/duration';
 import {
   formatTempoRelativoLog,
@@ -727,11 +727,12 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
   const sessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const snapshot = workoutName || 'Treino livre';
 
-  rawDb.runSync(
-    `INSERT INTO sessions (id, workout_id, name_snapshot, started_at, status, total_paused_s)
-     VALUES (?, ?, ?, ?, 'in_progress', 0)`,
-    [sessionId, workoutId || null, snapshot, Date.now()]
-  );
+  return runInTransaction(rawDb, () => {
+    rawDb.runSync(
+      `INSERT INTO sessions (id, workout_id, name_snapshot, started_at, status, total_paused_s)
+       VALUES (?, ?, ?, ?, 'in_progress', 0)`,
+      [sessionId, workoutId || null, snapshot, Date.now()]
+    );
 
   if (workoutId) {
     const exRows = rawDb.getAllSync<{
@@ -968,7 +969,8 @@ export function startWorkoutSession(workoutId?: string, workoutName?: string): s
     }
   }
 
-  return sessionId;
+    return sessionId;
+  });
 }
 
 /**

@@ -118,12 +118,7 @@ const styles = StyleSheet.create({
     padding: 2,
     gap: 2,
     borderWidth: 1,
-    borderColor: '#D1D5DB',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 8,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
   },
   segment: {
     paddingHorizontal: 8,

@@ -4,6 +4,8 @@ import {
   ScrollView,
   StyleSheet,
   Pressable,
+  type StyleProp,
+  type TextStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -51,6 +53,40 @@ import { shouldRemindBackup } from '../db/backup';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
+const ActiveSessionElapsedText = React.memo(function ActiveSessionElapsedText({
+  initialSeconds,
+  style,
+}: {
+  initialSeconds: number;
+  style: StyleProp<TextStyle>;
+}) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(initialSeconds);
+
+  useEffect(() => {
+    setElapsedSeconds(initialSeconds);
+  }, [initialSeconds]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const mins = Math.floor(elapsedSeconds / 60);
+  const secs = elapsedSeconds % 60;
+  const formatted =
+    mins >= 60
+      ? `${Math.floor(mins / 60)}h ${mins % 60}m`
+      : `${mins}m ${String(secs).padStart(2, '0')}s`;
+
+  return (
+    <Text variant="headline" style={style} tabular>
+      {formatted}
+    </Text>
+  );
+});
+
 export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
@@ -61,7 +97,6 @@ export const HomeScreen: React.FC = () => {
     getInitialDevFixtureMode('live')
   );
   const [data, setData] = useState<HomeScreenData | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [discardModalVisible, setDiscardModalVisible] = useState(false);
   const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
   const lastBackupAt = useSettingsStore((s) => s.lastBackupAt);
@@ -79,11 +114,6 @@ export const HomeScreen: React.FC = () => {
           ? getHomeFixture(devFixtureMode)
           : getHomeScreenData();
       setData(homeData);
-      if (homeData.activeSession) {
-        setElapsedSeconds(homeData.activeSession.elapsedSeconds);
-      } else {
-        setElapsedSeconds(0);
-      }
     } catch (err) {
       console.warn('Erro ao carregar dados do Início:', err);
     }
@@ -94,26 +124,6 @@ export const HomeScreen: React.FC = () => {
       loadData();
     }, [loadData])
   );
-
-  // Cronômetro ao vivo se houver treino em andamento
-  useEffect(() => {
-    if (!data?.activeSession) return;
-    const interval = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [data?.activeSession]);
-
-  const formattedElapsed = useMemo(() => {
-    const mins = Math.floor(elapsedSeconds / 60);
-    const secs = elapsedSeconds % 60;
-    if (mins >= 60) {
-      const hours = Math.floor(mins / 60);
-      const remMins = mins % 60;
-      return `${hours}h ${remMins}m`;
-    }
-    return `${mins}m ${String(secs).padStart(2, '0')}s`;
-  }, [elapsedSeconds]);
 
   // Linha compacta de exercícios para prévia discreta no card herói (máx. 1 linha)
   const exercisesSummaryLine = useMemo(() => {
@@ -395,9 +405,10 @@ export const HomeScreen: React.FC = () => {
                     <Text variant="bodyMedium" style={styles.activeTimerLabel}>
                       Tempo decorrido:
                     </Text>
-                    <Text variant="headline" style={styles.activeTimerValue} tabular>
-                      {formattedElapsed}
-                    </Text>
+                    <ActiveSessionElapsedText
+                      initialSeconds={data.activeSession.elapsedSeconds}
+                      style={styles.activeTimerValue}
+                    />
                   </View>
 
                   <Button

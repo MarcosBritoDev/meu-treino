@@ -51,6 +51,21 @@ const mockDbAdapter = {
 
 vi.mock('../db/client', () => ({
   getExpoDb: () => mockDbAdapter,
+  runInTransaction: <T>(rawDb: { execSync: (sql: string) => void }, fn: () => T): T => {
+    rawDb.execSync('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      rawDb.execSync('COMMIT;');
+      return result;
+    } catch (error) {
+      try {
+        rawDb.execSync('ROLLBACK;');
+      } catch {
+        // ignora erro secundário de rollback
+      }
+      throw error;
+    }
+  },
 }));
 
 import {
