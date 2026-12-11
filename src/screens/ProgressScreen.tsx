@@ -817,7 +817,7 @@ export const ProgressScreen: React.FC = () => {
   // Estado de erro amigável com botão de retry
   if (hasError) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScreenHeader
           title="Progresso"
           onOpenSettings={() => navigation.navigate('Ajustes')}
@@ -847,7 +847,7 @@ export const ProgressScreen: React.FC = () => {
   // Estado de carregamento inicial
   if (isLoading && !data) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScreenHeader
           title="Progresso"
           onOpenSettings={() => navigation.navigate('Ajustes')}
@@ -875,7 +875,7 @@ export const ProgressScreen: React.FC = () => {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <ScreenHeader
         title="Progresso"
         rightAction={
@@ -1586,6 +1586,7 @@ export const ProgressScreen: React.FC = () => {
                 data={data.prs}
                 extraData={colors}
                 renderItem={renderPRListItem}
+                getItemType={() => 'pr_card'}
                 keyExtractor={(item) => item.exerciseId}
                 ListEmptyComponent={
                   <EmptyState

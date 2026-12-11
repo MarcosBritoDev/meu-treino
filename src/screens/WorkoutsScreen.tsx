@@ -654,7 +654,7 @@ export const WorkoutsScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Cabeçalho "Meus treinos" em 1 linha sem truncar o título */}
       <View style={styles.headerRow}>
         <Text variant="displayMedium" numberOfLines={1} style={styles.headerTitle}>

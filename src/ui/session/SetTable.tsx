@@ -10,7 +10,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { FlashList, FlashListRef } from '@shopify/flash-list';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -207,10 +206,6 @@ export interface SetTableProps {
   weightErrorSetId?: string | null;
 }
 
-const PreviewRowSeparator = () => <View style={{ height: 4 }} />;
-const ActiveRowSeparator = () => <View style={{ height: 6 }} />;
-const LIST_OVERRIDE_PROPS = { initialDrawBatchSize: 16 };
-
 export function SetTable(p: SetTableProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
@@ -220,9 +215,8 @@ export function SetTable(p: SetTableProps) {
   const [quickSelectedSetId, setQuickSelectedSetId] = useState<string | null>(null);
   const activeTechniqueSetId = p.activeTechniqueSetId ?? p.activeDockSetId ?? null;
   const reducedMotion = useReducedMotion();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
-  const innerFlashListRef = useRef<FlashListRef<SetVM>>(null);
 
   useEffect(() => {
     if (activeMenuSetId !== null && !p.sets.some((item) => item.id === activeMenuSetId)) {
@@ -237,49 +231,14 @@ export function SetTable(p: SetTableProps) {
   }, [quickSelectedSetId, p.sets]);
 
   const isLargeList = p.sets.length > 25;
-  const shouldVirtualize = p.sets.length > 40;
   const displayLabels = useMemo(() => computeSetDisplayLabels(p.sets), [p.sets]);
-  const listDrawDistance = Math.max(900, Math.round(windowHeight * 1.5));
-
-  const getSetItemType = useCallback((item: SetVM) => {
-    const t = item.type || (item.isWarmup ? 'warmup' : item.isFailure ? 'failure' : 'normal');
-    if (isMicroPauseTechnique(t)) {
-      const done = Boolean(item.completed || (item.completedAt !== null && item.completedAt !== undefined));
-      return done ? 'micro_done' : 'micro_active';
-    }
-    const hasEffort = Boolean(item.effortMode && item.effortMode !== 'none');
-    return hasEffort ? 'normal_effort' : 'normal';
-  }, []);
-
-  const overrideSetItemLayout = useCallback((layout: { span?: number }) => {
-    layout.span = 1;
-  }, []);
 
   const handleSetInputFocus = useCallback(
     (setId: string, node: any) => {
-      if (shouldVirtualize) {
-        const idx = p.sets.findIndex((s) => s.id === setId);
-        if (idx >= 0) {
-          try {
-            innerFlashListRef.current?.scrollToIndex({
-              index: idx,
-              animated: true,
-              viewPosition: 0.3,
-            });
-          } catch {}
-        }
-      }
       p.onFocusInput?.(setId, node);
     },
-    [shouldVirtualize, p.sets, p.onFocusInput]
+    [p.onFocusInput]
   );
-
-  const activeExtraData = useMemo(
-    () => ({ activeTechniqueSetId, unit: p.unit, isNarrow }),
-    [activeTechniqueSetId, p.unit, isNarrow]
-  );
-
-  const setKeyExtractor = useCallback((item: SetVM) => item.id, []);
 
   const truncateRefName = (name?: string) => {
     if (!name) return undefined;
@@ -443,26 +402,9 @@ export function SetTable(p: SetTableProps) {
         </View>
 
         {/* Linhas da prévia */}
-        {shouldVirtualize ? (
-          <View style={{ height: Math.min(540, Math.round(windowHeight * 0.6)) }}>
-            <FlashList
-              data={p.sets}
-              keyExtractor={setKeyExtractor}
-              getItemType={getSetItemType}
-              overrideItemLayout={overrideSetItemLayout}
-              drawDistance={listDrawDistance}
-              overrideProps={LIST_OVERRIDE_PROPS}
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-              ItemSeparatorComponent={PreviewRowSeparator}
-              renderItem={({ item, index }) => renderPreviewRow(item, index)}
-            />
-          </View>
-        ) : (
-          <View style={s.previewRowsContainer}>
-            {p.sets.map((set, i) => renderPreviewRow(set, i))}
-          </View>
-        )}
+        <View style={s.previewRowsContainer}>
+          {p.sets.map((set, i) => renderPreviewRow(set, i))}
+        </View>
 
         {/* Menu Contextual Modal para Ações da Série (Duplicar, Mover, Remover) */}
         {activeMenuSetId !== null && activeMenuIndex >= 0 && (
@@ -725,33 +667,9 @@ export function SetTable(p: SetTableProps) {
         </View>
 
         {/* Linhas compactas somente leitura */}
-        {shouldVirtualize ? (
-          <View style={{ height: Math.min(540, Math.round(windowHeight * 0.6)) }}>
-            <FlashList
-              ref={innerFlashListRef}
-              data={p.sets}
-              keyExtractor={setKeyExtractor}
-              getItemType={getSetItemType}
-              overrideItemLayout={overrideSetItemLayout}
-              drawDistance={listDrawDistance}
-              overrideProps={LIST_OVERRIDE_PROPS}
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-              extraData={{
-                activeTechniqueSetId,
-                unit: p.unit,
-                isNarrow,
-                quickActiveSetId: quickActiveSet?.id ?? null,
-              }}
-              ItemSeparatorComponent={ActiveRowSeparator}
-              renderItem={({ item, index }) => renderQuickRow(item, index)}
-            />
-          </View>
-        ) : (
-          <View style={s.activeRowsContainer}>
-            {p.sets.map((set, i) => renderQuickRow(set, i))}
-          </View>
-        )}
+        <View style={s.activeRowsContainer}>
+          {p.sets.map((set, i) => renderQuickRow(set, i))}
+        </View>
 
         {/* Barra de Registro Rápido (oculta quando todas concluídas e nenhuma selecionada) */}
         {quickActiveSet !== null && (
@@ -907,28 +825,9 @@ export function SetTable(p: SetTableProps) {
       </View>
 
       {/* LINHAS DA TABELA */}
-      {shouldVirtualize ? (
-        <View style={{ height: Math.min(540, Math.round(windowHeight * 0.6)) }}>
-          <FlashList
-            ref={innerFlashListRef}
-            data={p.sets}
-            keyExtractor={setKeyExtractor}
-            getItemType={getSetItemType}
-            overrideItemLayout={overrideSetItemLayout}
-            drawDistance={listDrawDistance}
-            overrideProps={LIST_OVERRIDE_PROPS}
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-            extraData={activeExtraData}
-            ItemSeparatorComponent={ActiveRowSeparator}
-            renderItem={({ item, index }) => renderActiveRow(item, index)}
-          />
-        </View>
-      ) : (
-        <View style={s.activeRowsContainer}>
-          {p.sets.map((set, i) => renderActiveRow(set, i))}
-        </View>
-      )}
+      <View style={s.activeRowsContainer}>
+        {p.sets.map((set, i) => renderActiveRow(set, i))}
+      </View>
     </View>
   );
 }

@@ -465,7 +465,7 @@ export const LibraryScreen: React.FC = () => {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* 1. CABEÇALHO PADRONIZADO (ScreenHeader) COM CONTADOR DINÂMICO E BOTÃO NOVO */}
       <ScreenHeader
         title="Biblioteca"

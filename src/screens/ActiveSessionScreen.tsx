@@ -265,7 +265,6 @@ export const ActiveSessionScreen: React.FC = () => {
   const [measuredSheetHeight, setMeasuredSheetHeight] = useState<number>(0);
   const [sheetMaxHeightOverride, setSheetMaxHeightOverride] = useState<number | null>(null);
   const [scrollViewportHeight, setScrollViewportHeight] = useState<number>(0);
-  const [layoutTick, setLayoutTick] = useState<number>(0);
   const [resetTechniqueConfirmSetId, setResetTechniqueConfirmSetId] = useState<string | null>(null);
   const [weightErrorSetId, setWeightErrorSetId] = useState<string | null>(null);
 
@@ -3259,7 +3258,6 @@ export const ActiveSessionScreen: React.FC = () => {
     scrollViewportHeight,
     windowHeight,
     sheetMaxHeightOverride,
-    layoutTick,
     reducedMotion,
   ]);
 
@@ -3427,7 +3425,7 @@ export const ActiveSessionScreen: React.FC = () => {
       if (expandedMap[item.id] === false) return 'collapsed';
       const count = item.sets.length;
       if (count === 0) return 'empty';
-      if (count > 40) return 'virtualized_sets';
+      if (count > 40) return 'expanded_lg';
       if (count <= 4) return 'expanded_xs';
       if (count <= 10) return 'expanded_sm';
       return 'expanded_md';
@@ -3455,26 +3453,41 @@ export const ActiveSessionScreen: React.FC = () => {
     [expandedMap, activeTechniqueSetId, unit, isNarrow, refExerciseNamesMap, themeId, exercises.length]
   );
 
-  const progressionSuggestionByExerciseId = useMemo(() => {
-    const map = new Map<string, DoubleProgressionSuggestion | null>();
-    if (!showProgressionHints) {
-      return map;
-    }
-    const now = Date.now();
-    for (const ex of exercises) {
-      const plannedSets = ex.sets
+  const progressionSuggestionCacheRef = useRef<{
+    showHints: boolean;
+    increment: number;
+    cache: WeakMap<ActiveExerciseItem, DoubleProgressionSuggestion | null>;
+  }>({
+    showHints: showProgressionHints,
+    increment: defaultIncrement,
+    cache: new WeakMap<ActiveExerciseItem, DoubleProgressionSuggestion | null>(),
+  });
+
+  const getProgressionSuggestion = useCallback(
+    (exercise: ActiveExerciseItem): DoubleProgressionSuggestion | null => {
+      if (!showProgressionHints) return null;
+      const store = progressionSuggestionCacheRef.current;
+      if (store.showHints !== showProgressionHints || store.increment !== defaultIncrement) {
+        store.showHints = showProgressionHints;
+        store.increment = defaultIncrement;
+        store.cache = new WeakMap<ActiveExerciseItem, DoubleProgressionSuggestion | null>();
+      }
+      const cached = store.cache.get(exercise);
+      if (cached !== undefined) return cached;
+
+      const plannedSets = exercise.sets
         .filter((s) => !s.is_session_only && !s.isWarmup && !isExcludedFrom1RM(s.type))
         .map((s) => ({
           repMode: s.repsMode,
           repMax: s.maxReps,
         }));
       const suggestion = calcDoubleProgressionSuggestion({
-        lastSessionSets: ex.lastSessionSets ?? [],
+        lastSessionSets: exercise.lastSessionSets ?? [],
         plannedSets,
         incrementKg: defaultIncrement,
-        lastSessionAt: ex.lastSessionAt ?? null,
-        now,
-        currentSessionSets: ex.sets.map((s) => ({
+        lastSessionAt: exercise.lastSessionAt ?? null,
+        now: Date.now(),
+        currentSessionSets: exercise.sets.map((s) => ({
           type: s.type,
           completedAt: s.completedAt,
           isWarmup: s.isWarmup,
@@ -3484,10 +3497,11 @@ export const ActiveSessionScreen: React.FC = () => {
           repMax: s.maxReps,
         })),
       });
-      map.set(ex.id, suggestion);
-    }
-    return map;
-  }, [exercises, showProgressionHints, defaultIncrement]);
+      store.cache.set(exercise, suggestion);
+      return suggestion;
+    },
+    [showProgressionHints, defaultIncrement]
+  );
 
   const cardExerciseCacheRef = useRef(
     new WeakMap<ActiveExerciseItem, ExerciseCardProps['exercise']>()
@@ -3923,9 +3937,6 @@ export const ActiveSessionScreen: React.FC = () => {
             const prev = exerciseLayoutsRef.current[exercise.id];
             if (!prev || Math.abs(prev.y - y) > 1 || Math.abs(prev.height - height) > 1) {
               exerciseLayoutsRef.current[exercise.id] = { y, height };
-              if (pendingScrollSetIdRef.current) {
-                setLayoutTick((t) => t + 1);
-              }
             }
           }}
           style={styles.exerciseBlockContainer}
@@ -3963,7 +3974,7 @@ export const ActiveSessionScreen: React.FC = () => {
             isPaired={isPaired}
             pairPosition={pairPosition}
             pairType={pairType}
-            progressionSuggestion={progressionSuggestionByExerciseId.get(exercise.id) ?? null}
+            progressionSuggestion={getProgressionSuggestion(exercise)}
             weightErrorSetId={weightErrorSetId}
           />
         </View>
@@ -3993,7 +4004,7 @@ export const ActiveSessionScreen: React.FC = () => {
       handleUpdateSubRepsCard,
       activeTechniqueSetId,
       handleOpenTechniqueDockCard,
-      progressionSuggestionByExerciseId,
+      getProgressionSuggestion,
       weightErrorSetId,
       handleFocusSetInput,
       getRefExerciseName,
@@ -4084,11 +4095,6 @@ export const ActiveSessionScreen: React.FC = () => {
           currentScrollYRef.current = e.nativeEvent.contentOffset.y;
         }}
         scrollEventThrottle={16}
-        onContentSizeChange={() => {
-          if (pendingScrollSetIdRef.current) {
-            setLayoutTick((t) => t + 1);
-          }
-        }}
         importantForAccessibility={isTechniqueSheetOpen ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={isTechniqueSheetOpen}
         contentContainerStyle={listContentContainerStyle}

@@ -771,6 +771,19 @@ export const EditSessionScreen: React.FC = () => {
     return suggestDropWeightKg(addSetTargetEx.sets, defaultIncrement);
   }, [addSetTargetEx, defaultIncrement]);
 
+  const getExerciseItemType = useCallback(
+    (item: CompletedSessionEditExercise) => {
+      if (expandedMap[item.id] === false) return 'collapsed';
+      const count = item.sets.length;
+      if (count === 0) return 'empty';
+      if (count <= 4) return 'expanded_xs';
+      if (count <= 10) return 'expanded_sm';
+      if (count <= 40) return 'expanded_md';
+      return 'expanded_lg';
+    },
+    [expandedMap]
+  );
+
   const renderExerciseItem = useCallback(
     ({ item: ex, index: exIndex }: { item: CompletedSessionEditExercise; index: number }) => {
       const cardExercise = {
@@ -1046,6 +1059,8 @@ export const EditSessionScreen: React.FC = () => {
         <FlashList
           data={draftExercises}
           keyExtractor={(item) => item.id}
+          getItemType={getExerciseItemType}
+          extraData={expandedMap}
           renderItem={renderExerciseItem}
           ListHeaderComponent={listHeader}
           ListFooterComponent={listFooter}

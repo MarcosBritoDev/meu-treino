@@ -530,6 +530,7 @@ export const AllExercisesSheet: React.FC<AllExercisesSheetProps> = ({
             <FlashList
               data={filteredExercises}
               keyExtractor={(item) => item.exerciseId}
+              getItemType={() => 'exercise_row'}
               renderItem={renderItem}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
