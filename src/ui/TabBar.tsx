@@ -5,6 +5,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Home,
   Dumbbell,
@@ -26,9 +27,12 @@ export const TabBar: React.FC<BottomTabBarProps> = ({
   state,
   descriptors,
   navigation,
+  insets,
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const safeInsets = useSafeAreaInsets();
+  const bottomInset = insets?.bottom ?? safeInsets.bottom;
 
   const tabIcons: Record<string, React.ElementType> = {
     Inicio: Home,
@@ -45,7 +49,15 @@ export const TabBar: React.FC<BottomTabBarProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        {
+          height: spacing.tabBarHeight + bottomInset,
+          paddingBottom: bottomInset,
+        },
+      ]}
+    >
       {state.routes.map((route, index) => {
         const { options } = descriptors[route.key];
         const isFocused = state.index === index;
