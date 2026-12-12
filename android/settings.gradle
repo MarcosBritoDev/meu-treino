@@ -37,14 +37,3 @@ expoAutolinking.useExpoVersionCatalog()
 
 include ':app'
 includeBuild(expoAutolinking.reactNativeGradlePlugin)
-
-gradle.beforeProject { proj ->
-  def applyShortCxx = {
-    def androidExt = proj.extensions.findByName("android")
-    if (androidExt != null && androidExt.hasProperty("externalNativeBuild")) {
-      androidExt.externalNativeBuild.cmake.buildStagingDirectory = new File("C:/Users/tinho/.rn_cxx/${proj.name}")
-    }
-  }
-  proj.plugins.withId("com.android.library") { applyShortCxx() }
-  proj.plugins.withId("com.android.application") { applyShortCxx() }
-}

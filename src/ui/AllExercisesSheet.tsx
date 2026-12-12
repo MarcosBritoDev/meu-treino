@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, startTransition } from 'react';
 import {
   View,
   StyleSheet,
@@ -170,14 +170,19 @@ export const AllExercisesSheet: React.FC<AllExercisesSheetProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMuscle, setSelectedMuscle] = useState<string | null>(initialMuscleFilter);
   const [isMuscleGridOpen, setIsMuscleGridOpen] = useState(false);
+  const [contentReady, setContentReady] = useState(false);
 
   useEffect(() => {
     if (visible) {
       setSelectedMuscle(initialMuscleFilter);
       setIsMuscleGridOpen(false);
+      startTransition(() => {
+        setContentReady(true);
+      });
     } else {
       setSearchQuery('');
       setIsMuscleGridOpen(false);
+      setContentReady(false);
     }
   }, [visible, initialMuscleFilter]);
 
@@ -299,6 +304,9 @@ export const AllExercisesSheet: React.FC<AllExercisesSheetProps> = ({
       title="Evolução de força"
       heightPercent={85}
     >
+      {!contentReady ? (
+        <View style={styles.container} />
+      ) : (
       <View style={styles.container}>
         {/* Campo de busca com 100% de largura */}
         <View style={styles.searchBar}>
@@ -539,6 +547,7 @@ export const AllExercisesSheet: React.FC<AllExercisesSheetProps> = ({
           </View>
         )}
       </View>
+      )}
     </BottomSheet>
   );
 };

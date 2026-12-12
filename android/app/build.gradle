@@ -96,11 +96,6 @@ android {
         versionName "1.0.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
-        externalNativeBuild {
-            cmake {
-                arguments "-DCMAKE_OBJECT_PATH_MAX=245"
-            }
-        }
     }
     signingConfigs {
         debug {
@@ -130,6 +125,11 @@ android {
         jniLibs {
             def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
             useLegacyPackaging enableLegacyPackaging.toBoolean()
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            version "4.1.2"
         }
     }
     androidResources {
@@ -185,3 +185,4 @@ dependencies {
         implementation jscFlavor
     }
 }
+

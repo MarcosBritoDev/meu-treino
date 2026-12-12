@@ -37,6 +37,7 @@ function MainTabNavigator() {
       tabBar={(props) => <TabBar {...props} />}
       screenOptions={{
         headerShown: false,
+        freezeOnBlur: true,
         sceneStyle: { backgroundColor: colors.background },
       }}
     >
@@ -57,6 +58,7 @@ export function AppNavigator() {
       initialRouteName={onboarded ? 'MainTabs' : 'Onboarding'}
       screenOptions={{
         headerShown: false,
+        freezeOnBlur: true,
         contentStyle: { backgroundColor: colors.background },
         animation: 'none',
       }}

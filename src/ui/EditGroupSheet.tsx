@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import {
   View,
   StyleSheet,
@@ -59,6 +59,7 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
   const [showDiscardModal, setShowDiscardModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [reopenKey, setReopenKey] = useState(0);
+  const [contentReady, setContentReady] = useState(false);
 
   // Inicializa os campos quando o modal abre ou initialData muda
   useEffect(() => {
@@ -69,6 +70,11 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
       setError(null);
       setShowDiscardModal(false);
       setShowDeleteModal(false);
+      startTransition(() => {
+        setContentReady(true);
+      });
+    } else {
+      setContentReady(false);
     }
   }, [visible, initialData]);
 
@@ -148,6 +154,9 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
         onClose={handleRequestClose}
         title={title}
       >
+        {!contentReady ? (
+          <View style={styles.loadingPlaceholder} />
+        ) : (
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardAvoid}
@@ -378,6 +387,7 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
                 )}
           </ScrollView>
         </KeyboardAvoidingView>
+        )}
       </BottomSheet>
 
       {/* Modal de confirmação de descarte de alterações */}
@@ -415,6 +425,10 @@ export const EditGroupSheet: React.FC<EditGroupSheetProps> = ({
 };
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
+  loadingPlaceholder: {
+    width: '100%',
+    minHeight: 320,
+  },
   keyboardAvoid: {
     width: '100%',
   },

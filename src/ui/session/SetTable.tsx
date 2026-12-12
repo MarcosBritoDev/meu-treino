@@ -1089,8 +1089,8 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
 }) => {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
-  const [weightText, setWeightText] = useState(initialWeightText);
-  const [repsText, setRepsText] = useState(initialRepsText);
+  const weightTextRef = useRef(initialWeightText);
+  const repsTextRef = useRef(initialRepsText);
   const [weightFocused, setWeightFocused] = useState(false);
   const [repsFocused, setRepsFocused] = useState(false);
   const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
@@ -1101,8 +1101,10 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   useEffect(() => {
     if (lastSetIdRef.current !== set.id) {
       lastSetIdRef.current = set.id;
-      setWeightText(initialWeightText);
-      setRepsText(initialRepsText);
+      weightTextRef.current = initialWeightText;
+      repsTextRef.current = initialRepsText;
+      weightInputRef.current?.setNativeProps?.({ text: initialWeightText });
+      repsInputRef.current?.setNativeProps?.({ text: initialRepsText });
     }
   }, [set.id, initialWeightText, initialRepsText]);
 
@@ -1116,12 +1118,12 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
 
   const handleConfirm = () => {
     triggerHaptic(isDone ? 'light' : 'success');
-    onConfirmStandard(set.id, weightText, repsText);
+    onConfirmStandard(set.id, weightTextRef.current, repsTextRef.current);
   };
 
   const handleStartTech = () => {
     triggerHaptic('medium');
-    onStartTechnique(set.id, weightText);
+    onStartTechnique(set.id, weightTextRef.current);
   };
 
   return (
@@ -1190,10 +1192,13 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
             {`Peso (${unit})`}
           </Text>
           <TextInput
+            key={`${set.id}-quick-w`}
             ref={weightInputRef}
             allowFontScaling={true}
-            value={weightText}
-            onChangeText={setWeightText}
+            defaultValue={initialWeightText}
+            onChangeText={(val) => {
+              weightTextRef.current = val;
+            }}
             onFocus={() => {
               setWeightFocused(true);
               onFocusInput?.(set.id, weightInputRef.current);
@@ -1223,10 +1228,13 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
               Reps
             </Text>
             <TextInput
+              key={`${set.id}-quick-r`}
               ref={repsInputRef}
               allowFontScaling={true}
-              value={repsText}
-              onChangeText={setRepsText}
+              defaultValue={initialRepsText}
+              onChangeText={(val) => {
+                repsTextRef.current = val;
+              }}
               onFocus={() => {
                 setRepsFocused(true);
                 onFocusInput?.(set.id, repsInputRef.current);
@@ -1522,20 +1530,86 @@ const SetRow = memo(function SetRow({
       ? ''
       : displayWeight;
 
-  const [localWeightText, setLocalWeightText] = useState(normalizedDisplayWeight);
-  const [localRepsText, setLocalRepsText] = useState(displayReps);
+  const weightTextRef = useRef(normalizedDisplayWeight);
+  const repsTextRef = useRef(displayReps);
+  const lastCommittedWeightRef = useRef(normalizedDisplayWeight);
+  const lastCommittedRepsRef = useRef(displayReps);
+  const pendingWeightRef = useRef<string | null>(null);
+  const pendingRepsRef = useRef<string | null>(null);
+  const weightDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInputSetIdRef = useRef(set.id);
+
+  useLayoutEffect(() => {
+    if (lastInputSetIdRef.current !== set.id) {
+      lastInputSetIdRef.current = set.id;
+      if (weightDebounceRef.current) {
+        clearTimeout(weightDebounceRef.current);
+        weightDebounceRef.current = null;
+      }
+      if (repsDebounceRef.current) {
+        clearTimeout(repsDebounceRef.current);
+        repsDebounceRef.current = null;
+      }
+      pendingWeightRef.current = null;
+      pendingRepsRef.current = null;
+      weightTextRef.current = normalizedDisplayWeight;
+      repsTextRef.current = displayReps;
+      lastCommittedWeightRef.current = normalizedDisplayWeight;
+      lastCommittedRepsRef.current = displayReps;
+    }
+  }, [set.id, normalizedDisplayWeight, displayReps]);
 
   useEffect(() => {
-    if (!isWeightFocused) {
-      setLocalWeightText(normalizedDisplayWeight);
+    if (!isWeightFocused && normalizedDisplayWeight !== weightTextRef.current) {
+      weightTextRef.current = normalizedDisplayWeight;
+      lastCommittedWeightRef.current = normalizedDisplayWeight;
+      pendingWeightRef.current = null;
+      weightInputRef.current?.setNativeProps?.({ text: normalizedDisplayWeight });
     }
   }, [set.id, normalizedDisplayWeight, isWeightFocused]);
 
   useEffect(() => {
-    if (!isRepsFocused) {
-      setLocalRepsText(displayReps);
+    if (!isRepsFocused && displayReps !== repsTextRef.current) {
+      repsTextRef.current = displayReps;
+      lastCommittedRepsRef.current = displayReps;
+      pendingRepsRef.current = null;
+      repsInputRef.current?.setNativeProps?.({ text: displayReps });
     }
   }, [set.id, displayReps, isRepsFocused]);
+
+  useEffect(() => {
+    return () => {
+      if (weightDebounceRef.current) clearTimeout(weightDebounceRef.current);
+      if (repsDebounceRef.current) clearTimeout(repsDebounceRef.current);
+    };
+  }, []);
+
+  const flushWeight = useCallback(() => {
+    if (weightDebounceRef.current) {
+      clearTimeout(weightDebounceRef.current);
+      weightDebounceRef.current = null;
+    }
+    const next = pendingWeightRef.current;
+    pendingWeightRef.current = null;
+    if (next !== null && next !== lastCommittedWeightRef.current) {
+      lastCommittedWeightRef.current = next;
+      onActiveChange?.(set.id, 'weight', next);
+    }
+  }, [onActiveChange, set.id]);
+
+  const flushReps = useCallback(() => {
+    if (repsDebounceRef.current) {
+      clearTimeout(repsDebounceRef.current);
+      repsDebounceRef.current = null;
+    }
+    const next = pendingRepsRef.current;
+    pendingRepsRef.current = null;
+    if (next !== null && next !== lastCommittedRepsRef.current) {
+      lastCommittedRepsRef.current = next;
+      onActiveChange?.(set.id, 'reps', next);
+    }
+  }, [onActiveChange, set.id]);
 
   const colWeightStyle = isNarrow ? s.activeColWeightNarrow : s.activeColWeight;
   const colRepsStyle = isNarrow ? s.activeColRepsNarrow : s.activeColReps;
@@ -1730,20 +1804,36 @@ const SetRow = memo(function SetRow({
       {/* 3. CARGA (kg ou lb) */}
       <View style={colWeightStyle}>
         <TextInput
+          key={`${set.id}-weight`}
           ref={weightInputRef}
           allowFontScaling={true}
-          value={isWeightFocused ? localWeightText : normalizedDisplayWeight}
+          defaultValue={normalizedDisplayWeight}
           onChangeText={(val) => {
-            setLocalWeightText(val);
-            onActiveChange?.(set.id, 'weight', val);
+            weightTextRef.current = val;
+            pendingWeightRef.current = val;
+            if (weightDebounceRef.current) {
+              clearTimeout(weightDebounceRef.current);
+            }
+            weightDebounceRef.current = setTimeout(() => {
+              weightDebounceRef.current = null;
+              const next = pendingWeightRef.current;
+              pendingWeightRef.current = null;
+              if (next !== null && next !== lastCommittedWeightRef.current) {
+                lastCommittedWeightRef.current = next;
+                onActiveChange?.(set.id, 'weight', next);
+              }
+            }, 250);
           }}
           onFocus={() => {
-            setLocalWeightText(normalizedDisplayWeight);
             setIsWeightFocused(true);
             onEditWeight?.(set.id);
             onFocusInput?.(set.id, weightInputRef.current);
           }}
-          onBlur={() => setIsWeightFocused(false)}
+          onEndEditing={flushWeight}
+          onBlur={() => {
+            setIsWeightFocused(false);
+            flushWeight();
+          }}
           placeholder="0"
           placeholderTextColor={colors.onSurfaceVariant}
           keyboardType="decimal-pad"
@@ -1770,6 +1860,7 @@ const SetRow = memo(function SetRow({
               <View style={colRepsStyle}>
                 <Pressable
                   onPress={() => {
+                    flushWeight();
                     triggerHaptic('light');
                     onOpenTechniqueDock?.(set.id);
                   }}
@@ -1797,6 +1888,7 @@ const SetRow = memo(function SetRow({
                   reducedMotion={reducedMotion}
                   disableHeavyMotion={disableHeavyMotion}
                   onPress={() => {
+                    flushWeight();
                     triggerHaptic('light');
                     onOpenTechniqueDock?.(set.id);
                   }}
@@ -1838,6 +1930,7 @@ const SetRow = memo(function SetRow({
               ) : (
                 <Pressable
                   onPress={() => {
+                    flushWeight();
                     triggerHaptic('light');
                     onOpenTechniqueDock?.(set.id);
                   }}
@@ -1874,21 +1967,40 @@ const SetRow = memo(function SetRow({
           {/* 4. REPS normal */}
           <View style={colRepsStyle}>
             <TextInput
+              key={`${set.id}-reps`}
               ref={repsInputRef}
               allowFontScaling={true}
-              value={isRepsFocused ? localRepsText : displayReps}
+              defaultValue={displayReps}
               onChangeText={(val) => {
                 const digits = val.replace(/[^0-9]/g, '');
-                setLocalRepsText(digits);
-                onActiveChange?.(set.id, 'reps', digits);
+                if (digits !== val) {
+                  repsInputRef.current?.setNativeProps?.({ text: digits });
+                }
+                repsTextRef.current = digits;
+                pendingRepsRef.current = digits;
+                if (repsDebounceRef.current) {
+                  clearTimeout(repsDebounceRef.current);
+                }
+                repsDebounceRef.current = setTimeout(() => {
+                  repsDebounceRef.current = null;
+                  const next = pendingRepsRef.current;
+                  pendingRepsRef.current = null;
+                  if (next !== null && next !== lastCommittedRepsRef.current) {
+                    lastCommittedRepsRef.current = next;
+                    onActiveChange?.(set.id, 'reps', next);
+                  }
+                }, 250);
               }}
               onFocus={() => {
-                setLocalRepsText(displayReps);
                 setIsRepsFocused(true);
                 onEditReps?.(set.id);
                 onFocusInput?.(set.id, repsInputRef.current);
               }}
-              onBlur={() => setIsRepsFocused(false)}
+              onEndEditing={flushReps}
+              onBlur={() => {
+                setIsRepsFocused(false);
+                flushReps();
+              }}
               placeholder="0"
               placeholderTextColor={colors.onSurfaceVariant}
               keyboardType="numeric"
@@ -1916,6 +2028,8 @@ const SetRow = memo(function SetRow({
               reducedMotion={reducedMotion}
               disableHeavyMotion={disableHeavyMotion}
               onPress={() => {
+                flushWeight();
+                flushReps();
                 triggerHaptic(done ? 'light' : 'success');
                 onToggle?.(set.id);
               }}

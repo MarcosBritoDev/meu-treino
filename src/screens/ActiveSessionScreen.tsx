@@ -63,6 +63,7 @@ import { QuickNumberPadSheet } from '../ui/QuickNumberPadSheet';
 import { ExerciseCard, type ExerciseCardProps } from '../ui/ExerciseCard';
 import { SetTypeSheet, SetTypeOptionKey } from '../ui/SetTypeSheet';
 import { triggerHaptic } from '../ui/haptics';
+import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getExpoDb } from '../db/client';
 import { ensureSessionRecoveryColumns } from '../db/sessions';
@@ -225,15 +226,29 @@ export const ActiveSessionScreen: React.FC = () => {
     return getExpoDb();
   }, [isDevFixtureActive]);
 
-  const unit = useSettingsStore((s) => s.unit);
-  const defaultIncrement = useSettingsStore((s) => s.defaultIncrement);
-  const defaultRestS = useSettingsStore((s) => s.defaultRestS);
-  const autoRestTimer = useSettingsStore((s) => s.autoRestTimer);
-  const restAlert = useSettingsStore((s) => s.restAlert);
-  const showProgressionHints = useSettingsStore((s) => s.showProgressionHints);
-  const workoutLogMode = useSettingsStore((s) => s.workoutLogMode);
-  const oneRmFormula = useSettingsStore((s) => s.oneRmFormula);
-  const oneRmMaxReps = useSettingsStore((s) => s.oneRmMaxReps);
+  const {
+    unit,
+    defaultIncrement,
+    defaultRestS,
+    autoRestTimer,
+    restAlert,
+    showProgressionHints,
+    workoutLogMode,
+    oneRmFormula,
+    oneRmMaxReps,
+  } = useSettingsStore(
+    useShallow((s) => ({
+      unit: s.unit,
+      defaultIncrement: s.defaultIncrement,
+      defaultRestS: s.defaultRestS,
+      autoRestTimer: s.autoRestTimer,
+      restAlert: s.restAlert,
+      showProgressionHints: s.showProgressionHints,
+      workoutLogMode: s.workoutLogMode,
+      oneRmFormula: s.oneRmFormula,
+      oneRmMaxReps: s.oneRmMaxReps,
+    }))
+  );
 
   // Estados principais da sessão
   const [sessionName, setSessionName] = useState('Treino em andamento');

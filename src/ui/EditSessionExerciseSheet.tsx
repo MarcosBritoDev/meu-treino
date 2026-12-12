@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, startTransition } from 'react';
 import {
   View,
   StyleSheet,
@@ -69,13 +69,21 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
   const [increment, setIncrement] = useState(initialIncrement);
 
   const [confirmRemoveVisible, setConfirmRemoveVisible] = useState(false);
+  const [contentReady, setContentReady] = useState(false);
 
   useEffect(() => {
-    setTargetSets(initialTargetSets);
-    setRepMin(initialRepMin);
-    setRepMax(initialRepMax);
-    setRestS(initialRestS);
-    setIncrement(initialIncrement);
+    if (visible) {
+      setTargetSets(initialTargetSets);
+      setRepMin(initialRepMin);
+      setRepMax(initialRepMax);
+      setRestS(initialRestS);
+      setIncrement(initialIncrement);
+      startTransition(() => {
+        setContentReady(true);
+      });
+    } else {
+      setContentReady(false);
+    }
   }, [
     initialTargetSets,
     initialRepMin,
@@ -173,6 +181,9 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
 
   return (
     <BottomSheet visible={visible} onClose={onClose} heightPercent={88}>
+      {!contentReady ? (
+        <View style={styles.container} />
+      ) : (
       <View style={styles.container}>
         {/* CABEÇALHO */}
         <View style={styles.header}>
@@ -491,6 +502,7 @@ export const EditSessionExerciseSheet: React.FC<EditSessionExerciseSheetProps> =
           </View>
         </ScrollView>
       </View>
+      )}
 
       {/* CONFIRMAÇÃO DE REMOÇÃO DO EXERCÍCIO DA SESSÃO */}
       <ConfirmModal
