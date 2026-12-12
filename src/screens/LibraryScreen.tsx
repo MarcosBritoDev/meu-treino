@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -65,9 +65,147 @@ const formatCount = (value: number): string =>
 const collapseWhitespace = (value?: string | null): string =>
   (value || '').replace(/\s+/g, ' ').trim();
 
+type PreparedExerciseItem = {
+  type: 'item';
+  id: string;
+  exerciseId: string;
+  displayName: string;
+  primaryMuscle: string;
+  cleanEquipment: string;
+  muscleMeta: string;
+  prText: string | null;
+  isSecondary: boolean;
+};
+
 type ListItem =
   | { type: 'header'; id: string; title: string; count: number }
-  | { type: 'item'; id: string; exercise: ExerciseItemData; isSecondary?: boolean };
+  | PreparedExerciseItem;
+
+interface LibraryExerciseCardProps {
+  item: PreparedExerciseItem;
+  onPress: (exerciseId: string, exerciseName: string) => void;
+  styles: ReturnType<typeof createStyles>;
+  colors: ThemeColors;
+}
+
+const LibraryExerciseCard = React.memo<LibraryExerciseCardProps>(
+  ({ item, onPress, styles, colors }) => {
+    const {
+      exerciseId,
+      displayName,
+      primaryMuscle,
+      cleanEquipment,
+      muscleMeta,
+      prText,
+      isSecondary,
+    } = item;
+
+    return (
+      <Pressable
+        onPress={() => onPress(exerciseId, displayName)}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={`${displayName}${primaryMuscle ? `, ${primaryMuscle}` : ''}${
+          cleanEquipment ? `, ${cleanEquipment}` : ''
+        }${prText ? `, melhor marca ${prText}` : ''}`}
+        style={({ pressed }) => [
+          styles.card,
+          pressed && styles.cardPressed,
+        ]}
+      >
+        {/* Identificador anatômico vetorial com container tonal discreto */}
+        <View style={styles.iconBox}>
+          <MuscleIcon muscle={primaryMuscle || 'Outro'} size={28} />
+        </View>
+
+        <View style={styles.cardContent}>
+          {/* Linha 1: Nome do exercício + PR histórico em âmbar */}
+          <View style={styles.cardHeaderRow}>
+            <Text
+              variant="bodyLarge"
+              numberOfLines={1}
+              style={styles.exerciseName}
+            >
+              {displayName}
+            </Text>
+
+            <View style={styles.cardHeaderRight}>
+              {prText ? (
+                <View
+                  style={styles.prBadge}
+                  accessible={true}
+                  accessibilityRole="text"
+                  accessibilityLabel={`Melhor marca: ${prText}`}
+                >
+                  <Trophy size={13} color={colors.prText} strokeWidth={2} />
+                  <Text variant="labelSmall" tabular numberOfLines={1} style={styles.prValue}>
+                    {prText}
+                  </Text>
+                </View>
+              ) : null}
+              <ChevronRight
+                size={18}
+                color={colors.textMuted}
+                strokeWidth={1.75}
+                style={I18nManager.isRTL ? styles.rtlFlip : undefined}
+              />
+            </View>
+          </View>
+
+          {/* Linha 2: Equipamento em tag neutra + Músculos (somente se houver conteúdo) */}
+          {(cleanEquipment || muscleMeta || isSecondary) && (
+            <View style={styles.cardMetaRow}>
+              {Boolean(cleanEquipment) && (
+                <View style={styles.equipmentPill}>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={styles.equipmentPillText}>
+                    {cleanEquipment}
+                  </Text>
+                </View>
+              )}
+
+              {Boolean(muscleMeta) && (
+                <Text
+                  variant="bodySmall"
+                  color="secondary"
+                  numberOfLines={1}
+                  style={styles.muscleMetaText}
+                >
+                  {muscleMeta}
+                </Text>
+              )}
+
+              {isSecondary && (
+                <View style={styles.secondaryBadge}>
+                  <Text numberOfLines={1} style={styles.secondaryBadgeText}>
+                    secundário
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
+        </View>
+      </Pressable>
+    );
+  }
+);
+
+function fetchExercisesSync(mode: DevFixtureMode): {
+  exercises: ExerciseItemData[];
+  error: string | null;
+} {
+  if (__DEV__ && mode !== 'live') {
+    return { exercises: getLibraryExercisesFixture(mode), error: null };
+  }
+  try {
+    return tryGetExercisesWithPR();
+  } catch (err) {
+    console.warn('Erro ao carregar exercícios:', err);
+    return {
+      exercises: [],
+      error: 'Não foi possível carregar sua biblioteca de exercícios.',
+    };
+  }
+}
 
 export const LibraryScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
@@ -88,9 +226,23 @@ export const LibraryScreen: React.FC = () => {
     persistDevFixtureMode(next);
   }, []);
 
-  const [exercises, setExercises] = useState<ExerciseItemData[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const initialLoadRef = useRef<{
+    exercises: ExerciseItemData[];
+    error: string | null;
+  } | null>(null);
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = fetchExercisesSync(devFixtureMode);
+  }
+
+  const [exercises, setExercises] = useState<ExerciseItemData[]>(
+    () => initialLoadRef.current!.exercises
+  );
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(
+    () => initialLoadRef.current!.error
+  );
+  const skipInitialFocusRef = useRef(true);
+  const lastFixtureModeRef = useRef(devFixtureMode);
   const [searchText, setSearchText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
@@ -110,34 +262,26 @@ export const LibraryScreen: React.FC = () => {
 
   // Carrega exercícios do banco SQLite local (ou fixture dev-only do Break UI)
   const loadExercises = useCallback(() => {
-    if (__DEV__ && devFixtureMode !== 'live') {
-      setLoadError(null);
-      setExercises(getLibraryExercisesFixture(devFixtureMode));
-      setIsLoading(false);
-      return;
-    }
-
-    try {
-      const result = tryGetExercisesWithPR();
-      setExercises(result.exercises);
-      setLoadError(result.error);
-    } catch (err) {
-      console.warn('Erro ao carregar exercícios:', err);
-      setLoadError('Não foi possível carregar sua biblioteca de exercícios.');
-    } finally {
-      setIsLoading(false);
-    }
+    const result = fetchExercisesSync(devFixtureMode);
+    setExercises(result.exercises);
+    setLoadError(result.error);
+    setIsLoading(false);
   }, [devFixtureMode]);
 
-  useEffect(() => {
-    loadExercises();
-  }, [loadExercises]);
-
-  // Recarrega sempre que a tela ganha foco
+  // Pula o primeiro foco (já carregado sincronamente na montagem) e atualiza em focos
+  // subsequentes após o frame atual para manter a transição da aba fluida
   useFocusEffect(
     useCallback(() => {
-      loadExercises();
-    }, [loadExercises])
+      if (skipInitialFocusRef.current && lastFixtureModeRef.current === devFixtureMode) {
+        skipInitialFocusRef.current = false;
+        return;
+      }
+      lastFixtureModeRef.current = devFixtureMode;
+      const frameId = requestAnimationFrame(() => {
+        loadExercises();
+      });
+      return () => cancelAnimationFrame(frameId);
+    }, [loadExercises, devFixtureMode])
   );
 
   const isMuscleActive = Boolean(selectedMuscle && selectedMuscle !== 'Todos');
@@ -231,7 +375,7 @@ export const LibraryScreen: React.FC = () => {
     return groupedSections.reduce((acc, sec) => acc + sec.data.length, 0);
   }, [groupedSections]);
 
-  // Achata as seções para alimentar o FlashList com máxima performance virtualizada
+  // Achata as seções e pré-computa strings/PR para alimentar o FlashList com máxima performance
   const flatListItems = useMemo<ListItem[]>(() => {
     const list: ListItem[] = [];
     for (const section of groupedSections) {
@@ -242,16 +386,34 @@ export const LibraryScreen: React.FC = () => {
         count: section.data.length,
       });
       for (const ex of section.data) {
+        const displayName = collapseWhitespace(ex.name) || 'Exercício sem nome';
+        const cleanEquipment = collapseWhitespace(ex.equipment);
+        const primaryMuscle = collapseWhitespace(ex.muscleGroup);
+        const secondaryList = parseSecondaryMuscles(ex.secondaryMuscles)
+          .map((s) => collapseWhitespace(s))
+          .filter(Boolean);
+        const secondaryJoined = secondaryList.join(', ');
+        const muscleMeta =
+          primaryMuscle && secondaryJoined
+            ? `${primaryMuscle} · ${secondaryJoined}`
+            : primaryMuscle || secondaryJoined;
+        const prText = formatExercisePR(ex.bestWeight, ex.bestReps, unit);
+
         list.push({
           type: 'item',
           id: `${section.isSecondarySection ? 'sec-' : 'prim-'}${ex.id}`,
-          exercise: ex,
+          exerciseId: ex.id,
+          displayName,
+          primaryMuscle,
+          cleanEquipment,
+          muscleMeta,
+          prText,
           isSecondary: Boolean(section.isSecondarySection),
         });
       }
     }
     return list;
-  }, [groupedSections]);
+  }, [groupedSections, unit]);
 
   const handleClearSearch = useCallback(() => {
     triggerHaptic('light');
@@ -274,132 +436,41 @@ export const LibraryScreen: React.FC = () => {
   }, [navigation]);
 
   const handleExercisePress = useCallback(
-    (exerciseId: string) => {
+    (exerciseId: string, exerciseName?: string) => {
       triggerHaptic('light');
       if (isDevFixtureActive) {
-        const matched = exercises.find((e) => e.id === exerciseId);
-        setDevToastMessage(`Exercício: ${matched?.name || exerciseId}`);
+        setDevToastMessage(`Exercício: ${exerciseName || exerciseId}`);
         setDevToastVisible(true);
         return;
       }
       navigation.navigate('ExerciseDetail', { exerciseId });
     },
-    [navigation, isDevFixtureActive, exercises]
+    [navigation, isDevFixtureActive]
   );
 
-  const renderItem = ({ item }: { item: ListItem }) => {
-    if (item.type === 'header') {
-      return (
-        <View style={styles.sectionHeaderContainer}>
-          <Text variant="labelSmall" numberOfLines={1} style={styles.sectionHeaderText}>
-            {item.title}
-          </Text>
-        </View>
-      );
-    }
-
-    const ex = item.exercise;
-    const isSecondary = item.isSecondary;
-    const displayName = collapseWhitespace(ex.name) || 'Exercício sem nome';
-    const cleanEquipment = collapseWhitespace(ex.equipment);
-    const primaryMuscle = collapseWhitespace(ex.muscleGroup);
-    const secondaryList = parseSecondaryMuscles(ex.secondaryMuscles)
-      .map((s) => collapseWhitespace(s))
-      .filter(Boolean);
-    const secondaryJoined = secondaryList.join(', ');
-    const muscleMeta =
-      primaryMuscle && secondaryJoined
-        ? `${primaryMuscle} · ${secondaryJoined}`
-        : primaryMuscle || secondaryJoined;
-    const prText = formatExercisePR(ex.bestWeight, ex.bestReps, unit);
-
-    return (
-      <Pressable
-        onPress={() => handleExercisePress(ex.id)}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel={`${displayName}${primaryMuscle ? `, ${primaryMuscle}` : ''}${
-          cleanEquipment ? `, ${cleanEquipment}` : ''
-        }${prText ? `, melhor marca ${prText}` : ''}`}
-        style={({ pressed }) => [
-          styles.card,
-          pressed && styles.cardPressed,
-        ]}
-      >
-        {/* Identificador anatômico vetorial com container tonal discreto */}
-        <View style={styles.iconBox}>
-          <MuscleIcon muscle={primaryMuscle || 'Outro'} size={28} />
-        </View>
-
-        <View style={styles.cardContent}>
-          {/* Linha 1: Nome do exercício + PR histórico em âmbar */}
-          <View style={styles.cardHeaderRow}>
-            <Text
-              variant="bodyLarge"
-              numberOfLines={1}
-              style={styles.exerciseName}
-            >
-              {displayName}
+  const renderItem = useCallback(
+    ({ item }: { item: ListItem }) => {
+      if (item.type === 'header') {
+        return (
+          <View style={styles.sectionHeaderContainer}>
+            <Text variant="labelSmall" numberOfLines={1} style={styles.sectionHeaderText}>
+              {item.title}
             </Text>
-
-            <View style={styles.cardHeaderRight}>
-              {prText ? (
-                <View
-                  style={styles.prBadge}
-                  accessible={true}
-                  accessibilityRole="text"
-                  accessibilityLabel={`Melhor marca: ${prText}`}
-                >
-                  <Trophy size={13} color={colors.prText} strokeWidth={2} />
-                  <Text variant="labelSmall" tabular numberOfLines={1} style={styles.prValue}>
-                    {prText}
-                  </Text>
-                </View>
-              ) : null}
-              <ChevronRight
-                size={18}
-                color={colors.textMuted}
-                strokeWidth={1.75}
-                style={I18nManager.isRTL ? styles.rtlFlip : undefined}
-              />
-            </View>
           </View>
+        );
+      }
 
-          {/* Linha 2: Equipamento em tag neutra + Músculos (somente se houver conteúdo) */}
-          {(cleanEquipment || muscleMeta || isSecondary) && (
-            <View style={styles.cardMetaRow}>
-              {Boolean(cleanEquipment) && (
-                <View style={styles.equipmentPill}>
-                  <Text numberOfLines={1} ellipsizeMode="tail" style={styles.equipmentPillText}>
-                    {cleanEquipment}
-                  </Text>
-                </View>
-              )}
-
-              {Boolean(muscleMeta) && (
-                <Text
-                  variant="bodySmall"
-                  color="secondary"
-                  numberOfLines={1}
-                  style={styles.muscleMetaText}
-                >
-                  {muscleMeta}
-                </Text>
-              )}
-
-              {isSecondary && (
-                <View style={styles.secondaryBadge}>
-                  <Text numberOfLines={1} style={styles.secondaryBadgeText}>
-                    secundário
-                  </Text>
-                </View>
-              )}
-            </View>
-          )}
-        </View>
-      </Pressable>
-    );
-  };
+      return (
+        <LibraryExerciseCard
+          item={item}
+          onPress={handleExercisePress}
+          styles={styles}
+          colors={colors}
+        />
+      );
+    },
+    [handleExercisePress, styles, colors]
+  );
 
   const renderFilterPill = ({
     label,
@@ -702,6 +773,7 @@ export const LibraryScreen: React.FC = () => {
             renderItem={renderItem}
             getItemType={(item) => item.type}
             keyExtractor={(item) => item.id}
+            drawDistance={250}
             keyboardDismissMode="on-drag"
             contentContainerStyle={[
               styles.flashListContent,
@@ -713,26 +785,30 @@ export const LibraryScreen: React.FC = () => {
       </View>
       </View>
 
-      {/* MODAIS DE FILTRO */}
-      <MusclePickerSheet
-        visible={musclePickerVisible}
-        mode="filter"
-        selectedValue={selectedMuscle}
-        onApply={(muscle) => {
-          setSelectedMuscle(muscle || null);
-        }}
-        onClose={() => setMusclePickerVisible(false)}
-      />
+      {/* MODAIS DE FILTRO (montados apenas quando abertos para não pesar na 1ª renderização) */}
+      {musclePickerVisible && (
+        <MusclePickerSheet
+          visible={musclePickerVisible}
+          mode="filter"
+          selectedValue={selectedMuscle}
+          onApply={(muscle) => {
+            setSelectedMuscle(muscle || null);
+          }}
+          onClose={() => setMusclePickerVisible(false)}
+        />
+      )}
 
-      <EquipmentPickerSheet
-        visible={equipmentPickerVisible}
-        mode="filter"
-        selectedEquipment={selectedEquipment}
-        onSelect={(eq) => {
-          setSelectedEquipment(eq === 'Todos' ? null : eq);
-        }}
-        onClose={() => setEquipmentPickerVisible(false)}
-      />
+      {equipmentPickerVisible && (
+        <EquipmentPickerSheet
+          visible={equipmentPickerVisible}
+          mode="filter"
+          selectedEquipment={selectedEquipment}
+          onSelect={(eq) => {
+            setSelectedEquipment(eq === 'Todos' ? null : eq);
+          }}
+          onClose={() => setEquipmentPickerVisible(false)}
+        />
+      )}
 
       {__DEV__ && (
         <>

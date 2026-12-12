@@ -16,7 +16,21 @@ import {
 function queryExercisesWithPR(): ExerciseItemData[] {
   const rawDb = getExpoDb();
   const rows = rawDb.getAllSync<ExerciseItemData>(`
-      SELECT 
+      WITH ranked_pr AS (
+        SELECT
+          se.exercise_id,
+          s.weight,
+          s.reps,
+          ROW_NUMBER() OVER (
+            PARTITION BY se.exercise_id
+            ORDER BY s.weight DESC, s.reps DESC
+          ) AS rn
+        FROM sets s
+        JOIN session_exercises se ON s.session_exercise_id = se.id
+        WHERE s.completed_at IS NOT NULL
+          AND s.is_warmup = 0
+      )
+      SELECT
         e.id,
         e.name,
         e.muscle_group AS muscleGroup,
@@ -29,27 +43,12 @@ function queryExercisesWithPR(): ExerciseItemData[] {
         e.archived,
         e.secondary_muscles AS secondaryMuscles,
         e.default_target_type AS defaultTargetType,
-        (
-          SELECT s.weight 
-          FROM sets s 
-          JOIN session_exercises se ON s.session_exercise_id = se.id 
-          WHERE se.exercise_id = e.id 
-            AND s.completed_at IS NOT NULL 
-            AND s.is_warmup = 0 
-          ORDER BY s.weight DESC, s.reps DESC 
-          LIMIT 1
-        ) AS bestWeight,
-        (
-          SELECT s.reps 
-          FROM sets s 
-          JOIN session_exercises se ON s.session_exercise_id = se.id 
-          WHERE se.exercise_id = e.id 
-            AND s.completed_at IS NOT NULL 
-            AND s.is_warmup = 0 
-          ORDER BY s.weight DESC, s.reps DESC 
-          LIMIT 1
-        ) AS bestReps
+        pr.weight AS bestWeight,
+        pr.reps AS bestReps
       FROM exercises e
+      LEFT JOIN ranked_pr pr
+        ON pr.exercise_id = e.id
+        AND pr.rn = 1
       WHERE e.archived = 0
       ORDER BY e.name ASC
     `);

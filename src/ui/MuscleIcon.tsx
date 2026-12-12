@@ -19,7 +19,7 @@ export interface MuscleIconProps {
  * - Silhueta base: `outline` translúcido (ou `onPrimary` a 28% quando active)
  * - Músculo alvo: `primaryText` (ou `onPrimary` quando active, e `textMuted` quando muted)
  */
-export const MuscleIcon: React.FC<MuscleIconProps> = ({
+export const MuscleIcon: React.FC<MuscleIconProps> = React.memo(({
   muscle,
   active = false,
   muted = false,
@@ -187,4 +187,4 @@ export const MuscleIcon: React.FC<MuscleIconProps> = ({
       )}
     </Svg>
   );
-};
+});
