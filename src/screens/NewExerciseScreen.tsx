@@ -15,15 +15,6 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   Check,
   ChevronRight,
-  Dumbbell,
-  Boxes,
-  Cable,
-  User,
-  Sliders,
-  CircleDot,
-  ShieldCheck,
-  HeartPulse,
-  Ellipsis,
   Trash2,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
@@ -37,6 +28,7 @@ import {
   ConfirmModal,
   triggerHaptic,
   MuscleIcon,
+  EquipmentIcon,
   EquipmentPickerSheet,
   MusclePickerSheet,
 } from '../ui';
@@ -59,36 +51,6 @@ import {
 } from '../domain/exerciseCatalog';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
-
-/**
- * Retorna o ícone representativo correspondente a cada equipamento
- */
-const getEquipmentIcon = (equipmentName: string) => {
-  const norm = normalizeEquipmentName(equipmentName);
-  switch (norm) {
-    case 'Barra':
-      return Dumbbell;
-    case 'Halteres':
-      return Dumbbell;
-    case 'Máquina':
-      return Boxes;
-    case 'Cabo / Polia':
-      return Cable;
-    case 'Peso corporal':
-      return User;
-    case 'Smith':
-      return Sliders;
-    case 'Kettlebell':
-      return CircleDot;
-    case 'Barra de segurança':
-      return ShieldCheck;
-    case 'Cardio':
-      return HeartPulse;
-    case 'Outro':
-    default:
-      return Ellipsis;
-  }
-};
 
 export const NewExerciseScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
@@ -153,9 +115,6 @@ export const NewExerciseScreen: React.FC = () => {
       }
     }
   }, [exerciseId]);
-
-  // Ícone do equipamento selecionado
-  const EquipmentIconComponent = useMemo(() => getEquipmentIcon(equipment), [equipment]);
 
   // Músculo representativo para o ícone dos secundários (primeiro ou 'Outro')
   const secondaryIconMuscle = useMemo(() => {
@@ -451,7 +410,7 @@ export const NewExerciseScreen: React.FC = () => {
                 style={styles.classificationRow}
               >
                 <View style={styles.rowIconContainer}>
-                  <EquipmentIconComponent size={20} color={colors.primaryText} strokeWidth={1.75} />
+                  <EquipmentIcon equipment={equipment} size={28} />
                 </View>
                 <View style={styles.rowContent}>
                   <Text style={styles.rowLabel}>Equipamento</Text>

@@ -18,6 +18,7 @@ export * from './StyledDropdown';
 export * from './SetTypeSheet';
 export * from './SetEditSheet';
 export * from './MuscleIcon';
+export * from './icons';
 export * from './EquipmentPickerSheet';
 export * from './MusclePickerSheet';
 export * from './DateRangePickerSheet';

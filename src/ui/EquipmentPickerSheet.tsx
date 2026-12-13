@@ -13,19 +13,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   X,
-  Dumbbell,
-  Boxes,
-  Cable,
-  User,
-  Sliders,
-  CircleDot,
-  ShieldCheck,
-  HeartPulse,
-  Ellipsis,
   Check,
   Layers,
 } from 'lucide-react-native';
 import { triggerHaptic } from './haptics';
+import { EquipmentIcon } from './icons';
 import {
   EQUIPMENTS,
   Equipment,
@@ -47,7 +39,6 @@ interface EquipmentOption {
   id: Equipment;
   title: string;
   hint: string;
-  IconComponent: React.ComponentType<{ size: number; color: string; strokeWidth?: number }>;
 }
 
 const EQUIPMENT_OPTIONS: EquipmentOption[] = [
@@ -55,61 +46,51 @@ const EQUIPMENT_OPTIONS: EquipmentOption[] = [
     id: 'Barra',
     title: 'Barra',
     hint: 'Olímpica, reta ou W',
-    IconComponent: Dumbbell,
   },
   {
     id: 'Halteres',
     title: 'Halteres',
     hint: 'Peso por halter (2×)',
-    IconComponent: Dumbbell,
   },
   {
     id: 'Máquina',
     title: 'Máquina',
     hint: 'Placas ou carga guiada',
-    IconComponent: Boxes,
   },
   {
     id: 'Cabo / Polia',
     title: 'Cabo / Polia',
     hint: 'Cabo ajustável ou polia',
-    IconComponent: Cable,
   },
   {
     id: 'Peso corporal',
     title: 'Peso corporal',
     hint: 'Carga do próprio corpo',
-    IconComponent: User,
   },
   {
     id: 'Smith',
     title: 'Smith',
     hint: 'Barra guiada Smith',
-    IconComponent: Sliders,
   },
   {
     id: 'Kettlebell',
     title: 'Kettlebell',
     hint: 'Peso esférico de alça',
-    IconComponent: CircleDot,
   },
   {
     id: 'Barra de segurança',
     title: 'Barra de segurança',
     hint: 'Safety squat bar',
-    IconComponent: ShieldCheck,
   },
   {
     id: 'Cardio',
     title: 'Cardio',
     hint: 'Ergômetro ou aeróbico',
-    IconComponent: HeartPulse,
   },
   {
     id: 'Outro',
     title: 'Outro',
     hint: 'Acessórios e diversos',
-    IconComponent: Ellipsis,
   },
 ];
 
@@ -238,7 +219,6 @@ export const EquipmentPickerSheet: React.FC<EquipmentPickerSheetProps> = ({
               <View style={styles.grid}>
                 {EQUIPMENT_OPTIONS.map((item) => {
                   const isSelected = normalizedSelected === item.id;
-                  const { IconComponent } = item;
 
                   return (
                     <Pressable
@@ -262,10 +242,10 @@ export const EquipmentPickerSheet: React.FC<EquipmentPickerSheetProps> = ({
                             isSelected && styles.iconContainerSelected,
                           ]}
                         >
-                          <IconComponent
-                            size={18}
-                            color={isSelected ? colors.onPrimary : colors.onSurfaceVariant}
-                            strokeWidth={1.75}
+                          <EquipmentIcon
+                            equipment={item.id}
+                            active={isSelected}
+                            size={22}
                           />
                         </View>
                         {isSelected && (
