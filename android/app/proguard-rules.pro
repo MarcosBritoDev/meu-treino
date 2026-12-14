@@ -12,3 +12,14 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+
+# Notifee + React Native New Architecture (reflection em HeadlessTask / ReactHost)
+-keep class com.voltprecision.app.MainApplication { *; }
+-keep class com.facebook.react.defaults.DefaultNewArchitectureEntryPoint { *; }
+-keep class com.facebook.react.ReactApplication { *; }
+-keep class com.facebook.react.ReactHost { *; }
+-keep class * implements com.facebook.react.ReactHost { *; }
+-keep class com.facebook.react.runtime.** { *; }
+-keep class com.facebook.react.ReactInstanceEventListener { *; }
+-keep class io.invertase.notifee.** { *; }
+-keep class app.notifee.core.** { *; }
