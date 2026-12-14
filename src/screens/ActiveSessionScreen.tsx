@@ -65,6 +65,7 @@ import { SetTypeSheet, SetTypeOptionKey } from '../ui/SetTypeSheet';
 import { triggerHaptic } from '../ui/haptics';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { useRestTimerStore } from '../store/useRestTimerStore';
 import { getExpoDb } from '../db/client';
 import { ensureSessionRecoveryColumns } from '../db/sessions';
 import { tryAutoBackupToGist } from '../db/githubBackup';
@@ -267,11 +268,21 @@ export const ActiveSessionScreen: React.FC = () => {
   const [expandedExerciseId, setExpandedExerciseIdState] = useState<string | null>(null);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
 
-  // Descanso (Timer fixo inferior)
-  const [restActive, setRestActive] = useState(false);
-  const [restEndTimestamp, setRestEndTimestamp] = useState<number>(0);
-  const [restTotalSeconds, setRestTotalSeconds] = useState<number>(90);
-  const [restTriggeredBySetId, setRestTriggeredBySetId] = useState<string | null>(null);
+  // Descanso (Timer fixo inferior — fonte única de verdade em useRestTimerStore.restEndsAt)
+  const {
+    restEndsAt,
+    totalSeconds: restTotalSeconds,
+    label: restLabel,
+    triggeredBySetId: restTriggeredBySetId,
+  } = useRestTimerStore(
+    useShallow((s) => ({
+      restEndsAt: s.restEndsAt,
+      totalSeconds: s.totalSeconds,
+      label: s.label,
+      triggeredBySetId: s.triggeredBySetId,
+    }))
+  );
+  const restActive = restEndsAt !== null;
   const [measuredRestHeight, setMeasuredRestHeight] = useState<number>(0);
 
   // Estado único da técnica de micro-pausa ativa (sheet | mini)
@@ -342,8 +353,6 @@ export const ActiveSessionScreen: React.FC = () => {
     });
     return () => subscription.remove();
   }, [flushDeferredDb]);
-  const restEndTimestampRef = useRef<number>(0);
-  const restTotalSecondsRef = useRef<number>(90);
 
   const persistSessionRuntime = useCallback(
     (fields: {
@@ -503,10 +512,7 @@ export const ActiveSessionScreen: React.FC = () => {
       setTotalPausedS(fixture.totalPausedS);
       setIsPaused(false);
       setPausedAt(null);
-      setRestActive(false);
-      
-      setRestTotalSeconds(0);
-      setRestTriggeredBySetId(null);
+      useRestTimerStore.getState().clearRest();
       setActiveTechniqueSetIdState(null);
       setTechniqueDockModeState('sheet');
       setRefExerciseNamesMap(fixture.refExerciseNames ?? {});
@@ -585,32 +591,13 @@ export const ActiveSessionScreen: React.FC = () => {
       setIsPaused(restoredPaused);
       setPausedAt(restoredPaused ? (s.paused_at ?? Date.now()) : null);
 
-      const nowMs = Date.now();
-      if (s.rest_end_at && s.rest_end_at > nowMs) {
-        const restoredTotal = Math.max(1, s.rest_total_s || 90);
-        restEndTimestampRef.current = s.rest_end_at;
-        restTotalSecondsRef.current = restoredTotal;
-        setRestLabel(s.rest_label || 'Descanso');
-        setRestTotalSeconds(restoredTotal);
-        setRestEndTimestamp(s.rest_end_at);
-        setRestTriggeredBySetId(s.rest_triggered_set_id ?? null);
-        setRestActive(true);
-      } else {
-        restEndTimestampRef.current = 0;
-        setRestActive(false);
-        setRestEndTimestamp(0);
-        setRestTriggeredBySetId(null);
-        if (s.rest_end_at != null) {
-          try {
-            rawDb.runSync(
-              `UPDATE sessions
-               SET rest_end_at = NULL, rest_total_s = NULL, rest_label = NULL, rest_triggered_set_id = NULL
-               WHERE id = ?`,
-              [sessionId]
-            );
-          } catch {}
-        }
-      }
+      useRestTimerStore.getState().hydrateRest({
+        sessionId,
+        restEndsAt: s.rest_end_at ?? null,
+        totalSeconds: Math.max(1, s.rest_total_s || 90),
+        label: s.rest_label || 'Descanso',
+        triggeredBySetId: s.rest_triggered_set_id ?? null,
+      });
 
       // Nome do grupo se houver
       if (s.workout_id) {
@@ -1061,21 +1048,45 @@ export const ActiveSessionScreen: React.FC = () => {
     }
   }, [isPaused, pausedAt, totalPausedS, persistSessionRuntime]);
 
-  const [restLabel, setRestLabel] = useState<string>('Descanso');
+  const resolveRestNotificationContext = useCallback(
+    (triggeredBySetId: string | null, label: string) => {
+      const list = exercisesRef.current;
+      if (triggeredBySetId) {
+        for (const ex of list) {
+          const idx = ex.sets.findIndex((s) => s.id === triggeredBySetId);
+          if (idx >= 0) {
+            const nextSet =
+              ex.sets.slice(idx + 1).find((s) => s.completedAt === null) ?? ex.sets[idx + 1];
+            const nextSetNumber = nextSet ? ex.sets.indexOf(nextSet) + 1 : null;
+            return {
+              exerciseName: ex.name,
+              nextSetNumber,
+              label,
+            };
+          }
+        }
+      }
+      const activeEx =
+        list.find((ex) => ex.id === expandedExerciseId) ??
+        list.find((ex) => ex.sets.some((s) => s.completedAt === null));
+      if (activeEx) {
+        const nextSet = activeEx.sets.find((s) => s.completedAt === null);
+        const nextSetNumber = nextSet ? activeEx.sets.indexOf(nextSet) + 1 : null;
+        return {
+          exerciseName: activeEx.name,
+          nextSetNumber,
+          label,
+        };
+      }
+      return { exerciseName: null, nextSetNumber: null, label };
+    },
+    [expandedExerciseId]
+  );
 
   const clearRestTimer = useCallback(() => {
-    restEndTimestampRef.current = 0;
-    setRestActive(false);
-    setRestEndTimestamp(0);
-    setRestTriggeredBySetId(null);
-    persistSessionRuntime({
-      rest_end_at: null,
-      rest_total_s: null,
-      rest_label: null,
-      rest_triggered_set_id: null,
-    });
+    useRestTimerStore.getState().clearRest();
     void cancelRestNotification();
-  }, [persistSessionRuntime]);
+  }, []);
 
   const startRestTimer = useCallback(
     (
@@ -1085,48 +1096,40 @@ export const ActiveSessionScreen: React.FC = () => {
       triggeredBySetId: string | null = null
     ) => {
       const total = Math.max(minFloor, seconds || defaultRestS || 90);
-      const endTs = Date.now() + total * 1000;
-      restEndTimestampRef.current = endTs;
-      restTotalSecondsRef.current = total;
-      setRestLabel(label);
-      setRestTotalSeconds(total);
-      setRestEndTimestamp(endTs);
-      setRestTriggeredBySetId(triggeredBySetId);
-      setRestActive(true);
-      persistSessionRuntime({
-        rest_end_at: endTs,
-        rest_total_s: total,
-        rest_label: label,
-        rest_triggered_set_id: triggeredBySetId,
+      const context = resolveRestNotificationContext(triggeredBySetId, label);
+      const endTs = useRestTimerStore.getState().startRest({
+        sessionId: isDevFixtureActive ? null : sessionId ?? null,
+        durationSeconds: total,
+        label,
+        exerciseName: context.exerciseName,
+        nextSetNumber: context.nextSetNumber,
+        triggeredBySetId,
       });
-      void scheduleRestNotification(endTs, label, restAlert);
+      void scheduleRestNotification(endTs, context, restAlert);
     },
-    [defaultRestS, persistSessionRuntime, restAlert]
+    [defaultRestS, isDevFixtureActive, resolveRestNotificationContext, restAlert, sessionId]
   );
 
   const handleAdjustRest = useCallback(
     (deltaSeconds: number) => {
       triggerHaptic('light');
-      const nextEnd = restEndTimestampRef.current + deltaSeconds * 1000;
-      restEndTimestampRef.current = nextEnd;
-      setRestEndTimestamp(nextEnd);
-      let nextTotal = restTotalSecondsRef.current;
-      if (deltaSeconds > 0) {
-        nextTotal = restTotalSecondsRef.current + deltaSeconds;
-        restTotalSecondsRef.current = nextTotal;
-        setRestTotalSeconds(nextTotal);
-      }
-      persistSessionRuntime({
-        rest_end_at: nextEnd,
-        rest_total_s: nextTotal,
-      });
-      if (nextEnd > Date.now()) {
-        void scheduleRestNotification(nextEnd, restLabel, restAlert);
+      const store = useRestTimerStore.getState();
+      const nextEnd = store.adjustRest(deltaSeconds);
+      if (nextEnd !== null && nextEnd > Date.now()) {
+        void scheduleRestNotification(
+          nextEnd,
+          {
+            exerciseName: store.exerciseName,
+            nextSetNumber: store.nextSetNumber,
+            label: store.label,
+          },
+          restAlert
+        );
       } else {
         void cancelRestNotification();
       }
     },
-    [persistSessionRuntime, restAlert, restLabel]
+    [restAlert]
   );
 
   const handleRestFinished = useCallback(() => {
@@ -1188,7 +1191,6 @@ export const ActiveSessionScreen: React.FC = () => {
       // Desmarca a série (haptic leve disparado no toque em SetTable)
       if (restActive && restTriggeredBySetId === setItem.id) {
         clearRestTimer();
-        setRestTotalSeconds(0);
       }
 
       setExercises((prev) =>
@@ -1263,7 +1265,6 @@ export const ActiveSessionScreen: React.FC = () => {
       if (isNextDrop) {
         // Se a próxima série for drop: NÃO inicia o cronômetro, zera descanso ativo e exibe toast único
         clearRestTimer();
-        setRestTotalSeconds(0);
         setToastMessage('Sem descanso! Reduza a carga para o Drop');
         setToastVisible(true);
       } else {
@@ -1284,7 +1285,6 @@ export const ActiveSessionScreen: React.FC = () => {
         if (pairSkip.skip) {
           // Se for Exercício A com série correspondente em B: NÃO dispara descanso, zera timer ativo e exibe toast único
           clearRestTimer();
-          setRestTotalSeconds(0);
           setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
           setToastVisible(true);
 
@@ -1428,7 +1428,6 @@ export const ActiveSessionScreen: React.FC = () => {
         exercise.sets.some((s) => s.id === restTriggeredBySetId)
       ) {
         clearRestTimer();
-        setRestTotalSeconds(0);
       }
 
       setToastMessage('Séries desmarcadas');
@@ -1887,9 +1886,7 @@ export const ActiveSessionScreen: React.FC = () => {
     let pairSkip: ReturnType<typeof shouldSkipRestForPair> | null = null;
 
     if (isNextDrop) {
-      setRestActive(false);
-      
-      setRestTotalSeconds(0);
+      clearRestTimer();
       setToastMessage('Sem descanso! Reduza a carga para o Drop');
       setToastVisible(true);
     } else {
@@ -1907,9 +1904,7 @@ export const ActiveSessionScreen: React.FC = () => {
       );
 
       if (pairSkip.skip) {
-        setRestActive(false);
-        
-        setRestTotalSeconds(0);
+        clearRestTimer();
         setToastMessage(`Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
         setToastVisible(true);
 
@@ -2176,7 +2171,6 @@ export const ActiveSessionScreen: React.FC = () => {
 
       if (restActive && restTriggeredBySetId === setId) {
         clearRestTimer();
-        setRestTotalSeconds(0);
       }
 
       triggerHaptic('light');
@@ -2251,7 +2245,6 @@ export const ActiveSessionScreen: React.FC = () => {
 
     if (isTruncatedReset && wasAlreadyCompleted && restActive && restTriggeredBySetId === setId) {
       clearRestTimer();
-      setRestTotalSeconds(0);
     }
 
     if (isCompleteAll && !wasAlreadyCompleted) {
@@ -2337,10 +2330,7 @@ export const ActiveSessionScreen: React.FC = () => {
         : null;
 
     if (nextSet && nextSet.type === 'drop') {
-      setRestActive(false);
-      
-      setRestTotalSeconds(0);
-      setRestTriggeredBySetId(null);
+      clearRestTimer();
       setToastMessage(`${dockSummary} · Sem descanso! Reduza a carga para o Drop`);
       setToastVisible(true);
     } else {
@@ -2358,10 +2348,7 @@ export const ActiveSessionScreen: React.FC = () => {
       );
 
       if (pairSkip.skip) {
-        setRestActive(false);
-        
-        setRestTotalSeconds(0);
-        setRestTriggeredBySetId(null);
+        clearRestTimer();
         setToastMessage(`${dockSummary} · Sem descanso! Vá para ${pairSkip.nextExerciseName}`);
         setToastVisible(true);
 
@@ -2423,7 +2410,6 @@ export const ActiveSessionScreen: React.FC = () => {
     // 2. Cancela o timer de descanso geral caso tenha sido disparado por essa série
     if (restActive && restTriggeredBySetId === targetSetId) {
       clearRestTimer();
-      setRestTotalSeconds(0);
     }
 
     // 3. Atualiza fonte de verdade local e revalida flags de PR das séries restantes do exercício
@@ -2608,7 +2594,6 @@ export const ActiveSessionScreen: React.FC = () => {
       }
       if (restActive && restTriggeredBySetId === setId) {
         clearRestTimer();
-        setRestTotalSeconds(0);
       }
       triggerHaptic('medium');
       setToastMessage('Série removida');
@@ -2815,7 +2800,6 @@ export const ActiveSessionScreen: React.FC = () => {
       }
       if (restActive && restTriggeredBySetId === set.id) {
         clearRestTimer();
-        setRestTotalSeconds(0);
       }
       triggerHaptic('medium');
       setToastMessage('Série removida');
@@ -3119,6 +3103,7 @@ export const ActiveSessionScreen: React.FC = () => {
         [now, finalTotalPausedS, sessionId]
       );
       persistedActiveTechniqueBySession.delete(sessionId);
+      useRestTimerStore.getState().clearRest();
       void cancelRestNotification();
       void tryAutoBackupToGist();
       triggerHaptic('success');
@@ -3163,6 +3148,7 @@ export const ActiveSessionScreen: React.FC = () => {
         [Date.now(), sessionId]
       );
       persistedActiveTechniqueBySession.delete(sessionId);
+      useRestTimerStore.getState().clearRest();
       void cancelRestNotification();
       triggerHaptic('medium');
       setDiscardModalVisible(false);
@@ -4126,8 +4112,7 @@ export const ActiveSessionScreen: React.FC = () => {
       {/* 4. DOCK HÍBRIDO DA TÉCNICA OU RODAPÉ FIXO DE DESCANSO */}
       <RestFooter
         visible={restActive && !activeTechniqueEntry}
-        restActive={restActive}
-        restEndTimestamp={restEndTimestamp}
+        restEndsAt={restEndsAt}
         totalS={restTotalSeconds}
         onAdjust={handleAdjustRest}
         onSkip={handleSkipRest}

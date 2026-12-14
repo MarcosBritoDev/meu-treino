@@ -17,7 +17,8 @@
       "package": "com.voltprecision.app",
       "versionCode": 1,
       "permissions": [
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "SCHEDULE_EXACT_ALARM"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#1A1715",

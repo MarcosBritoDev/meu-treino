@@ -104,16 +104,13 @@ export const SessionTimerPill = React.memo(function SessionTimerPill({
   const pausedBorderIdle = withAlpha(colors.primary, 0);
   const pausedBorderActive = withAlpha(colors.primary, 0.35);
 
-  const pausedPillAnimatedStyle = useAnimatedStyle(
-    () => ({
-      borderColor: interpolateColor(
-        pausedProgressSV.get(),
-        [0, 1],
-        [pausedBorderIdle, pausedBorderActive]
-      ),
-    }),
-    [pausedBorderIdle, pausedBorderActive]
-  );
+  const pausedPillAnimatedStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(
+      pausedProgressSV.get(),
+      [0, 1],
+      [pausedBorderIdle, pausedBorderActive]
+    ),
+  }));
 
   const pausedTimerTextAnimatedStyle = useAnimatedStyle(() => ({
     opacity: 1 - pausedProgressSV.get() * 0.28,

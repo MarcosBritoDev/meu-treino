@@ -24,8 +24,7 @@ const ENTER_OFFSET_Y = 20;
 
 interface Props {
   visible?: boolean;
-  restActive: boolean;
-  restEndTimestamp: number;
+  restEndsAt: number | null;
   totalS: number;
   onAdjust: (deltaS: number) => void;
   onSkip: () => void;
@@ -36,11 +35,15 @@ interface Props {
   onHeightChange?: (height: number) => void;
 }
 
+function computeRemainingSeconds(restEndsAt: number | null): number {
+  if (restEndsAt === null || !Number.isFinite(restEndsAt)) return 0;
+  return Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
+}
+
 /** Rodapé fixo do descanso: −15 s · 01:22 · +30 s · Pular. */
 export const RestFooter = React.memo(function RestFooter({
   visible = true,
-  restActive,
-  restEndTimestamp,
+  restEndsAt,
   totalS,
   onAdjust,
   onSkip,
@@ -54,16 +57,14 @@ export const RestFooter = React.memo(function RestFooter({
   const isNarrow = windowWidth <= 360;
   const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
-  const [remainingS, setRemainingS] = useState(() =>
-    restActive ? Math.max(0, Math.ceil((restEndTimestamp - Date.now()) / 1000)) : 0
-  );
+  const [remainingS, setRemainingS] = useState(() => computeRemainingSeconds(restEndsAt));
   const prevRemainingRef = useRef<number>(remainingS);
   const wasVisibleRef = useRef(visible);
   const onRestFinishedRef = useRef(onRestFinished);
   onRestFinishedRef.current = onRestFinished;
 
   useEffect(() => {
-    if (!restActive) {
+    if (restEndsAt === null) {
       if (prevRemainingRef.current !== 0) {
         prevRemainingRef.current = 0;
         setRemainingS(0);
@@ -72,7 +73,7 @@ export const RestFooter = React.memo(function RestFooter({
     }
 
     const syncRemaining = () => {
-      const remaining = Math.ceil((restEndTimestamp - Date.now()) / 1000);
+      const remaining = Math.ceil((restEndsAt - Date.now()) / 1000);
       if (remaining <= 0) {
         if (prevRemainingRef.current !== 0) {
           prevRemainingRef.current = 0;
@@ -106,7 +107,7 @@ export const RestFooter = React.memo(function RestFooter({
       clearInterval(interval);
       appStateSub.remove();
     };
-  }, [restActive, restEndTimestamp]);
+  }, [restEndsAt]);
 
   const containerOpacity = useSharedValue(visible ? 1 : 0);
   const containerTranslateY = useSharedValue(visible || reducedMotion ? 0 : ENTER_OFFSET_Y);

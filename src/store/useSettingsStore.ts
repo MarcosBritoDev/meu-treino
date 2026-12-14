@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getExpoDb, initializeDatabase } from '../db';
+import { getExpoDb, initializeDatabase } from '../db/client';
 import {
   DEFAULT_THEME_PREFERENCE,
   isThemePreference,
