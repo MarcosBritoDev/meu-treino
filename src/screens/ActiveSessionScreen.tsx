@@ -67,6 +67,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getExpoDb } from '../db/client';
 import { ensureSessionRecoveryColumns } from '../db/sessions';
+import { tryAutoBackupToGist } from '../db/githubBackup';
 import {
   cancelRestNotification,
   scheduleRestNotification,
@@ -3119,6 +3120,7 @@ export const ActiveSessionScreen: React.FC = () => {
       );
       persistedActiveTechniqueBySession.delete(sessionId);
       void cancelRestNotification();
+      void tryAutoBackupToGist();
       triggerHaptic('success');
       setFinishModalVisible(false);
       navigation.replace('WorkoutSummary', {

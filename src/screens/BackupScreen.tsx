@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
+  Switch,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +18,7 @@ import {
   Card,
   Text,
   Button,
+  TextField,
   ConfirmModal,
   Toast,
   triggerHaptic,
@@ -24,6 +26,7 @@ import {
 } from '../ui';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
+  buildBackupPayload,
   exportBackupFile,
   formatLastBackupStatus,
   parseAndValidateBackup,
@@ -31,7 +34,24 @@ import {
   type BackupSummary,
   type VoltBackupPayload,
 } from '../db/backup';
-import { Download, Upload, ShieldCheck, Database, Clock } from 'lucide-react-native';
+import {
+  fetchBackupFromGist,
+  isBackupPayloadEmpty,
+  loadGitHubBackupConfig,
+  saveGitHubBackupConfig,
+  uploadBackupToGist,
+} from '../db/githubBackup';
+import {
+  Download,
+  Upload,
+  ShieldCheck,
+  Database,
+  Clock,
+  Cloud,
+  CloudUpload,
+  CloudDownload,
+  AlertTriangle,
+} from 'lucide-react-native';
 
 interface PendingRestore {
   payload: VoltBackupPayload;
@@ -46,11 +66,40 @@ export const BackupScreen: React.FC = () => {
 
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [isCloudUploading, setIsCloudUploading] = useState(false);
+  const [isCloudRestoring, setIsCloudRestoring] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null);
+  const [pendingEmptyUploadPayload, setPendingEmptyUploadPayload] =
+    useState<VoltBackupPayload | null>(null);
+
+  const [githubToken, setGithubToken] = useState('');
+  const [githubGistId, setGithubGistId] = useState('');
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState(true);
+  const [lastAutoBackupError, setLastAutoBackupError] = useState<string | null>(null);
 
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [toastType, setToastType] = useState<ToastType>('info');
+
+  useEffect(() => {
+    let active = true;
+    loadGitHubBackupConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setGithubToken(cfg.token);
+        setGithubGistId(cfg.gistId);
+        setAutoBackupEnabled(cfg.autoBackupEnabled);
+        setLastAutoBackupError(cfg.lastBackupError);
+      })
+      .catch(() => {
+        // Ignora erro ao carregar configuração segura
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isBusy = isExporting || isImporting || isCloudUploading || isCloudRestoring;
 
   const showToast = (message: string, type: ToastType) => {
     setToastMessage(message);
@@ -61,7 +110,7 @@ export const BackupScreen: React.FC = () => {
   const backupStatus = formatLastBackupStatus(lastBackupAt);
 
   const handleExport = async () => {
-    if (isExporting || isImporting) return;
+    if (isBusy) return;
     triggerHaptic('light');
     setIsExporting(true);
     try {
@@ -80,7 +129,7 @@ export const BackupScreen: React.FC = () => {
   };
 
   const handlePickImportFile = async () => {
-    if (isExporting || isImporting) return;
+    if (isBusy) return;
     triggerHaptic('light');
     setIsImporting(true);
 
@@ -144,6 +193,104 @@ export const BackupScreen: React.FC = () => {
     }
   };
 
+  const executeCloudUpload = async (payload: VoltBackupPayload) => {
+    setIsCloudUploading(true);
+    try {
+      await saveGitHubBackupConfig({ token: githubToken, gistId: githubGistId });
+      const result = await uploadBackupToGist({
+        token: githubToken,
+        gistId: githubGistId,
+        payload,
+      });
+      setGithubGistId(result.gistId);
+      setLastAutoBackupError(null);
+      triggerHaptic('success');
+      showToast(
+        result.created
+          ? 'Backup salvo em um novo Gist privado.'
+          : 'Backup atualizado no GitHub Gist.',
+        'success'
+      );
+    } catch (err: any) {
+      triggerHaptic('error');
+      showToast(
+        err?.message || 'Não foi possível enviar o backup para o GitHub.',
+        'error'
+      );
+    } finally {
+      setIsCloudUploading(false);
+    }
+  };
+
+  const handleCloudUpload = async () => {
+    if (isBusy) return;
+    if (!githubToken.trim()) {
+      triggerHaptic('error');
+      showToast('Informe o Personal Access Token (Classic) do GitHub.', 'error');
+      return;
+    }
+
+    triggerHaptic('light');
+    const payload = buildBackupPayload();
+    if (isBackupPayloadEmpty(payload)) {
+      triggerHaptic('warning');
+      setPendingEmptyUploadPayload(payload);
+      return;
+    }
+
+    await executeCloudUpload(payload);
+  };
+
+  const handleConfirmEmptyCloudUpload = async () => {
+    if (!pendingEmptyUploadPayload || isBusy) return;
+    const payload = pendingEmptyUploadPayload;
+    setPendingEmptyUploadPayload(null);
+    await executeCloudUpload(payload);
+  };
+
+  const handleCloudRestore = async () => {
+    if (isBusy) return;
+    if (!githubToken.trim()) {
+      triggerHaptic('error');
+      showToast('Informe o Personal Access Token (Classic) do GitHub.', 'error');
+      return;
+    }
+
+    triggerHaptic('light');
+    setIsCloudRestoring(true);
+    try {
+      await saveGitHubBackupConfig({ token: githubToken, gistId: githubGistId });
+      const result = await fetchBackupFromGist({
+        token: githubToken,
+        gistId: githubGistId,
+      });
+      setGithubGistId(result.gistId);
+      triggerHaptic('warning');
+      setPendingRestore({
+        payload: result.payload,
+        summary: result.summary,
+      });
+    } catch (err: any) {
+      triggerHaptic('error');
+      showToast(
+        err?.message || 'Não foi possível buscar o backup no GitHub.',
+        'error'
+      );
+    } finally {
+      setIsCloudRestoring(false);
+    }
+  };
+
+  const handleToggleAutoBackup = async (enabled: boolean) => {
+    triggerHaptic('light');
+    setAutoBackupEnabled(enabled);
+    try {
+      await saveGitHubBackupConfig({ autoBackupEnabled: enabled });
+    } catch {
+      // Ignora erro ao salvar preferência local
+    }
+  };
+
   const formatSummaryDescription = (summary: BackupSummary): string => {
     const sessLabel = summary.sessionsCount === 1 ? 'sessão' : 'sessões';
     const wkLabel = summary.workoutsCount === 1 ? 'treino' : 'treinos';
@@ -203,7 +350,7 @@ export const BackupScreen: React.FC = () => {
             title="Exportar backup"
             variant="secondary"
             loading={isExporting}
-            disabled={isExporting || isImporting}
+            disabled={isBusy}
             icon={<Download size={18} color={colors.onSurface} strokeWidth={1.75} />}
             onPress={handleExport}
           />
@@ -220,10 +367,85 @@ export const BackupScreen: React.FC = () => {
             title="Importar backup"
             variant="secondary"
             loading={isImporting}
-            disabled={isExporting || isImporting}
+            disabled={isBusy}
             icon={<Upload size={18} color={colors.onSurface} strokeWidth={1.75} />}
             onPress={handlePickImportFile}
           />
+        </Card>
+
+        <Card variant="surface" style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Cloud size={22} color={colors.primary} strokeWidth={1.75} />
+            <Text variant="headline" style={styles.cardTitle}>
+              Backup no GitHub (Gist)
+            </Text>
+          </View>
+          <Text variant="bodyMedium" color="secondary">
+            Salve e sobrescreva um único backup privado no seu GitHub usando um Token Classic com escopo "gist".
+          </Text>
+
+          {lastAutoBackupError && (
+            <View style={styles.cloudErrorBanner}>
+              <AlertTriangle size={16} color={colors.error} strokeWidth={1.75} />
+              <Text variant="bodySmall" style={styles.cloudErrorText}>
+                Último backup automático falhou: {lastAutoBackupError}
+              </Text>
+            </View>
+          )}
+
+          <TextField
+            label="Token Classic do GitHub"
+            placeholder="ghp_..."
+            value={githubToken}
+            onChangeText={setGithubToken}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+
+          <TextField
+            label="Gist ID (opcional)"
+            placeholder="Detectado automaticamente"
+            value={githubGistId}
+            onChangeText={setGithubGistId}
+            autoCapitalize="none"
+            autoCorrect={false}
+            helperText="Deixe em branco para detectar automaticamente ao salvar ou restaurar."
+          />
+
+          <View style={styles.autoBackupRow}>
+            <View style={styles.autoBackupInfo}>
+              <Text variant="bodyMedium">Backup automático ao concluir treino</Text>
+              <Text variant="bodySmall" color="secondary">
+                Envia em segundo plano ao finalizar um treino (quando houver token).
+              </Text>
+            </View>
+            <Switch
+              value={autoBackupEnabled}
+              onValueChange={handleToggleAutoBackup}
+              trackColor={{ false: colors.surfaceContainerHighest, true: colors.primary }}
+              thumbColor={colors.onPrimary}
+            />
+          </View>
+
+          <View style={styles.cloudActions}>
+            <Button
+              title="Salvar na nuvem"
+              variant="secondary"
+              loading={isCloudUploading}
+              disabled={isBusy}
+              icon={<CloudUpload size={18} color={colors.onSurface} strokeWidth={1.75} />}
+              onPress={handleCloudUpload}
+            />
+            <Button
+              title="Restaurar da nuvem"
+              variant="secondary"
+              loading={isCloudRestoring}
+              disabled={isBusy}
+              icon={<CloudDownload size={18} color={colors.onSurface} strokeWidth={1.75} />}
+              onPress={handleCloudRestore}
+            />
+          </View>
         </Card>
 
         <View style={styles.privacyNote}>
@@ -233,6 +455,20 @@ export const BackupScreen: React.FC = () => {
           </Text>
         </View>
       </ScrollView>
+
+      <ConfirmModal
+        visible={pendingEmptyUploadPayload !== null}
+        title="Banco local vazio"
+        description="Você ainda não tem treinos ou sessões neste aparelho. Enviar agora pode sobrescrever um backup existente no GitHub. Deseja continuar mesmo assim?"
+        confirmLabel="Enviar mesmo assim"
+        cancelLabel="Cancelar"
+        isDanger
+        onConfirm={handleConfirmEmptyCloudUpload}
+        onCancel={() => {
+          triggerHaptic('light');
+          setPendingEmptyUploadPayload(null);
+        }}
+      />
 
       <ConfirmModal
         visible={pendingRestore !== null}
@@ -294,6 +530,34 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   statusText: {
     flex: 1,
+  },
+  cloudActions: {
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  autoBackupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  autoBackupInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  cloudErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radii.sm,
+    backgroundColor: withAlpha(colors.error, 0.1),
+  },
+  cloudErrorText: {
+    flex: 1,
+    color: colors.error,
   },
   privacyNote: {
     flexDirection: 'row',

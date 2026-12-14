@@ -167,6 +167,15 @@ export function buildBackupPayload(nowMs: number = Date.now()): VoltBackupPayloa
 }
 
 /**
+ * Registra o timestamp do último backup no SQLite e na store.
+ */
+export async function recordLastBackupAt(exportedAt: number): Promise<void> {
+  const rawDb = getExpoDb();
+  rawDb.runSync('UPDATE settings SET last_backup_at = ? WHERE id = 1', [exportedAt]);
+  await useSettingsStore.getState().setLastBackupAt(exportedAt);
+}
+
+/**
  * Gera o arquivo JSON em cache, abre o compartilhamento nativo e registra last_backup_at.
  */
 export async function exportBackupFile(): Promise<ExportBackupResult> {
@@ -196,9 +205,7 @@ export async function exportBackupFile(): Promise<ExportBackupResult> {
     UTI: 'public.json',
   });
 
-  const rawDb = getExpoDb();
-  rawDb.runSync('UPDATE settings SET last_backup_at = ? WHERE id = 1', [exportedAt]);
-  await useSettingsStore.getState().setLastBackupAt(exportedAt);
+  await recordLastBackupAt(exportedAt);
 
   return {
     fileUri,
