@@ -6,7 +6,7 @@ import {
   TextInput,
   ScrollView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
@@ -75,6 +75,7 @@ export const EditWorkoutScreen: React.FC = () => {
   const workoutId = route.params?.workoutId;
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const insets = useSafeAreaInsets();
 
   const [data, setData] = useState<WorkoutForEdit | null>(null);
   const [name, setName] = useState('');
@@ -736,7 +737,7 @@ export const EditWorkoutScreen: React.FC = () => {
   if (!workoutId || !data) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
+        <View style={[styles.header, styles.headerTopRow]}>
           <Pressable
             onPress={() => navigation.goBack()}
             style={styles.backButton}
@@ -760,75 +761,87 @@ export const EditWorkoutScreen: React.FC = () => {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* 1. CABEÇALHO LIMPO E ERGONÔMICO (Sem botão minúsculo no topo) */}
       <View style={styles.header}>
-        <Pressable
-          onPress={handleBack}
-          style={styles.backButton}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel="Voltar"
-        >
-          <ChevronLeft size={24} color={colors.onSurface} strokeWidth={2} />
-        </Pressable>
+        <View style={styles.headerTopRow}>
+          <Pressable
+            onPress={handleBack}
+            style={styles.backButton}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Voltar"
+          >
+            <ChevronLeft size={24} color={colors.onSurface} strokeWidth={2} />
+          </Pressable>
 
-        <View
-          style={[
-            styles.nameInputContainer,
-            isInputFocused && styles.nameInputContainerFocused,
-            nameError && styles.nameInputContainerError,
-          ]}
-        >
-          <TextInput
-            value={name}
-            onChangeText={(text) => {
-              setName(text);
-              if (nameError && text.trim().length > 0) {
-                setNameError(false);
-              }
+          <View
+            style={[
+              styles.nameInputContainer,
+              isInputFocused && styles.nameInputContainerFocused,
+              nameError && styles.nameInputContainerError,
+            ]}
+          >
+            <TextInput
+              value={name}
+              onChangeText={(text) => {
+                setName(text);
+                if (nameError && text.trim().length > 0) {
+                  setNameError(false);
+                }
+              }}
+              onFocus={() => setIsInputFocused(true)}
+              onBlur={() => setIsInputFocused(false)}
+              maxLength={40}
+              placeholder="Nome do treino"
+              placeholderTextColor={colors.textMuted}
+              style={styles.nameInputInline}
+              accessible={true}
+              accessibilityLabel="Nome do treino"
+            />
+            <Pencil
+              size={14}
+              color={isInputFocused ? colors.primary : colors.textMuted}
+              strokeWidth={1.75}
+              style={styles.pencilIcon}
+            />
+          </View>
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              setExportSheetVisible(true);
             }}
-            onFocus={() => setIsInputFocused(true)}
-            onBlur={() => setIsInputFocused(false)}
-            maxLength={40}
-            placeholder="Nome do treino"
-            placeholderTextColor={colors.textMuted}
-            style={styles.nameInputInline}
-            accessible={true}
-            accessibilityLabel="Nome do treino"
-          />
-          <Pencil
-            size={14}
-            color={isInputFocused ? colors.primary : colors.textMuted}
-            strokeWidth={1.75}
-            style={styles.pencilIcon}
-          />
+            style={styles.shareButton}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Exportar treino"
+          >
+            <Share2 size={20} color={colors.onSurfaceVariant} strokeWidth={1.85} />
+          </Pressable>
         </View>
 
-        <View style={styles.codeBadge}>
-          <Text variant="labelSmall" tabular style={styles.codeBadgeText}>
-            {data.code}{data.groupName ? ` · ${data.groupName}` : ''}
-          </Text>
+        <View style={styles.headerMetaRow}>
+          <View style={styles.codeBadge}>
+            <Text
+              variant="labelSmall"
+              tabular
+              numberOfLines={1}
+              style={styles.codeBadgeText}
+            >
+              {data.code}{data.groupName ? ` · ${data.groupName}` : ''}
+            </Text>
+          </View>
         </View>
-
-        <Pressable
-          onPress={() => {
-            triggerHaptic('light');
-            setExportSheetVisible(true);
-          }}
-          style={styles.backButton}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel="Exportar treino"
-        >
-          <Share2 size={20} color={colors.onSurfaceVariant} strokeWidth={1.85} />
-        </Pressable>
       </View>
 
       {/* 2. CONTEÚDO ROLÁVEL (LISTA DE EXERCÍCIOS) */}
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: 130 + insets.bottom },
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         {exercises.map((ex, idx) => {
@@ -912,7 +925,12 @@ export const EditWorkoutScreen: React.FC = () => {
       </ScrollView>
 
       {/* 3. RODAPÉ FIXO CONTEXTUAL (Thumb Zone) */}
-      <View style={styles.fixedFooter}>
+      <View
+        style={[
+          styles.fixedFooter,
+          { paddingBottom: Math.max(spacing.md, insets.bottom + 8) },
+        ]}
+      >
         <View style={styles.footerInfoRow}>
           <Text variant="bodySmall" color="secondary" style={styles.footerStatsText}>
             <Text variant="headline" tabular style={styles.footerStatsBold}>
@@ -1133,14 +1151,21 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: colors.surfaceContainer,
     backgroundColor: colors.background,
+    gap: spacing.xs,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
+  },
+  headerMetaRow: {
+    paddingLeft: spacing.touchTargetMin,
+    alignItems: 'flex-start',
   },
   backButton: {
     width: spacing.touchTargetMin,
@@ -1148,6 +1173,14 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: -spacing.sm,
+    borderRadius: radii.pill,
+  },
+  shareButton: {
+    width: spacing.touchTargetMin,
+    height: spacing.touchTargetMin,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -spacing.sm,
     borderRadius: radii.pill,
   },
   headerTitleFallback: {
@@ -1193,6 +1226,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     borderColor: colors.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
+    maxWidth: '100%',
   },
   codeBadgeText: {
     fontSize: 12,

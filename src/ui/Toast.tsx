@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -39,6 +40,7 @@ export const Toast: React.FC<ToastProps> = ({
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
 
@@ -113,7 +115,11 @@ export const Toast: React.FC<ToastProps> = ({
   return (
     <Animated.View
       pointerEvents="none"
-      style={[styles.container, animatedStyle]}
+      style={[
+        styles.container,
+        { bottom: spacing.tabBarHeight + spacing.margin + insets.bottom },
+        animatedStyle,
+      ]}
       accessible={true}
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"
