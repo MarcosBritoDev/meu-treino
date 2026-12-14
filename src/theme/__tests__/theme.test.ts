@@ -3,6 +3,8 @@ import {
   darkColors,
   lightColors,
   THEMES,
+  DARK_THEMES,
+  LIGHT_THEMES,
   resolveThemeId,
   isThemePreference,
   withAlpha,
@@ -183,6 +185,65 @@ describe('Tokens de Design — Volt Precision Warm', () => {
       expect(isThemePreference('invalid')).toBe(false);
 
       expect(withAlpha('#FF7A59', 0.5)).toBe('rgba(255, 122, 89, 0.5)');
+    });
+
+    it('deve registrar todos os 11 novos temas (7 escuros e 4 claros) com paletas exatas', () => {
+      const expectedDarkIds = [
+        'default',
+        'catppuccin-frappe',
+        'catppuccin-macchiato',
+        'catppuccin-mocha',
+        'rose-pine',
+        'gruvbox-dark',
+        'nvchad-onedark',
+      ] as const;
+
+      const expectedLightIds = [
+        'catppuccin-latte',
+        'rose-pine-dawn',
+        'ivory',
+        'pastel',
+      ] as const;
+
+      for (const id of expectedDarkIds) {
+        const theme = THEMES[id];
+        expect(theme).toBeDefined();
+        expect(theme.isDark).toBe(true);
+        expect(isThemePreference(id)).toBe(true);
+        expect(resolveThemeId(id, 'light')).toBe(id);
+        expect(DARK_THEMES.some((t) => t.id === id)).toBe(true);
+        expect(theme.colors.background).toBe(theme.palette.background);
+        expect(theme.colors.surfaceContainer).toBe(theme.palette.surface);
+        expect(theme.colors.primary).toBe(theme.palette.accent);
+      }
+
+      for (const id of expectedLightIds) {
+        const theme = THEMES[id];
+        expect(theme).toBeDefined();
+        expect(theme.isDark).toBe(false);
+        expect(isThemePreference(id)).toBe(true);
+        expect(resolveThemeId(id, 'dark')).toBe(id);
+        expect(LIGHT_THEMES.some((t) => t.id === id)).toBe(true);
+        expect(theme.colors.background).toBe(theme.palette.background);
+        expect(theme.colors.surfaceContainer).toBe(theme.palette.surface);
+        expect(theme.colors.primary).toBe(theme.palette.accent);
+      }
+
+      for (const theme of Object.values(THEMES)) {
+        const c = theme.colors;
+        expect(contrastRatio(c.onSurface, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.onSurface, c.surfaceContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.onSurfaceVariant, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.onSurfaceVariant, c.surfaceContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.textMuted, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.textMuted, c.surfaceContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.primaryText, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.prText, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.successText, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.error, c.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.onPrimary, c.primary)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(c.onPrimaryContainer, c.primaryContainer)).toBeGreaterThanOrEqual(4.5);
+      }
     });
   });
 

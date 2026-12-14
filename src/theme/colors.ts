@@ -16,11 +16,39 @@
 // Tipos
 // ---------------------------------------------------------------------------
 
-export type ThemeId = 'warm-dark' | 'warm-light';
+export type ThemeId =
+  | 'warm-dark'
+  | 'warm-light'
+  | 'default'
+  | 'catppuccin-frappe'
+  | 'catppuccin-macchiato'
+  | 'catppuccin-mocha'
+  | 'rose-pine'
+  | 'gruvbox-dark'
+  | 'nvchad-onedark'
+  | 'catppuccin-latte'
+  | 'rose-pine-dawn'
+  | 'ivory'
+  | 'pastel';
 export type ThemePreference = ThemeId | 'system';
 
 export const DEFAULT_THEME_ID: ThemeId = 'warm-dark';
 export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'warm-dark';
+
+export interface ThemePalettePreview {
+  background: string;
+  surface: string;
+  border: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  bold: string;
+  italic: string;
+  code: string;
+  error: string;
+  success: string;
+  warning: string;
+}
 
 export interface ThemeColors {
   // Fundos & Superfícies
@@ -88,8 +116,10 @@ export interface ThemeColors {
 
 export interface ThemeDefinition {
   id: ThemeId;
+  name: string;
   isDark: boolean;
   colors: ThemeColors;
+  palette: ThemePalettePreview;
 }
 
 // ---------------------------------------------------------------------------
@@ -255,15 +285,515 @@ export const lightColors: ThemeColors = {
 };
 
 // ---------------------------------------------------------------------------
+// Helpers de cor para gerar ThemeColors a partir de uma paleta de 12 tokens
+// ---------------------------------------------------------------------------
+
+interface ThemeSpec extends ThemePalettePreview {
+  id: ThemeId;
+  name: string;
+  isDark: boolean;
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function toHexByte(value: number): string {
+  return Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0');
+}
+
+function mixHex(hexA: string, hexB: string, weightB: number): string {
+  const [r1, g1, b1] = parseHexRgb(hexA);
+  const [r2, g2, b2] = parseHexRgb(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  const r = r1 + (r2 - r1) * w;
+  const g = g1 + (g2 - g1) * w;
+  const b = b1 + (b2 - b1) * w;
+  return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
+}
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = parseHexRgb(hex).map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function pickReadableForeground(bgHex: string, optionA: string, optionB: string): string {
+  const best = contrastRatio(bgHex, optionA) >= contrastRatio(bgHex, optionB) ? optionA : optionB;
+  if (contrastRatio(bgHex, best) >= 4.5) return best;
+  const darkTarget = '#101010';
+  const lightTarget = '#fafafa';
+  const target =
+    contrastRatio(bgHex, darkTarget) >= contrastRatio(bgHex, lightTarget)
+      ? darkTarget
+      : lightTarget;
+  return ensureContrast(best, bgHex, 4.5, target);
+}
+
+function ensureContrast(
+  fgHex: string,
+  bgHex: string,
+  minRatio: number,
+  towardHex: string
+): string {
+  if (contrastRatio(fgHex, bgHex) >= minRatio) return fgHex;
+  if (contrastRatio(towardHex, bgHex) < minRatio) {
+    return contrastRatio(towardHex, bgHex) > contrastRatio(fgHex, bgHex) ? towardHex : fgHex;
+  }
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 16; i += 1) {
+    const mid = (lo + hi) / 2;
+    const candidate = mixHex(fgHex, towardHex, mid);
+    if (contrastRatio(candidate, bgHex) >= minRatio) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return mixHex(fgHex, towardHex, hi);
+}
+
+function ensureContrastOnSurfaces(
+  fgHex: string,
+  bgA: string,
+  bgB: string,
+  minRatio: number,
+  towardHex: string
+): string {
+  const passA = ensureContrast(fgHex, bgA, minRatio, towardHex);
+  return ensureContrast(passA, bgB, minRatio, towardHex);
+}
+
+function createThemeFromSpec(spec: ThemeSpec): ThemeDefinition {
+  const {
+    id,
+    name,
+    isDark,
+    background,
+    surface,
+    border,
+    text,
+    textMuted,
+    accent,
+    bold,
+    italic,
+    code,
+    error,
+    success,
+    warning,
+  } = spec;
+
+  const palette: ThemePalettePreview = {
+    background,
+    surface,
+    border,
+    text,
+    textMuted,
+    accent,
+    bold,
+    italic,
+    code,
+    error,
+    success,
+    warning,
+  };
+
+  const surfaceIsLighterThanBg =
+    !isDark && relativeLuminance(surface) > relativeLuminance(background);
+
+  const surfaceContainerHigh = surfaceIsLighterThanBg
+    ? mixHex(background, border, 0.25)
+    : mixHex(surface, border, 0.32);
+
+  const surfaceContainerHighest = surfaceIsLighterThanBg
+    ? mixHex(background, border, 0.5)
+    : mixHex(surface, border, 0.6);
+
+  const refinedTextMuted = ensureContrastOnSurfaces(
+    textMuted,
+    background,
+    surface,
+    4.5,
+    text
+  );
+
+  const refinedOnSurfaceVariant = ensureContrastOnSurfaces(
+    mixHex(text, refinedTextMuted, 0.4),
+    background,
+    surface,
+    5.0,
+    text
+  );
+
+  const primaryContainer = mixHex(background, accent, isDark ? 0.22 : 0.16);
+  const prContainer = mixHex(background, warning, isDark ? 0.22 : 0.18);
+  const techniquePlumContainer = mixHex(background, italic, isDark ? 0.22 : 0.16);
+  const successContainer = mixHex(background, success, isDark ? 0.22 : 0.16);
+  const errorContainer = mixHex(background, error, isDark ? 0.22 : 0.16);
+
+  const colors: ThemeColors = {
+    background,
+    surfaceDim: mixHex(background, isDark ? '#080808' : border, 0.3),
+    surfaceBright: isDark ? mixHex(surface, text, 0.14) : mixHex(surface, '#ffffff', 0.6),
+    surfaceContainerLowest: isDark
+      ? mixHex(background, '#080808', 0.35)
+      : mixHex(surface, '#ffffff', 0.55),
+    surfaceContainerLow: mixHex(background, surface, 0.5),
+    surfaceContainer: surface,
+    surfaceContainerHigh,
+    surfaceContainerHighest,
+
+    onSurface: text,
+    onSurfaceVariant: refinedOnSurfaceVariant,
+    textMuted: refinedTextMuted,
+
+    outline: border,
+    outlineVariant: mixHex(border, surface, 0.55),
+
+    primary: accent,
+    onPrimary: pickReadableForeground(accent, background, text),
+    primaryContainer,
+    onPrimaryContainer: ensureContrast(
+      mixHex(accent, text, 0.55),
+      primaryContainer,
+      4.5,
+      text
+    ),
+    accentPressed: mixHex(accent, isDark ? '#080808' : text, 0.18),
+    primaryText: ensureContrastOnSurfaces(accent, background, surface, 4.5, text),
+
+    pr: warning,
+    onPr: pickReadableForeground(warning, background, text),
+    prContainer,
+    onPrContainer: ensureContrast(
+      mixHex(warning, text, 0.55),
+      prContainer,
+      4.5,
+      text
+    ),
+    prText: ensureContrastOnSurfaces(warning, background, surface, 4.5, text),
+
+    techniquePlum: ensureContrastOnSurfaces(italic, background, surface, 4.5, text),
+    techniquePlumContainer,
+    onTechniquePlumContainer: ensureContrast(
+      mixHex(italic, text, 0.55),
+      techniquePlumContainer,
+      4.5,
+      text
+    ),
+
+    surfaceContainerActive: mixHex(surface, accent, 0.14),
+    surfaceDisabled: mixHex(background, surface, 0.6),
+    onSurfaceDisabled: mixHex(refinedTextMuted, background, 0.35),
+
+    success,
+    onSuccess: pickReadableForeground(success, background, text),
+    successContainer,
+    onSuccessContainer: ensureContrast(
+      mixHex(success, text, 0.55),
+      successContainer,
+      4.5,
+      text
+    ),
+    successText: ensureContrastOnSurfaces(success, background, surface, 4.5, text),
+
+    error: ensureContrastOnSurfaces(error, background, surface, 4.5, text),
+    onError: pickReadableForeground(error, background, text),
+    errorContainer,
+    onErrorContainer: ensureContrast(
+      mixHex(error, text, 0.55),
+      errorContainer,
+      4.5,
+      text
+    ),
+
+    overlay: withAlpha(background, isDark ? 0.72 : 0.45),
+    transparent: 'transparent',
+  };
+
+  return { id, name, isDark, colors, palette };
+}
+
+// ---------------------------------------------------------------------------
 // Registro de temas
 // ---------------------------------------------------------------------------
 
+const CUSTOM_THEMES: ThemeDefinition[] = [
+  // Escuros (dark)
+  createThemeFromSpec({
+    id: 'default',
+    name: 'Default',
+    isDark: true,
+    background: '#141414',
+    surface: '#1c1c1c',
+    border: '#434343',
+    text: '#e6e6e6',
+    textMuted: '#8d8d8d',
+    accent: '#8d8d8d',
+    bold: '#e6e6e6',
+    italic: '#e6e6e6',
+    code: '#e6e6e6',
+    error: '#ef4444',
+    success: '#22c55e',
+    warning: '#f59e0b',
+  }),
+  createThemeFromSpec({
+    id: 'catppuccin-frappe',
+    name: 'Catppuccin Frappé',
+    isDark: true,
+    background: '#303446',
+    surface: '#414559',
+    border: '#51576d',
+    text: '#c6d0f5',
+    textMuted: '#a5adce',
+    accent: '#ca9ee6',
+    bold: '#eebebe',
+    italic: '#f4b8e4',
+    code: '#ef9f76',
+    error: '#e78284',
+    success: '#a6d189',
+    warning: '#e5c890',
+  }),
+  createThemeFromSpec({
+    id: 'catppuccin-macchiato',
+    name: 'Catppuccin Macchiato',
+    isDark: true,
+    background: '#24273a',
+    surface: '#363a4f',
+    border: '#494d64',
+    text: '#cad3f5',
+    textMuted: '#a5adcb',
+    accent: '#c6a0f6',
+    bold: '#b7bdf8',
+    italic: '#f5bde6',
+    code: '#f5a97f',
+    error: '#ed8796',
+    success: '#a6da95',
+    warning: '#eed49f',
+  }),
+  createThemeFromSpec({
+    id: 'catppuccin-mocha',
+    name: 'Catppuccin Mocha',
+    isDark: true,
+    background: '#1e1e2e',
+    surface: '#313244',
+    border: '#45475a',
+    text: '#cdd6f4',
+    textMuted: '#a6adc8',
+    accent: '#cba6f7',
+    bold: '#b4befe',
+    italic: '#f5c2e7',
+    code: '#fab387',
+    error: '#f38ba8',
+    success: '#a6e3a1',
+    warning: '#f9e2af',
+  }),
+  createThemeFromSpec({
+    id: 'rose-pine',
+    name: 'Rosé Pine',
+    isDark: true,
+    background: '#191724',
+    surface: '#1f1d2e',
+    border: '#403d52',
+    text: '#e0def4',
+    textMuted: '#908caa',
+    accent: '#c4a7e7',
+    bold: '#c4a7e7',
+    italic: '#ebbcba',
+    code: '#f6c177',
+    error: '#eb6f92',
+    success: '#9ccfd8',
+    warning: '#f6c177',
+  }),
+  createThemeFromSpec({
+    id: 'gruvbox-dark',
+    name: 'Gruvbox Dark',
+    isDark: true,
+    background: '#282828',
+    surface: '#32302f',
+    border: '#504945',
+    text: '#ebdbb2',
+    textMuted: '#a89984',
+    accent: '#fe8019',
+    bold: '#83a598',
+    italic: '#d3869b',
+    code: '#8ec07c',
+    error: '#fb4934',
+    success: '#b8bb26',
+    warning: '#fabd2f',
+  }),
+  createThemeFromSpec({
+    id: 'nvchad-onedark',
+    name: 'NvChad Onedark',
+    isDark: true,
+    background: '#1e222a',
+    surface: '#282c34',
+    border: '#42464e',
+    text: '#abb2bf',
+    textMuted: '#565c64',
+    accent: '#61afef',
+    bold: '#c882e7',
+    italic: '#a3b8ef',
+    code: '#e7c787',
+    error: '#e06c75',
+    success: '#98c379',
+    warning: '#e7c787',
+  }),
+  // Claros (light)
+  createThemeFromSpec({
+    id: 'catppuccin-latte',
+    name: 'Catppuccin Latte',
+    isDark: false,
+    background: '#eff1f5',
+    surface: '#e6e9ef',
+    border: '#ccd0da',
+    text: '#4c4f69',
+    textMuted: '#6c6f85',
+    accent: '#8839ef',
+    bold: '#7287fd',
+    italic: '#ea76cb',
+    code: '#fe640b',
+    error: '#d20f39',
+    success: '#40a02b',
+    warning: '#df8e1d',
+  }),
+  createThemeFromSpec({
+    id: 'rose-pine-dawn',
+    name: 'Rosé Pine Dawn',
+    isDark: false,
+    background: '#faf4ed',
+    surface: '#fffaf3',
+    border: '#dfdad9',
+    text: '#575279',
+    textMuted: '#797593',
+    accent: '#907aa9',
+    bold: '#907aa9',
+    italic: '#d7827e',
+    code: '#ea9d34',
+    error: '#b4637a',
+    success: '#56949f',
+    warning: '#ea9d34',
+  }),
+  createThemeFromSpec({
+    id: 'ivory',
+    name: 'Ivory',
+    isDark: false,
+    background: '#faf9f5',
+    surface: '#f0eee6',
+    border: '#e0ddd2',
+    text: '#3d3d3a',
+    textMuted: '#83827d',
+    accent: '#d97757',
+    bold: '#3266c9',
+    italic: '#3f8f6b',
+    code: '#c4613f',
+    error: '#c43d3d',
+    success: '#3f8f6b',
+    warning: '#b8822a',
+  }),
+  createThemeFromSpec({
+    id: 'pastel',
+    name: 'Pastel',
+    isDark: false,
+    background: '#f2f0e8',
+    surface: '#e8e6dc',
+    border: '#d6d3c6',
+    text: '#4a4842',
+    textMuted: '#8f8b80',
+    accent: '#4f8a46',
+    bold: '#4f8a46',
+    italic: '#8a5cb5',
+    code: '#b8623b',
+    error: '#c0533f',
+    success: '#4f8a46',
+    warning: '#b8862c',
+  }),
+];
+
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
-  'warm-dark': { id: 'warm-dark', isDark: true, colors: darkColors },
-  'warm-light': { id: 'warm-light', isDark: false, colors: lightColors },
+  'warm-dark': {
+    id: 'warm-dark',
+    name: 'Volt Escuro',
+    isDark: true,
+    colors: darkColors,
+    palette: {
+      background: darkColors.background,
+      surface: darkColors.surfaceContainer,
+      border: darkColors.outline,
+      text: darkColors.onSurface,
+      textMuted: darkColors.textMuted,
+      accent: darkColors.primary,
+      bold: darkColors.primaryText,
+      italic: darkColors.techniquePlum,
+      code: darkColors.pr,
+      error: darkColors.error,
+      success: darkColors.success,
+      warning: darkColors.pr,
+    },
+  },
+  'warm-light': {
+    id: 'warm-light',
+    name: 'Volt Claro',
+    isDark: false,
+    colors: lightColors,
+    palette: {
+      background: lightColors.background,
+      surface: lightColors.surfaceContainer,
+      border: lightColors.outline,
+      text: lightColors.onSurface,
+      textMuted: lightColors.textMuted,
+      accent: lightColors.primary,
+      bold: lightColors.primaryText,
+      italic: lightColors.techniquePlum,
+      code: lightColors.pr,
+      error: lightColors.error,
+      success: lightColors.success,
+      warning: lightColors.pr,
+    },
+  },
+  ...(Object.fromEntries(CUSTOM_THEMES.map((t) => [t.id, t])) as Record<
+    Exclude<ThemeId, 'warm-dark' | 'warm-light'>,
+    ThemeDefinition
+  >),
 };
 
-const THEME_PREFERENCES: readonly ThemePreference[] = ['warm-dark', 'warm-light', 'system'];
+export const DARK_THEMES: ThemeDefinition[] = [
+  THEMES['default'],
+  THEMES['catppuccin-frappe'],
+  THEMES['catppuccin-macchiato'],
+  THEMES['catppuccin-mocha'],
+  THEMES['rose-pine'],
+  THEMES['gruvbox-dark'],
+  THEMES['nvchad-onedark'],
+  THEMES['warm-dark'],
+];
+
+export const LIGHT_THEMES: ThemeDefinition[] = [
+  THEMES['catppuccin-latte'],
+  THEMES['rose-pine-dawn'],
+  THEMES['ivory'],
+  THEMES['pastel'],
+  THEMES['warm-light'],
+];
+
+const THEME_PREFERENCES: readonly ThemePreference[] = [
+  ...(Object.keys(THEMES) as ThemeId[]),
+  'system',
+];
 
 export function isThemePreference(value: unknown): value is ThemePreference {
   return typeof value === 'string' && (THEME_PREFERENCES as readonly string[]).includes(value);

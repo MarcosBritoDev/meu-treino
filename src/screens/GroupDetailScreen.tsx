@@ -1161,6 +1161,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   workoutItemContent: {
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    overflow: 'hidden',
     paddingRight: spacing.sm,
     justifyContent: 'center',
   },
@@ -1173,6 +1176,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     gap: 6,
   },
   workoutName: {
+    flexShrink: 1,
     color: colors.onSurface,
     fontWeight: '700',
     fontSize: 16,
@@ -1211,6 +1215,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: '700',
   },
   workoutStatsText: {
+    flexShrink: 1,
     color: colors.onSurfaceVariant,
     fontSize: 13,
     lineHeight: 18,

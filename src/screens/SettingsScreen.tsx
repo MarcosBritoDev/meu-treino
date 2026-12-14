@@ -21,6 +21,8 @@ import {
   Button,
   BottomSheet,
   TextField,
+  ThemePickerSheet,
+  ThemePaletteDots,
   triggerHaptic,
 } from '../ui';
 import { useSettingsStore, WorkoutLogMode } from '../store/useSettingsStore';
@@ -35,13 +37,14 @@ import {
   Sparkles,
   Info,
   User,
+  Palette,
 } from 'lucide-react-native';
 
 const APP_VERSION = '1.0.0';
 const APP_BUILD = '1';
 
 export const SettingsScreen: React.FC = () => {
-  const { colors } = useTheme();
+  const { colors, theme } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {
@@ -70,6 +73,7 @@ export const SettingsScreen: React.FC = () => {
   const backupStatus = formatLastBackupStatus(lastBackupAt);
 
   const [nameInput, setNameInput] = useState(userName || '');
+  const [themeSheetOpen, setThemeSheetOpen] = useState(false);
   const [notesSheetOpen, setNotesSheetOpen] = useState(false);
   const [licensesSheetOpen, setLicensesSheetOpen] = useState(false);
 
@@ -198,26 +202,38 @@ export const SettingsScreen: React.FC = () => {
           </Text>
 
           <Card variant="surface" style={styles.groupedCard}>
-            <View style={styles.settingRowStacked}>
-              <View style={styles.stackedInfo}>
-                <Text variant="bodyLarge" style={styles.rowTitle}>
-                  Tema
-                </Text>
-                <Text variant="bodySmall" color="secondary">
-                  Sistema acompanha o modo claro/escuro do aparelho.
-                </Text>
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setThemeSheetOpen(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Tema atual: ${themeMode === 'system' ? `Sistema (${theme.name})` : theme.name}. Toque para escolher tema.`}
+              style={({ pressed }) => [
+                styles.linkRow,
+                pressed && styles.linkRowPressed,
+              ]}
+            >
+              <View style={styles.linkLeft}>
+                <View style={styles.linkIconCircle}>
+                  <Palette size={20} color={colors.primaryText} />
+                </View>
+                <View style={[styles.linkTexts, { gap: 6 }]}>
+                  <View style={{ gap: 2 }}>
+                    <Text variant="bodyLarge" style={styles.rowTitle}>
+                      Tema
+                    </Text>
+                    <Text variant="bodySmall" color="secondary">
+                      {themeMode === 'system'
+                        ? `Sistema (${theme.name})`
+                        : `${theme.name} • ${theme.isDark ? 'Escuro' : 'Claro'}`}
+                    </Text>
+                  </View>
+                  <ThemePaletteDots palette={theme.palette} size={12} />
+                </View>
               </View>
-
-              <SegmentedControl<ThemePreference>
-                options={[
-                  { label: 'Escuro', value: 'warm-dark', accessibilityLabel: 'Tema escuro' },
-                  { label: 'Claro', value: 'warm-light', accessibilityLabel: 'Tema claro' },
-                  { label: 'Sistema', value: 'system', accessibilityLabel: 'Seguir tema do sistema' },
-                ]}
-                value={themeMode}
-                onChange={handleThemeModeChange}
-              />
-            </View>
+              <ChevronRight size={20} color={colors.textMuted} />
+            </Pressable>
           </Card>
         </View>
 
@@ -594,6 +610,14 @@ export const SettingsScreen: React.FC = () => {
           </View>
         )}
       </ScrollView>
+
+      {/* Sheet: Seletor de Tema */}
+      <ThemePickerSheet
+        visible={themeSheetOpen}
+        value={themeMode}
+        onSelect={handleThemeModeChange}
+        onClose={() => setThemeSheetOpen(false)}
+      />
 
       {/* Sheet: Notas de Atualização */}
       <BottomSheet

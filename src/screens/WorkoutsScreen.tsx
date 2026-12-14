@@ -601,20 +601,16 @@ export const WorkoutsScreen: React.FC = () => {
           accessibilityRole="button"
           accessibilityLabel={`${a11yNamePart}${a11yMusclesPart}, ${formattedExercises}, ${formattedSets}`}
         >
-          {/* Linha 1: Nome do treino + músculos-alvo */}
+          {/* Linha 1: Nome do treino + músculos-alvo (inline para quebrar linha sem invadir o botão Iniciar) */}
           {(trimmedName || trimmedMuscles) && (
-            <View style={styles.workoutNameRow}>
-              {Boolean(trimmedName) && (
-                <Text variant="bodyLarge" style={styles.workoutName}>
-                  {trimmedName}
-                </Text>
-              )}
+            <Text variant="bodyLarge" style={styles.workoutName}>
+              {trimmedName}
               {Boolean(trimmedMuscles) && (
                 <Text variant="bodySmall" color="secondary" style={styles.workoutMuscles}>
-                  {trimmedName ? `• ${trimmedMuscles}` : trimmedMuscles}
+                  {trimmedName ? ` • ${trimmedMuscles}` : trimmedMuscles}
                 </Text>
               )}
-            </View>
+            </Text>
           )}
 
           {/* Linha 2: Resumo métrico tabular + indicador de Próximo se aplicável */}
@@ -1518,29 +1514,21 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   workoutItemContent: {
     flex: 1,
+    flexShrink: 1,
     minWidth: 0,
+    overflow: 'hidden',
     justifyContent: 'center',
   },
   workoutItemContentPressed: {
     opacity: 0.75,
   },
-  workoutNameRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    columnGap: 6,
-    rowGap: 2,
-    minWidth: 0,
-  },
   workoutName: {
-    maxWidth: '100%',
     color: colors.onSurface,
     fontWeight: '700',
     fontSize: 16,
     lineHeight: 22,
   },
   workoutMuscles: {
-    maxWidth: '100%',
     fontSize: 13,
     lineHeight: 18,
   },
@@ -1566,7 +1554,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: '700',
   },
   workoutStatsText: {
-    maxWidth: '100%',
+    flexShrink: 1,
     color: colors.onSurfaceVariant,
     fontSize: 13,
     lineHeight: 18,

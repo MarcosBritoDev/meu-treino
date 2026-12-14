@@ -1855,6 +1855,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   bentoCard: {
     flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
     backgroundColor: colors.surfaceContainer,
     borderRadius: radii.card,
     borderWidth: 1,
@@ -1868,14 +1870,14 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     minHeight: 116,
   },
   recordHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 4,
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 2,
+    minWidth: 0,
   },
   dumbbellPill: {
     fontSize: 10,
+    lineHeight: 14,
     color: colors.onSurfaceVariant,
   },
   recordValueRow: {
@@ -1883,6 +1885,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'baseline',
     gap: 4,
     marginTop: 6,
+    minWidth: 0,
   },
   recordNumber: {
     fontFamily: fontFamilies.outfitBold,
