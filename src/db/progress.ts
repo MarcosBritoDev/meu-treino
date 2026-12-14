@@ -39,6 +39,15 @@ import {
   MuscleDistributionItem,
   type OneRMFormula,
 } from '../domain/progressMath';
+import {
+  computeE1rmTrends30d,
+  computeStagnantExercises,
+  computeWeeklyMuscleSets,
+  type AnalyticsSessionInput,
+  type E1rmTrend30dItem,
+  type StagnantExerciseItem,
+  type WeeklyMuscleSetsItem,
+} from '../domain/aiExportAnalytics';
 
 export type WeightUnit = 'kg' | 'lb';
 export type QuickPeriod = '7d' | '30d' | '90d' | 'tudo';
@@ -998,6 +1007,9 @@ export interface AiWorkoutExportData {
   prs: AiExportPrItem[];
   muscleVolume: AiExportMuscleVolumeRow[];
   exerciseProgression: AiExportExerciseProgressionRow[];
+  e1rmTrends30d?: E1rmTrend30dItem[];
+  weeklyMuscleSets?: WeeklyMuscleSetsItem[];
+  stagnantExercises?: StagnantExerciseItem[];
   sessions: AiExportSessionItem[];
 }
 
@@ -1292,9 +1304,15 @@ export function getAiWorkoutExportData(
     }
   }
 
+  const contextRawSessions = filteredBySplit.filter((s) => {
+    const time = s.endedAt || s.startedAt;
+    return time > 0 && time <= now;
+  });
+
   const relevantIds = new Set<string>([
     ...currentRawSessions.map((s) => s.id),
     ...previousRawSessions.map((s) => s.id),
+    ...contextRawSessions.map((s) => s.id),
   ]);
 
   const detailRows =
@@ -1596,6 +1614,27 @@ export function getAiWorkoutExportData(
     })
     .sort((a, b) => b.sessionCount - a.sessionCount || a.name.localeCompare(b.name, 'pt-BR'));
 
+  const analyticsSessions: AnalyticsSessionInput[] = contextRawSessions.map((s) => {
+    const exMap = sessionExerciseMap.get(s.id);
+    return {
+      id: s.id,
+      timestamp: s.endedAt || s.startedAt,
+      exercises: exMap ? Array.from(exMap.values()) : [],
+    };
+  });
+
+  const e1rmTrends30d = computeE1rmTrends30d(analyticsSessions, {
+    referenceTs: now,
+    oneRmFormula,
+    maxReps,
+  });
+  const weeklyMuscleSets = computeWeeklyMuscleSets(analyticsSessions, now);
+  const stagnantExercises = computeStagnantExercises(analyticsSessions, {
+    oneRmFormula,
+    maxReps,
+    minStagnantSessions: 3,
+  });
+
   return {
     unit,
     oneRmFormula,
@@ -1617,6 +1656,9 @@ export function getAiWorkoutExportData(
     prs: prs.sort((a, b) => b.date - a.date),
     muscleVolume,
     exerciseProgression,
+    e1rmTrends30d,
+    weeklyMuscleSets,
+    stagnantExercises,
     sessions,
   };
 }

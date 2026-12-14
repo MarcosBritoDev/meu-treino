@@ -7,6 +7,7 @@ import type {
   AiWorkoutExportData,
   WeightUnit,
 } from '../db/progress';
+import type { E1rmTrend30dItem } from '../domain/aiExportAnalytics';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import { isMicroPauseTechnique } from '../domain/techniqueMath';
 
@@ -14,6 +15,7 @@ export interface AiWorkoutExportOptions {
   includeAiPrompt: boolean;
   includeProgressionTable: boolean;
   includeSessionLogs: boolean;
+  includeTrendsAndFatigue?: boolean;
 }
 
 const ptBrIntFormatter = new Intl.NumberFormat('pt-BR', {
@@ -173,6 +175,25 @@ function escapeMarkdownCell(text: string): string {
   return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
 
+function formatSignedDeltaWeight(deltaKg: number, unit: WeightUnit): string {
+  const sign = deltaKg > 0 ? '+' : '';
+  return `${sign}${formatarPeso(deltaKg, unit)}`;
+}
+
+function formatE1rmTrendLabel(row: E1rmTrend30dItem, unit: WeightUnit): string {
+  if (row.direction === 'single' || row.deltaKg === null) {
+    return '1 sessão nos últimos 30d';
+  }
+  const deltaWeight = formatSignedDeltaWeight(row.deltaKg, unit);
+  const pctStr =
+    row.deltaPercent !== null
+      ? ` (${row.deltaPercent > 0 ? '+' : ''}${formatDecimalPtBr(row.deltaPercent)}%)`
+      : '';
+  if (row.direction === 'up') return `Alta: ${deltaWeight}${pctStr}`;
+  if (row.direction === 'down') return `Queda: ${deltaWeight}${pctStr}`;
+  return `Estável: ${deltaWeight}${pctStr}`;
+}
+
 /**
  * Gera o documento Markdown completo formatado em pt-BR para análise por IA.
  */
@@ -189,11 +210,11 @@ export function generateAiWorkoutMarkdown(
       [
         '## Prompt para Análise (Personal Trainer IA)',
         '',
-        'Atue como um personal trainer e especialista em fisiologia do exercício e periodização. Analise o relatório de treinos abaixo e forneça uma avaliação prática e objetiva em português:',
-        '1. **Volume semanal por grupo muscular**: avalie se a distribuição de séries válidas está equilibrada para hipertrofia/força e aponte músculos sub ou sobre-treinados.',
-        '2. **Progressão de carga e e1RM**: identifique exercícios evoluindo bem, estagnados ou em queda, e sugira ajustes de carga, faixa de repetições ou seleção de exercícios.',
-        '3. **Consistência, recuperação e fadiga**: analise frequência semanal, duração média das sessões, uso de técnicas avançadas e densidade.',
-        '4. **Plano de ação**: liste de 3 a 5 recomendações práticas imediatas para o próximo microciclo.',
+        'Atue como um personal trainer e especialista em fisiologia do exercício e periodização. Analise o relatório de treinos abaixo (incluindo tendências de e1RM, volume semanal e exercícios estagnados) e forneça uma avaliação prática e objetiva em português:',
+        '1. **Volume semanal por grupo muscular**: compare as séries válidas na semana (últimos 7 dias) com a média do período; aponte músculos sub-treinados (< 10 séries/sem) ou com possível excesso de fadiga (> 20 séries/sem) e sugira ajustes concretos de volume.',
+        '2. **Tendência de e1RM (30 dias) e progressão**: identifique exercícios em alta, estáveis ou em queda nos últimos 30 dias e avalie se a resposta de força está adequada.',
+        '3. **Exercícios estagnados e troca de estímulo**: para cada exercício estagnado (3+ sessões seguidas sem progressão de carga ou repetições), recomende uma ação concreta (troca de variação, ajuste na faixa de repetições, redução de volume/RPE ou deload pontual).',
+        '4. **Consistência, recuperação e plano de ação**: analise frequência semanal, duração média das sessões, uso de técnicas avançadas e liste de 3 a 5 recomendações práticas imediatas para o próximo microciclo.',
       ].join('\n')
     );
   }
@@ -264,6 +285,91 @@ export function generateAiWorkoutMarkdown(
     }
   }
   sections.push(muscleLines.join('\n'));
+
+  // c2) Contexto de Fadiga e Tendências (e1RM 30d, séries na semana, estagnados)
+  const shouldIncludeTrends = options.includeTrendsAndFatigue !== false;
+  const hasTrendsContext =
+    data.e1rmTrends30d !== undefined ||
+    data.weeklyMuscleSets !== undefined ||
+    data.stagnantExercises !== undefined;
+
+  if (shouldIncludeTrends && hasTrendsContext) {
+    const formulaLabel = data.oneRmFormula === 'brzycki' ? 'Brzycki' : 'Epley';
+    const contextLines: string[] = ['## Contexto de Fadiga e Tendências', ''];
+
+    // 1. Tendência de e1RM dos últimos 30 dias por exercício principal
+    contextLines.push(`### Tendência de e1RM — Últimos 30 dias (${formulaLabel})`);
+    if (!data.e1rmTrends30d || data.e1rmTrends30d.length === 0) {
+      contextLines.push('_Sem dados suficientes de e1RM nos últimos 30 dias._');
+    } else {
+      contextLines.push(
+        '| Exercício | Músculo | Sessões (30d) | e1RM inicial | e1RM atual | Tendência |'
+      );
+      contextLines.push('| --- | --- | ---: | ---: | ---: | --- |');
+      for (const row of data.e1rmTrends30d) {
+        contextLines.push(
+          `| ${escapeMarkdownCell(row.name)} | ${escapeMarkdownCell(
+            row.muscleGroup
+          )} | ${formatIntPtBr(row.sessionCount)} | ${formatarPeso(
+            row.startE1rmKg,
+            unit
+          )} | ${formatarPeso(row.endE1rmKg, unit)} | ${formatE1rmTrendLabel(row, unit)} |`
+        );
+      }
+    }
+    contextLines.push('');
+
+    // 2. Contagem de séries válidas por grupo muscular na semana (últimos 7 dias)
+    contextLines.push('### Séries Válidas na Semana (Últimos 7 dias)');
+    if (!data.weeklyMuscleSets || data.weeklyMuscleSets.length === 0) {
+      contextLines.push('_Nenhuma série válida registrada nos últimos 7 dias._');
+    } else {
+      contextLines.push(
+        `| Músculo | Séries válidas (7d) | Sessões (7d) | Volume 7d (${unit}) |`
+      );
+      contextLines.push('| --- | ---: | ---: | ---: |');
+      for (const row of data.weeklyMuscleSets) {
+        contextLines.push(
+          `| ${escapeMarkdownCell(row.muscleGroup)} | ${formatIntPtBr(
+            row.validSets
+          )} | ${formatIntPtBr(row.sessionCount)} | ${formatVolumeNumberPtBr(
+            row.volumeKg,
+            unit
+          )} |`
+        );
+      }
+    }
+    contextLines.push('');
+
+    // 3. Exercícios estagnados (3+ sessões seguidas sem progressão)
+    contextLines.push('### Exercícios Estagnados (3+ sessões seguidas sem progressão)');
+    if (!data.stagnantExercises || data.stagnantExercises.length === 0) {
+      contextLines.push(
+        '_Nenhum exercício estagnado (3+ sessões seguidas sem progressão de carga ou repetições)._'
+      );
+    } else {
+      for (const ex of data.stagnantExercises) {
+        const bestStr = formatBestSetCompact(
+          ex.lastBestSet.weightKg,
+          ex.lastBestSet.reps,
+          unit
+        );
+        const e1rmStr =
+          ex.lastBestSet.e1rmKg > 0
+            ? ` · e1RM ${formatarPeso(ex.lastBestSet.e1rmKg, unit)}`
+            : '';
+        contextLines.push(
+          `- **${ex.name}** (${ex.muscleGroup}): **${formatIntPtBr(
+            ex.consecutiveSessions
+          )} sessões seguidas** sem progressão — última melhor série: ${bestStr}${e1rmStr} (em ${formatDatePtBr(
+            ex.lastSessionDate
+          )})`
+        );
+      }
+    }
+
+    sections.push(contextLines.join('\n').trimEnd());
+  }
 
   // d) Tabela Markdown de Progressão por Exercício
   if (options.includeProgressionTable) {

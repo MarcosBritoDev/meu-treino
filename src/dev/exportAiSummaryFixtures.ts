@@ -159,6 +159,49 @@ function buildBaseExportData(params: {
     prs,
     muscleVolume,
     exerciseProgression,
+    e1rmTrends30d:
+      sessionCount > 0
+        ? [
+            {
+              exerciseId: 'fx-ex-1',
+              name: 'Supino Reto com Barra',
+              muscleGroup: 'Peito',
+              equipment: 'Barra',
+              sessionCount: Math.min(sessionCount, 6),
+              startE1rmKg: 101.3,
+              endE1rmKg: 108,
+              peakE1rmKg: 108,
+              deltaKg: 6.7,
+              deltaPercent: 6.6,
+              direction: 'up',
+            },
+          ]
+        : [],
+    weeklyMuscleSets:
+      sessionCount > 0
+        ? [
+            {
+              muscleGroup: 'Peito',
+              validSets: 12,
+              sessionCount: 2,
+              volumeKg: 5400,
+            },
+          ]
+        : [],
+    stagnantExercises:
+      sessionCount >= 3
+        ? [
+            {
+              exerciseId: 'fx-ex-2',
+              name: 'Elevação Lateral com Halteres',
+              muscleGroup: 'Ombros',
+              equipment: 'Halteres',
+              consecutiveSessions: 3,
+              lastBestSet: { weightKg: 12, reps: 12, e1rmKg: 16.8 },
+              lastSessionDate: NOW - 2 * MS_DAY,
+            },
+          ]
+        : [],
     sessions:
       sessionCount > 0 ? buildSampleSessions(sessionCount, workoutName, notesOverride) : [],
   };

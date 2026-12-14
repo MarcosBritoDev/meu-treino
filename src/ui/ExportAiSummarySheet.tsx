@@ -177,6 +177,7 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
   const [pickerMode, setPickerMode] = useState<PickerMode>(null);
 
   const [includeAiPrompt, setIncludeAiPrompt] = useState(true);
+  const [includeTrendsAndFatigue, setIncludeTrendsAndFatigue] = useState(true);
   const [includeProgressionTable, setIncludeProgressionTable] = useState(true);
   const [includeSessionLogs, setIncludeSessionLogs] = useState(true);
   const [copiedFeedback, setCopiedFeedback] = useState(false);
@@ -290,10 +291,17 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
     if (!exportData) return '';
     return generateAiWorkoutMarkdown(exportData, {
       includeAiPrompt,
+      includeTrendsAndFatigue,
       includeProgressionTable,
       includeSessionLogs,
     });
-  }, [exportData, includeAiPrompt, includeProgressionTable, includeSessionLogs]);
+  }, [
+    exportData,
+    includeAiPrompt,
+    includeTrendsAndFatigue,
+    includeProgressionTable,
+    includeSessionLogs,
+  ]);
 
   const sessionCount = exportData?.sessionCount ?? 0;
   const hasSessions = sessionCount > 0;
@@ -589,6 +597,15 @@ export const ExportAiSummarySheet: React.FC<ExportAiSummarySheetProps> = ({
                   description="Instruções de personal trainer no topo"
                   value={includeAiPrompt}
                   onToggle={setIncludeAiPrompt}
+                  colors={colors}
+                  styles={styles}
+                />
+                <View style={styles.divider} />
+                <ToggleOptionRow
+                  title="Incluir tendências e fadiga"
+                  description="e1RM (30d), séries na semana e exercícios estagnados"
+                  value={includeTrendsAndFatigue}
+                  onToggle={setIncludeTrendsAndFatigue}
                   colors={colors}
                   styles={styles}
                 />

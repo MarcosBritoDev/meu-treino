@@ -221,6 +221,69 @@ describe('aiWorkoutExport', () => {
     expect(md).not.toContain('## Log Detalhado de Sessões');
   });
 
+  it('inclui seção de Contexto de Fadiga e Tendências quando dados estão presentes e respeita flag opcional', () => {
+    const end = new Date(2026, 10, 30, 10, 0).getTime();
+    const data = buildSampleExportData({
+      e1rmTrends30d: [
+        {
+          exerciseId: 'ex-1',
+          name: 'Supino reto',
+          muscleGroup: 'Peito',
+          equipment: 'Barra',
+          sessionCount: 4,
+          startE1rmKg: 101.3,
+          endE1rmKg: 114,
+          peakE1rmKg: 114,
+          deltaKg: 12.7,
+          deltaPercent: 12.5,
+          direction: 'up',
+        },
+      ],
+      weeklyMuscleSets: [
+        {
+          muscleGroup: 'Peito',
+          validSets: 12,
+          sessionCount: 2,
+          volumeKg: 4800,
+        },
+      ],
+      stagnantExercises: [
+        {
+          exerciseId: 'ex-3',
+          name: 'Elevação lateral',
+          muscleGroup: 'Ombros',
+          equipment: 'Halteres',
+          consecutiveSessions: 3,
+          lastBestSet: { weightKg: 12, reps: 12, e1rmKg: 16.8 },
+          lastSessionDate: end,
+        },
+      ],
+    });
+
+    const mdWithTrends = generateAiWorkoutMarkdown(data, {
+      includeAiPrompt: true,
+      includeTrendsAndFatigue: true,
+      includeProgressionTable: true,
+      includeSessionLogs: false,
+    });
+
+    expect(mdWithTrends).toContain('## Contexto de Fadiga e Tendências');
+    expect(mdWithTrends).toContain('### Tendência de e1RM — Últimos 30 dias (Epley)');
+    expect(mdWithTrends).toContain('| Supino reto | Peito | 4 | 101,3 kg | 114 kg | Alta: +12,7 kg (+12,5%) |');
+    expect(mdWithTrends).toContain('### Séries Válidas na Semana (Últimos 7 dias)');
+    expect(mdWithTrends).toContain('| Peito | 12 | 2 | 4.800 |');
+    expect(mdWithTrends).toContain('### Exercícios Estagnados (3+ sessões seguidas sem progressão)');
+    expect(mdWithTrends).toContain('**Elevação lateral** (Ombros): **3 sessões seguidas** sem progressão');
+
+    const mdWithoutTrends = generateAiWorkoutMarkdown(data, {
+      includeAiPrompt: false,
+      includeTrendsAndFatigue: false,
+      includeProgressionTable: false,
+      includeSessionLogs: false,
+    });
+    expect(mdWithoutTrends).not.toContain('## Contexto de Fadiga e Tendências');
+  });
+
   it('formata o resumo de preview corretamente', () => {
     expect(formatExportPreviewSummary(12, 4200)).toBe('12 sessões · ~4,2 mil caracteres');
     expect(formatExportPreviewSummary(1, 850)).toBe('1 sessão · 850 caracteres');
