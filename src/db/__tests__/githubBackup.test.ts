@@ -70,7 +70,7 @@ function makePayload(overrides?: Partial<VoltBackupPayload['data']>): VoltBackup
       workouts: [{ id: 'wk-1', name: 'Treino A' }],
       workout_exercises: [],
       workout_exercise_sets: [],
-      sessions: [{ id: 'ses-1', started_at: 1_700_000_000_000 }],
+      sessions: [{ id: 'ses-1', started_at: 1_700_000_000_000, status: 'completed' }],
       session_exercises: [],
       sets: [],
       ...overrides,
