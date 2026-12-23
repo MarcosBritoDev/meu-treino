@@ -68,6 +68,7 @@ export type RootStackParamList = {
   };
   WorkoutSummary: { sessionId: string };
   ImportWorkout: undefined;
+  CardioTracker: { workoutSessionId?: string } | undefined;
 };
 
 declare global {

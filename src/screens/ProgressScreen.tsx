@@ -31,6 +31,7 @@ import {
   AllExercisesSheet,
   StrengthProgressionRow,
   WorkoutProgressTab,
+  CardioProgressTab,
   ConsistencyCalendarCard,
   WeeklyGoalSheet,
   Toast,
@@ -38,6 +39,8 @@ import {
   triggerHaptic,
 } from '../ui';
 import { startWorkoutSession } from '../db/workouts';
+import { deleteCardioLog, getRecentCardioLogs } from '../db/cardio';
+import type { CardioLog } from '../db/schema';
 import {
   TrendingUp,
   Clock,
@@ -79,7 +82,7 @@ import type { DevFixtureMode } from '../dev/activeSessionFixtures';
 import { getProgressFixture } from '../dev/progressFixtures';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
-type TabView = 'resumo' | 'treinos' | 'historico' | 'recordes';
+type TabView = 'resumo' | 'treinos' | 'historico' | 'recordes' | 'cardio';
 type HistoryListItem =
   | { type: 'header'; id: string; title: string }
   | { type: 'session'; id: string; session: SessionHistoryItem };
@@ -211,6 +214,7 @@ export const ProgressScreen: React.FC = () => {
     type: ToastType;
   }>({ visible: false, message: '', type: 'success' });
   const [data, setData] = useState<ProgressScreenData | null>(null);
+  const [cardioLogs, setCardioLogs] = useState<CardioLog[]>([]);
   const [showAllMuscles, setShowAllMuscles] = useState(false);
   const [selectedMuscleFilter, setSelectedMuscleFilter] = useState<string | null>(null);
   const [isAllExercisesSheetOpen, setIsAllExercisesSheetOpen] = useState(false);
@@ -241,6 +245,11 @@ export const ProgressScreen: React.FC = () => {
                 exerciseId: activeExerciseId,
               });
         setData(result);
+        try {
+          setCardioLogs(getRecentCardioLogs(200));
+        } catch {
+          setCardioLogs([]);
+        }
       } catch (error) {
         console.error('Erro ao carregar dados de progresso:', error);
         setHasError(true);
@@ -251,6 +260,26 @@ export const ProgressScreen: React.FC = () => {
     },
     [period, devFixtureMode, selectedGroupId, selectedWorkoutId, selectedExerciseId]
   );
+
+  const handleDeleteCardioLog = useCallback((id: string) => {
+    try {
+      if (deleteCardioLog(id)) {
+        triggerHaptic('light');
+        setCardioLogs((prev) => prev.filter((item) => item.id !== id));
+        setToastState({
+          visible: true,
+          message: 'Registro de cardio removido',
+          type: 'success',
+        });
+      }
+    } catch {
+      setToastState({
+        visible: true,
+        message: 'Erro ao remover registro de cardio',
+        type: 'error',
+      });
+    }
+  }, []);
 
   // Navegação contextual vinda de GroupDetailScreen (abre aba "Treinos" com filtro aplicado)
   const routeGroupId = route.params?.groupId;
@@ -395,6 +424,7 @@ export const ProgressScreen: React.FC = () => {
     { label: 'Treinos', value: 'treinos' },
     { label: 'Histórico', value: 'historico' },
     { label: 'Recordes', value: 'recordes' },
+    { label: 'Cardio', value: 'cardio' },
   ];
 
   const unit: WeightUnit = data?.unit || 'kg';
@@ -862,7 +892,9 @@ export const ProgressScreen: React.FC = () => {
     );
   }
 
-  const hasAnySession = Boolean(data && data.sessions.length > 0);
+  const hasAnySession = Boolean(
+    data && (data.sessions.length > 0 || cardioLogs.length > 0)
+  );
 
   const refreshControlElement = (
     <RefreshControl
@@ -1604,6 +1636,28 @@ export const ProgressScreen: React.FC = () => {
                 showsVerticalScrollIndicator={false}
               />
             </View>
+          )}
+
+          {/* ========================================================
+              ABA 5: CARDIO (Atividade semanal + Consistência + Histórico)
+             ======================================================== */}
+          {selectedTab === 'cardio' && data && (
+            <CardioProgressTab
+              logs={cardioLogs}
+              unit={unit}
+              frequencyGoal={data.frequencyGoal}
+              weeklyStreak={data.weeklyStreak}
+              period={period}
+              periodLabel={periodLabel}
+              customRangeLabel={customRangeLabel}
+              onQuickPeriodChange={handleQuickPeriodChange}
+              onOpenDateRangeSheet={() => setIsDateRangeSheetOpen(true)}
+              onPressGoal={() => setIsWeeklyGoalSheetOpen(true)}
+              onStartCardio={() => navigation.navigate('CardioTracker')}
+              onDeleteLog={handleDeleteCardioLog}
+              bottomContentPadding={bottomContentPadding}
+              refreshControl={refreshControlElement}
+            />
           )}
         </View>
       )}

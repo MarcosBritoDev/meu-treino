@@ -73,6 +73,7 @@ function makePayload(overrides?: Partial<VoltBackupPayload['data']>): VoltBackup
       sessions: [{ id: 'ses-1', started_at: 1_700_000_000_000, status: 'completed' }],
       session_exercises: [],
       sets: [],
+      cardio_logs: [],
       ...overrides,
     },
   };
@@ -262,6 +263,7 @@ describe('githubBackup', () => {
         sessionsCount: 1,
         workoutsCount: 1,
         exercisesCount: 1,
+        cardioLogsCount: 0,
       });
 
       const cfg = await loadGitHubBackupConfig();

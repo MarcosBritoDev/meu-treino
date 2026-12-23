@@ -229,6 +229,40 @@ export const sets = sqliteTable(
   ]
 );
 
+export const cardioTypes = ['treadmill', 'stairs', 'bike'] as const;
+export type CardioType = (typeof cardioTypes)[number];
+
+export const cardioSources = ['pedometer', 'accelerometer', 'manual'] as const;
+export type CardioSource = (typeof cardioSources)[number];
+
+/**
+ * 9. Cardio Logs (Sessões de cardio rastreadas por sensores ou inseridas manualmente)
+ * type: 'treadmill' | 'stairs' | 'bike'
+ * source: 'pedometer' | 'accelerometer' | 'manual'
+ */
+export const cardioLogs = sqliteTable(
+  'cardio_logs',
+  {
+    id: text('id').primaryKey(),
+    workoutSessionId: text('workout_session_id').references(() => sessions.id, {
+      onDelete: 'set null',
+    }),
+    type: text('type').$type<CardioType>().notNull(),
+    durationSeconds: integer('duration_seconds').notNull(),
+    stepsOrReps: integer('steps_or_reps').notNull(),
+    source: text('source').$type<CardioSource>().notNull(),
+    speedKmh: real('speed_kmh'),
+    inclinePercent: real('incline_percent'),
+    resistanceLevel: integer('resistance_level'),
+    notes: text('notes'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_cardio_logs_workout_session_id').on(table.workoutSessionId),
+    index('idx_cardio_logs_created_at').on(table.createdAt),
+  ]
+);
+
 export type Setting = typeof settings.$inferSelect;
 export type InsertSetting = typeof settings.$inferInsert;
 export type Exercise = typeof exercises.$inferSelect;
@@ -247,3 +281,5 @@ export type SessionExercise = typeof sessionExercises.$inferSelect;
 export type InsertSessionExercise = typeof sessionExercises.$inferInsert;
 export type WorkoutSet = typeof sets.$inferSelect;
 export type InsertWorkoutSet = typeof sets.$inferInsert;
+export type CardioLog = typeof cardioLogs.$inferSelect;
+export type InsertCardioLog = typeof cardioLogs.$inferInsert;

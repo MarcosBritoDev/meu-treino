@@ -19,6 +19,7 @@ import { ActiveSessionScreen } from '../screens/ActiveSessionScreen';
 import { SessionDetailScreen } from '../screens/SessionDetailScreen';
 import { EditSessionScreen } from '../screens/EditSessionScreen';
 import { WorkoutSummaryScreen } from '../screens/WorkoutSummaryScreen';
+import { CardioTrackerScreen } from '../screens/CardioTrackerScreen';
 import { ImportWorkoutScreen } from '../ui/transfer/ImportWorkoutScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -161,6 +162,13 @@ export function AppNavigator() {
       <Stack.Screen
         name="ImportWorkout"
         component={ImportWorkoutScreen}
+        options={{
+          presentation: 'modal',
+        }}
+      />
+      <Stack.Screen
+        name="CardioTracker"
+        component={CardioTrackerScreen}
         options={{
           presentation: 'modal',
         }}

@@ -36,6 +36,15 @@ export interface ConsistencyCalendarCardProps {
   onPressGoal: () => void;
   onPressSession: (sessionId: string) => void;
   referenceDate?: Date;
+  title?: string;
+  formatSessionMeta?: (session: SessionHistoryItem) => string;
+  emptyDayText?: string;
+  summaryLabels?: {
+    trainedDaySingular: string;
+    trainedDayPlural: string;
+    sessionSingular: string;
+    sessionPlural: string;
+  };
 }
 
 const ptBrInt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
@@ -142,6 +151,10 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
   onPressGoal,
   onPressSession,
   referenceDate,
+  title = 'Consistência',
+  formatSessionMeta,
+  emptyDayText = 'Dia de descanso — nenhum treino concluído nesta data.',
+  summaryLabels,
 }) => {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -223,7 +236,7 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
         <View style={styles.titleRow}>
           <Calendar size={18} color={colors.primaryText} strokeWidth={1.75} />
           <Text variant="headline" numberOfLines={1}>
-            Consistência
+            {title}
           </Text>
         </View>
 
@@ -415,7 +428,7 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
 
           {selectedCell.sessions.length === 0 ? (
             <Text variant="bodySmall" color="secondary">
-              Dia de descanso — nenhum treino concluído nesta data.
+              {emptyDayText}
             </Text>
           ) : (
             <View style={styles.selectedSessionsList}>
@@ -444,7 +457,9 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
                     <View style={styles.selectedSessionMetaRow}>
                       <Clock size={12} color={colors.onSurfaceVariant} strokeWidth={1.75} />
                       <Text variant="bodySmall" color="secondary" tabular>
-                        {`${sess.durationMin} min · ${formatVolume(sess.volumeKg, unit)}`}
+                        {formatSessionMeta
+                          ? formatSessionMeta(sess)
+                          : `${sess.durationMin} min · ${formatVolume(sess.volumeKg, unit)}`}
                       </Text>
                     </View>
                   </View>
@@ -460,9 +475,13 @@ export const ConsistencyCalendarCard: React.FC<ConsistencyCalendarCardProps> = (
       <View style={styles.footerRow}>
         <Text variant="bodySmall" color="secondary" tabular>
           {`${calendar.trainedDaysCount} ${
-            calendar.trainedDaysCount === 1 ? 'dia treinado' : 'dias treinados'
+            calendar.trainedDaysCount === 1
+              ? summaryLabels?.trainedDaySingular ?? 'dia treinado'
+              : summaryLabels?.trainedDayPlural ?? 'dias treinados'
           } · ${calendar.totalSessionsCount} ${
-            calendar.totalSessionsCount === 1 ? 'treino' : 'treinos'
+            calendar.totalSessionsCount === 1
+              ? summaryLabels?.sessionSingular ?? 'treino'
+              : summaryLabels?.sessionPlural ?? 'treinos'
           } · ${calendar.weeksHitGoalCount} ${
             calendar.weeksHitGoalCount === 1 ? 'semana' : 'semanas'
           } na meta`}

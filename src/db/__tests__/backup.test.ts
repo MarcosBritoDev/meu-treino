@@ -197,6 +197,7 @@ describe('Backup e Restauração — Volt Precision', () => {
           sessionsCount: 1,
           workoutsCount: 1,
           exercisesCount: 1,
+          cardioLogsCount: 0,
         });
       }
     });

@@ -986,6 +986,20 @@ export interface AiExportPrItem {
   isPrVolume: boolean;
 }
 
+export interface AiExportCardioItem {
+  id: string;
+  workoutSessionId: string | null;
+  type: 'treadmill' | 'stairs' | 'bike';
+  durationSeconds: number;
+  stepsOrReps: number;
+  source: 'pedometer' | 'accelerometer' | 'manual';
+  speedKmh?: number | null;
+  inclinePercent?: number | null;
+  resistanceLevel?: number | null;
+  notes?: string | null;
+  createdAt: number;
+}
+
 export interface AiWorkoutExportData {
   unit: WeightUnit;
   oneRmFormula?: OneRMFormula;
@@ -1011,6 +1025,7 @@ export interface AiWorkoutExportData {
   weeklyMuscleSets?: WeeklyMuscleSetsItem[];
   stagnantExercises?: StagnantExerciseItem[];
   sessions: AiExportSessionItem[];
+  cardioLogs?: AiExportCardioItem[];
 }
 
 function getPeriodLabel(period: PeriodFilter): string {
@@ -1635,6 +1650,49 @@ export function getAiWorkoutExportData(
     minStagnantSessions: 3,
   });
 
+  let cardioLogs: AiExportCardioItem[] = [];
+  try {
+    const cardioRows = rawDb.getAllSync<{
+      id: string;
+      workout_session_id: string | null;
+      type: string;
+      duration_seconds: number;
+      steps_or_reps: number;
+      source: string;
+      speed_kmh: number | null;
+      incline_percent: number | null;
+      resistance_level: number | null;
+      notes: string | null;
+      created_at: number;
+    }>(
+      `SELECT id, workout_session_id, type, duration_seconds, steps_or_reps, source,
+              speed_kmh, incline_percent, resistance_level, notes, created_at
+       FROM cardio_logs
+       WHERE created_at >= ? AND created_at <= ?
+       ORDER BY created_at DESC`,
+      [actualStartTs, actualEndTs]
+    );
+    cardioLogs = cardioRows.map((row) => ({
+      id: row.id,
+      workoutSessionId: row.workout_session_id ?? null,
+      type:
+        row.type === 'stairs' || row.type === 'bike' ? row.type : 'treadmill',
+      durationSeconds: Math.max(0, Number(row.duration_seconds) || 0),
+      stepsOrReps: Math.max(0, Number(row.steps_or_reps) || 0),
+      source:
+        row.source === 'accelerometer' || row.source === 'manual'
+          ? row.source
+          : 'pedometer',
+      speedKmh: row.speed_kmh ?? null,
+      inclinePercent: row.incline_percent ?? null,
+      resistanceLevel: row.resistance_level ?? null,
+      notes: row.notes ?? null,
+      createdAt: Number(row.created_at) || 0,
+    }));
+  } catch {
+    cardioLogs = [];
+  }
+
   return {
     unit,
     oneRmFormula,
@@ -1660,5 +1718,6 @@ export function getAiWorkoutExportData(
     weeklyMuscleSets,
     stagnantExercises,
     sessions,
+    cardioLogs,
   };
 }

@@ -335,4 +335,31 @@ export const migrations: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_sets_completed_at ON sets(completed_at);`,
     ],
   },
+  {
+    version: 18,
+    name: '0008_cardio_logs',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS cardio_logs (
+        id TEXT PRIMARY KEY,
+        workout_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        type TEXT NOT NULL CHECK (type IN ('treadmill', 'stairs', 'bike')),
+        duration_seconds INTEGER NOT NULL,
+        steps_or_reps INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('pedometer', 'accelerometer', 'manual')),
+        created_at INTEGER NOT NULL
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_cardio_logs_workout_session_id ON cardio_logs(workout_session_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_cardio_logs_created_at ON cardio_logs(created_at);`,
+    ],
+  },
+  {
+    version: 19,
+    name: '0009_cardio_details',
+    sql: [
+      `ALTER TABLE cardio_logs ADD COLUMN speed_kmh REAL NULL;`,
+      `ALTER TABLE cardio_logs ADD COLUMN incline_percent REAL NULL;`,
+      `ALTER TABLE cardio_logs ADD COLUMN resistance_level INTEGER NULL;`,
+      `ALTER TABLE cardio_logs ADD COLUMN notes TEXT NULL;`,
+    ],
+  },
 ];

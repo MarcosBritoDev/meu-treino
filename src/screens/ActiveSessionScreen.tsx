@@ -45,6 +45,7 @@ import {
   FileText,
   ChevronRight,
   Percent,
+  Footprints,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
@@ -3891,34 +3892,73 @@ export const ActiveSessionScreen: React.FC = () => {
   const listFooterElement = useMemo(
     () =>
       hasExercises ? (
-        <Pressable
-          onPress={() =>
-            navigation.navigate('AddExercises', {
-              sessionId,
-              existingExerciseIds: exercisesRef.current.map((e) => e.exerciseId),
-              fromScreen: 'ActiveSession',
-            })
-          }
-          pressRetentionOffset={16}
-          accessibilityRole="button"
-          accessibilityLabel="Adicionar exercício a este treino"
-        >
-          {({ pressed }) => (
-            <View
-              style={[
-                styles.addExerciseFooterButton,
-                pressed && { opacity: 0.78 },
-              ]}
-            >
-              <Plus size={18} color={colors.primaryText} strokeWidth={2.4} />
-              <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
-                Adicionar exercício
-              </Text>
-            </View>
-          )}
-        </Pressable>
+        <View style={styles.footerActions}>
+          <Pressable
+            onPress={() =>
+              navigation.navigate('AddExercises', {
+                sessionId,
+                existingExerciseIds: exercisesRef.current.map((e) => e.exerciseId),
+                fromScreen: 'ActiveSession',
+              })
+            }
+            pressRetentionOffset={16}
+            accessibilityRole="button"
+            accessibilityLabel="Adicionar exercício a este treino"
+          >
+            {({ pressed }) => (
+              <View
+                style={[
+                  styles.addExerciseFooterButton,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Plus size={18} color={colors.primaryText} strokeWidth={2.4} />
+                <Text variant="bodyMedium" style={styles.addExerciseFooterText}>
+                  Adicionar exercício
+                </Text>
+              </View>
+            )}
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              navigation.navigate('CardioTracker', {
+                workoutSessionId: sessionId,
+              });
+            }}
+            pressRetentionOffset={16}
+            accessibilityRole="button"
+            accessibilityLabel="Registrar cardio neste treino"
+          >
+            {({ pressed }) => (
+              <View
+                style={[
+                  styles.cardioFooterButton,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Footprints size={17} color={colors.onSurfaceVariant} strokeWidth={2} />
+                <Text variant="bodyMedium" style={styles.cardioFooterText}>
+                  Registrar cardio
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        </View>
       ) : null,
-    [hasExercises, navigation, sessionId, styles.addExerciseFooterButton, styles.addExerciseFooterText, colors.primaryText]
+    [
+      hasExercises,
+      navigation,
+      sessionId,
+      styles.footerActions,
+      styles.addExerciseFooterButton,
+      styles.addExerciseFooterText,
+      styles.cardioFooterButton,
+      styles.cardioFooterText,
+      colors.primaryText,
+      colors.onSurfaceVariant,
+    ]
   );
 
   const renderExerciseItem = useCallback(
@@ -5352,6 +5392,10 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
+  footerActions: {
+    marginTop: 12,
+    gap: 10,
+  },
   addExerciseFooterButton: {
     height: 48,
     borderRadius: radii.pill,
@@ -5362,13 +5406,28 @@ const makeStyles = (colors: ThemeColors) => {
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     gap: 8,
-    marginTop: 12,
   },
   addExerciseFooterText: {
     fontSize: 14,
     fontFamily: fontFamilies.outfitBold,
     fontWeight: '700' as const,
     color: colors.primaryText,
+  },
+  cardioFooterButton: {
+    height: 44,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceContainerLow,
+    borderWidth: 1,
+    borderColor: T.border,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    gap: 8,
+  },
+  cardioFooterText: {
+    fontSize: 14,
+    fontFamily: fontFamilies.dmSansMedium,
+    color: colors.onSurfaceVariant,
   },
 
   /* FIXED REST BOTTOM BAR */

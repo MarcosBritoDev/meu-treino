@@ -461,6 +461,90 @@ export function generateAiWorkoutMarkdown(
     sections.push(logLines.join('\n').trimEnd());
   }
 
+  // f) Resumo de cardio (incluído quando houver sessões de cardio no período)
+  const cardioLogs = data.cardioLogs ?? [];
+  if (cardioLogs.length > 0) {
+    const cardioLabels: Record<'treadmill' | 'stairs' | 'bike', string> = {
+      treadmill: 'Esteira',
+      stairs: 'Escada',
+      bike: 'Bike',
+    };
+    const cardioUnits: Record<'treadmill' | 'stairs' | 'bike', string> = {
+      treadmill: 'passos',
+      stairs: 'degraus',
+      bike: 'pedaladas',
+    };
+    const cardioRateUnits: Record<'treadmill' | 'stairs' | 'bike', string> = {
+      treadmill: 'passos/min',
+      stairs: 'degraus/min',
+      bike: 'RPM',
+    };
+    const cardioSourceLabels: Record<'pedometer' | 'accelerometer' | 'manual', string> = {
+      pedometer: 'Pedômetro',
+      accelerometer: 'Acelerômetro',
+      manual: 'Manual',
+    };
+
+    const totalSeconds = cardioLogs.reduce(
+      (acc, c) => acc + Math.max(0, c.durationSeconds),
+      0
+    );
+    const totalMinutes = Math.round(totalSeconds / 60);
+    const totalDurationStr =
+      totalMinutes < 60
+        ? `${formatIntPtBr(Math.max(1, totalMinutes))} min`
+        : `${formatIntPtBr(Math.floor(totalMinutes / 60))}h ${totalMinutes % 60}min`;
+
+    const cardioLines: string[] = [
+      '## Cardio no Período',
+      '',
+      `- **Sessões:** ${formatIntPtBr(cardioLogs.length)}`,
+      `- **Tempo total:** ${totalDurationStr}`,
+      '',
+      '| Data | Modalidade | Duração | Total | Taxa média | Origem | Detalhes |',
+      '| :--- | :--- | ---: | ---: | ---: | :--- | :--- |',
+    ];
+
+    for (const c of cardioLogs) {
+      const mins = Math.floor(Math.max(0, c.durationSeconds) / 60);
+      const secs = Math.floor(Math.max(0, c.durationSeconds) % 60);
+      const clock = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      const rate =
+        c.durationSeconds > 0
+          ? `${formatIntPtBr(Math.round((c.stepsOrReps / c.durationSeconds) * 60))} ${cardioRateUnits[c.type]}`
+          : '—';
+      const detailParts: string[] = [];
+      if (typeof c.speedKmh === 'number' && Number.isFinite(c.speedKmh) && c.speedKmh > 0) {
+        detailParts.push(`${String(c.speedKmh).replace('.', ',')} km/h`);
+      }
+      if (
+        typeof c.inclinePercent === 'number' &&
+        Number.isFinite(c.inclinePercent) &&
+        c.inclinePercent > 0
+      ) {
+        detailParts.push(`${String(c.inclinePercent).replace('.', ',')}% incl.`);
+      }
+      if (
+        typeof c.resistanceLevel === 'number' &&
+        Number.isFinite(c.resistanceLevel) &&
+        c.resistanceLevel > 0
+      ) {
+        detailParts.push(`Nv. ${Math.round(c.resistanceLevel)}`);
+      }
+      if (typeof c.notes === 'string' && c.notes.trim().length > 0) {
+        detailParts.push(c.notes.trim());
+      }
+      const detailsStr = detailParts.length > 0 ? escapeMarkdownCell(detailParts.join(' · ')) : '—';
+      cardioLines.push(
+        `| ${formatDatePtBr(c.createdAt)} | ${cardioLabels[c.type]} | ${clock} | ${formatIntPtBr(
+          c.stepsOrReps
+        )} ${cardioUnits[c.type]} | ${rate} | ${cardioSourceLabels[c.source]} | ${detailsStr} |`
+      );
+    }
+
+    sections.push(cardioLines.join('\n'));
+  }
+
   return sections.join('\n\n');
 }
 

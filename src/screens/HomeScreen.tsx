@@ -25,6 +25,7 @@ import {
   Moon,
   FolderArchive,
   X,
+  Footprints,
 } from 'lucide-react-native';
 import { RootStackParamList } from '../navigation/types';
 import { radii, fontFamilies, withAlpha, type ThemeColors } from '../theme';
@@ -785,6 +786,33 @@ export const HomeScreen: React.FC = () => {
               )}
           </>
         )}
+
+        <Card
+          variant="surface"
+          style={styles.cardioCard}
+          onPress={() => {
+            triggerHaptic('light');
+            navigation.navigate('CardioTracker', {
+              workoutSessionId: data?.activeSession?.id,
+            });
+          }}
+          accessibilityLabel="Registrar cardio por sensores"
+        >
+          <View style={styles.cardioRow}>
+            <View style={styles.cardioIconBox}>
+              <Footprints size={20} color={colors.primaryText} strokeWidth={2} />
+            </View>
+            <View style={styles.cardioTexts}>
+              <Text variant="bodyLarge" style={styles.cardioTitle}>
+                Registrar cardio
+              </Text>
+              <Text variant="bodySmall" color="muted">
+                Esteira, escada ou bike por sensores
+              </Text>
+            </View>
+            <ChevronRight size={18} color={colors.onSurfaceVariant} strokeWidth={2} />
+          </View>
+        </Card>
       </ScrollView>
 
       {/* MODAL DE CONFIRMAÇÃO PARA DESCARTAR TREINO EM ANDAMENTO */}
@@ -1470,5 +1498,33 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  cardioCard: {
+    marginTop: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  cardioRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cardioIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.pill,
+    backgroundColor: withAlpha(colors.primary, 0.12),
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  cardioTexts: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  cardioTitle: {
+    color: colors.onSurface,
+    fontFamily: fontFamilies.dmSansMedium,
   },
 });

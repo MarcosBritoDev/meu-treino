@@ -10,7 +10,8 @@
     "ios": {
       "supportsTablet": false,
       "infoPlist": {
-        "CADisableMinimumFrameDurationOnPhone": true
+        "CADisableMinimumFrameDurationOnPhone": true,
+        "NSMotionUsageDescription": "O Volt Precision usa os sensores de movimento para contar passos, degraus e estimar pedaladas no rastreador de cardio."
       }
     },
     "android": {
@@ -18,7 +19,8 @@
       "versionCode": 1,
       "permissions": [
         "POST_NOTIFICATIONS",
-        "SCHEDULE_EXACT_ALARM"
+        "SCHEDULE_EXACT_ALARM",
+        "ACTIVITY_RECOGNITION"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#1A1715",

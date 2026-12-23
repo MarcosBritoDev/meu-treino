@@ -20,6 +20,7 @@ export const BACKUP_TABLES = [
   'sessions',
   'session_exercises',
   'sets',
+  'cardio_logs',
 ] as const;
 
 export type BackupTableName = (typeof BACKUP_TABLES)[number];
@@ -38,6 +39,7 @@ export interface BackupSummary {
   sessionsCount: number;
   workoutsCount: number;
   exercisesCount: number;
+  cardioLogsCount?: number;
 }
 
 export type BackupValidationResult =
@@ -141,10 +143,17 @@ export function formatLastBackupStatus(
 }
 
 /**
- * Coleta todas as 9 tabelas do SQLite e monta o payload versionado de backup.
+ * Coleta todas as tabelas do SQLite e monta o payload versionado de backup.
  */
 export function buildBackupPayload(nowMs: number = Date.now()): VoltBackupPayload {
   const rawDb = getExpoDb();
+
+  let cardioRows: BackupRow[] = [];
+  try {
+    cardioRows = rawDb.getAllSync<BackupRow>('SELECT * FROM cardio_logs');
+  } catch {
+    cardioRows = [];
+  }
 
   const data: VoltBackupData = {
     settings: rawDb.getAllSync<BackupRow>('SELECT * FROM settings'),
@@ -156,6 +165,7 @@ export function buildBackupPayload(nowMs: number = Date.now()): VoltBackupPayloa
     sessions: rawDb.getAllSync<BackupRow>('SELECT * FROM sessions'),
     session_exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM session_exercises'),
     sets: rawDb.getAllSync<BackupRow>('SELECT * FROM sets'),
+    cardio_logs: cardioRows,
   };
 
   return {
@@ -258,6 +268,17 @@ function validateTableRows(table: BackupTableName, rows: unknown[]): string | nu
     if (table === 'sets' && !asNonEmptyString(row.session_exercise_id)) {
       return `Série registrada inválida na posição ${i + 1}.`;
     }
+
+    if (table === 'cardio_logs') {
+      const validTypes = new Set(['treadmill', 'stairs', 'bike']);
+      const validSources = new Set(['pedometer', 'accelerometer', 'manual']);
+      if (typeof row.type !== 'string' || !validTypes.has(row.type)) {
+        return `Registro de cardio inválido na posição ${i + 1} (modalidade inválida).`;
+      }
+      if (typeof row.source !== 'string' || !validSources.has(row.source)) {
+        return `Registro de cardio inválido na posição ${i + 1} (origem inválida).`;
+      }
+    }
   }
   return null;
 }
@@ -324,21 +345,37 @@ export function parseAndValidateBackup(rawJson: string): BackupValidationResult 
   }
 
   for (const table of BACKUP_TABLES) {
-    const tableData = parsed.data[table];
-    if (!Array.isArray(tableData)) {
+    const rawTableData = parsed.data[table];
+    // Compatibilidade com backups antigos que ainda não incluíam cardio_logs
+    if (table === 'cardio_logs' && rawTableData === undefined) {
+      continue;
+    }
+    if (!Array.isArray(rawTableData)) {
       return {
         ok: false,
         error: `Backup incompleto: a tabela "${table}" está ausente.`,
       };
     }
 
-    const rowError = validateTableRows(table, tableData);
+    const rowError = validateTableRows(table, rawTableData);
     if (rowError) {
       return { ok: false, error: rowError };
     }
   }
 
-  const data = parsed.data as VoltBackupData;
+  const rawData = parsed.data as Partial<VoltBackupData>;
+  const data: VoltBackupData = {
+    settings: rawData.settings ?? [],
+    exercises: rawData.exercises ?? [],
+    groups: rawData.groups ?? [],
+    workouts: rawData.workouts ?? [],
+    workout_exercises: rawData.workout_exercises ?? [],
+    workout_exercise_sets: rawData.workout_exercise_sets ?? [],
+    sessions: rawData.sessions ?? [],
+    session_exercises: rawData.session_exercises ?? [],
+    sets: rawData.sets ?? [],
+    cardio_logs: rawData.cardio_logs ?? [],
+  };
   const exportedAt =
     typeof parsed.exportedAt === 'number' && Number.isFinite(parsed.exportedAt)
       ? parsed.exportedAt
@@ -360,6 +397,7 @@ export function parseAndValidateBackup(rawJson: string): BackupValidationResult 
       sessionsCount: completedSessionsCount,
       workoutsCount: data.workouts.length,
       exercisesCount: data.exercises.length,
+      cardioLogsCount: data.cardio_logs.length,
     },
   };
 }
@@ -386,6 +424,39 @@ export async function restoreBackupPayload(payload: VoltBackupPayload): Promise<
     // coluna já existe
   }
 
+  try {
+    rawDb.execSync(`
+      CREATE TABLE IF NOT EXISTS cardio_logs (
+        id TEXT PRIMARY KEY,
+        workout_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        type TEXT NOT NULL CHECK (type IN ('treadmill', 'stairs', 'bike')),
+        duration_seconds INTEGER NOT NULL,
+        steps_or_reps INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('pedometer', 'accelerometer', 'manual')),
+        speed_kmh REAL NULL,
+        incline_percent REAL NULL,
+        resistance_level INTEGER NULL,
+        notes TEXT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+  } catch {
+    // tabela já existe
+  }
+
+  for (const colSql of [
+    'ALTER TABLE cardio_logs ADD COLUMN speed_kmh REAL NULL;',
+    'ALTER TABLE cardio_logs ADD COLUMN incline_percent REAL NULL;',
+    'ALTER TABLE cardio_logs ADD COLUMN resistance_level INTEGER NULL;',
+    'ALTER TABLE cardio_logs ADD COLUMN notes TEXT NULL;',
+  ]) {
+    try {
+      rawDb.runSync(colSql);
+    } catch {
+      // coluna já existe
+    }
+  }
+
   const { data } = payload;
 
   runInTransaction(rawDb, () => {
@@ -393,6 +464,7 @@ export async function restoreBackupPayload(payload: VoltBackupPayload): Promise<
     rawDb.execSync(`
       DELETE FROM sets;
       DELETE FROM session_exercises;
+      DELETE FROM cardio_logs;
       DELETE FROM sessions;
       DELETE FROM workout_exercise_sets;
       DELETE FROM workout_exercises;
@@ -618,6 +690,36 @@ export async function restoreBackupPayload(payload: VoltBackupPayload): Promise<
           asNumberOrNull(st.drop_percent),
           asStringOrNull(st.technique_config),
           asStringOrNull(st.sub_reps),
+        ]
+      );
+    }
+
+    for (const c of data.cardio_logs ?? []) {
+      const cardioType =
+        c.type === 'stairs' || c.type === 'bike' ? c.type : 'treadmill';
+      const cardioSource =
+        c.source === 'accelerometer' || c.source === 'manual'
+          ? c.source
+          : 'pedometer';
+
+      rawDb.runSync(
+        `INSERT INTO cardio_logs (
+          id, workout_session_id, type, duration_seconds,
+          steps_or_reps, source, speed_kmh, incline_percent,
+          resistance_level, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          String(c.id),
+          asStringOrNull(c.workout_session_id),
+          cardioType,
+          Math.max(0, Math.round(asNumber(c.duration_seconds, 0))),
+          Math.max(0, Math.round(asNumber(c.steps_or_reps, 0))),
+          cardioSource,
+          asNumberOrNull(c.speed_kmh),
+          asNumberOrNull(c.incline_percent),
+          asNumberOrNull(c.resistance_level),
+          asStringOrNull(c.notes),
+          Math.round(asNumber(c.created_at, Date.now())),
         ]
       );
     }
