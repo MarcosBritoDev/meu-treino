@@ -9,6 +9,16 @@ const ptBrWeightFormatter = new Intl.NumberFormat('pt-BR', {
 });
 
 /**
+ * Converte um valor de peso em kg para a unidade de exibição ('kg' ou 'lb').
+ * Valores não finitos retornam 0.
+ */
+export function kgToDisplay(kg: number, unidade: WeightUnit = 'kg'): number {
+  const parsed = Number(kg);
+  const numKg = Number.isFinite(parsed) ? parsed : 0;
+  return unidade === 'lb' ? numKg * KG_TO_LB : numKg;
+}
+
+/**
  * Formata um valor de peso em kg para a unidade desejada ('kg' ou 'lb').
  * Pesos são sempre armazenados internamente em kg com 2 casas decimais.
  *
@@ -17,18 +27,16 @@ const ptBrWeightFormatter = new Intl.NumberFormat('pt-BR', {
  * @returns String formatada, ex: "80 kg", "82,5 kg", "1.284,5 kg", "176 lb"
  */
 export function formatarPeso(kg: number, unidade: WeightUnit = 'kg'): string {
-  const parsed = Number(kg);
-  const numKg = Number.isFinite(parsed) ? parsed : 0;
+  const converted = kgToDisplay(kg, unidade);
 
   if (unidade === 'lb') {
-    const inLb = numKg * KG_TO_LB;
-    const rounded = Math.round(inLb * 10) / 10;
+    const rounded = Math.round(converted * 10) / 10;
     const normalized = Object.is(rounded, -0) ? 0 : rounded;
     return `${ptBrWeightFormatter.format(normalized)} lb`;
   }
 
   // Formato kg
-  const rounded = Math.round(numKg * 100) / 100;
+  const rounded = Math.round(converted * 100) / 100;
   const normalized = Object.is(rounded, -0) ? 0 : rounded;
   return `${ptBrWeightFormatter.format(normalized)} kg`;
 }

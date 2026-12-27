@@ -25,7 +25,7 @@ import { BottomSheet } from './BottomSheet';
 import { MuscleIcon } from './MuscleIcon';
 import { triggerHaptic } from './haptics';
 import { useChartScrubGesture } from './useChartScrubGesture';
-import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { formatarPeso, kgToDisplay } from '../domain/weight';
 import { calcEstimated1RM, DEFAULT_MAX_1RM_REPS, type OneRMFormula } from '../domain/progressMath';
 import { normalizeSearchText } from '../domain/search';
 import type {
@@ -68,7 +68,7 @@ function formatShortDate(timestamp: number): string {
 }
 
 function formatAxisWeight(kgValue: number, unit: WeightUnit): string {
-  const val = unit === 'lb' ? kgValue * KG_TO_LB : kgValue;
+  const val = kgToDisplay(kgValue, unit);
   if (!Number.isFinite(val) || val <= 0) return '0';
   return String(Math.round(val));
 }
@@ -104,7 +104,7 @@ function formatDeltaText(deltaKg: number, unit: WeightUnit): {
   text: string;
   direction: 'up' | 'down' | 'flat';
 } {
-  const raw = unit === 'lb' ? deltaKg * KG_TO_LB : deltaKg;
+  const raw = kgToDisplay(deltaKg, unit);
   const safe = Number.isFinite(raw) ? raw : 0;
   const rounded = Math.round(safe * 10) / 10;
   const normalized = Object.is(rounded, -0) ? 0 : rounded;

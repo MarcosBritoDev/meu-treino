@@ -51,7 +51,7 @@ import {
   findExistingWorkoutConflicts,
   type ExerciseResolution,
   type WorkoutConflictStrategy,
-} from '../../domain/transfer/importWorkout';
+} from '../../services/transfer/importWorkout';
 import {
   parseWorkoutTransferJson,
   type TransferExercise,

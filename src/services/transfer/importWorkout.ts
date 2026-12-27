@@ -2,18 +2,18 @@ import { getExpoDb } from '../../db/client';
 import {
   normalizeEquipmentName,
   normalizeMuscleName,
-} from '../exerciseCatalog';
-import { isMicroPauseTechnique } from '../techniqueMath';
-import type { ExerciseKind } from '../types';
+} from '../../domain/exerciseCatalog';
+import { isMicroPauseTechnique } from '../../domain/techniqueMath';
+import type { ExerciseKind } from '../../domain/types';
 import {
   normalizeExerciseName,
   type LibraryExerciseCandidate,
-} from './exerciseMatcher';
+} from '../../domain/transfer/exerciseMatcher';
 import type {
   TransferDropTechnique,
   TransferExercise,
   WorkoutTransferPayload,
-} from './workoutTransferSchema';
+} from '../../domain/transfer/workoutTransferSchema';
 
 export type ExerciseResolution =
   | {

@@ -14,7 +14,7 @@ import { Card } from './Card';
 import { BottomSheet } from './BottomSheet';
 import { ProgressEvolutionChartCard } from './ProgressEvolutionChartCard';
 import { triggerHaptic } from './haptics';
-import { KG_TO_LB } from '../domain/weight';
+import { kgToDisplay } from '../domain/weight';
 import {
   PeriodFilter,
   QuickPeriod,
@@ -138,7 +138,7 @@ export const WorkoutProgressTab: React.FC<WorkoutProgressTabProps> = ({
       totalSets += p.validSetsCount;
       totalMin += p.durationMin;
     }
-    const convertedVol = unit === 'lb' ? totalVolKg * KG_TO_LB : totalVolKg;
+    const convertedVol = kgToDisplay(totalVolKg, unit);
     return {
       sessionsCount: points.length,
       volumeDisplay: `${formatInt(convertedVol)} ${unit}`,

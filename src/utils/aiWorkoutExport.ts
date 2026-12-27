@@ -8,7 +8,7 @@ import type {
   WeightUnit,
 } from '../db/progress';
 import type { E1rmTrend30dItem } from '../domain/aiExportAnalytics';
-import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { formatarPeso, kgToDisplay } from '../domain/weight';
 import { isMicroPauseTechnique } from '../domain/techniqueMath';
 
 export interface AiWorkoutExportOptions {
@@ -51,7 +51,7 @@ export function formatDecimalPtBr(value: number): string {
 
 export function formatVolumeNumberPtBr(volumeKg: number, unit: WeightUnit): string {
   const safe = Number.isFinite(volumeKg) ? volumeKg : 0;
-  const converted = unit === 'lb' ? safe * KG_TO_LB : safe;
+  const converted = kgToDisplay(safe, unit);
   return formatIntPtBr(converted);
 }
 

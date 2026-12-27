@@ -19,7 +19,7 @@ import { Button } from './Button';
 import { triggerHaptic } from './haptics';
 import type { StrengthProgressionItem, WeightUnit } from '../db/progress';
 import type { OneRMFormula } from '../domain/progressMath';
-import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { formatarPeso, kgToDisplay } from '../domain/weight';
 import {
   MUSCLE_REGIONS,
   MuscleRegion,
@@ -70,7 +70,7 @@ export const StrengthProgressionRow: React.FC<StrengthProgressionRowProps> = ({
   const activeDeltaKg = useBrzycki ? (item.brzyckiDeltaKg ?? item.deltaKg) : item.deltaKg;
   const e1rmFormatted = formatarPeso(activeE1rmKg, unit);
 
-  const rawDelta = unit === 'lb' ? activeDeltaKg * KG_TO_LB : activeDeltaKg;
+  const rawDelta = kgToDisplay(activeDeltaKg, unit);
   const safeDelta = Number.isFinite(rawDelta) ? rawDelta : 0;
   const roundedDelta = Math.round(safeDelta * 10) / 10;
   const normalizedDelta = Object.is(roundedDelta, -0) ? 0 : roundedDelta;

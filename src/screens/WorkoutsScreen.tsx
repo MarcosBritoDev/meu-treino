@@ -47,7 +47,7 @@ import {
   buildProgramExportPayload,
   copyPayloadToClipboard,
   sharePayloadAsFile,
-} from '../domain/transfer/exportWorkout';
+} from '../services/transfer/exportWorkout';
 import {
   getWorkoutGroupsSummary,
   setActiveGroup,

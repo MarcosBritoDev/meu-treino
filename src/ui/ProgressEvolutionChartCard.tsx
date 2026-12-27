@@ -28,7 +28,7 @@ import { Text } from './Text';
 import { Button } from './Button';
 import { triggerHaptic } from './haptics';
 import { useChartScrubGesture } from './useChartScrubGesture';
-import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { formatarPeso, kgToDisplay } from '../domain/weight';
 import { calcEstimated1RM, DEFAULT_MAX_1RM_REPS, type OneRMFormula } from '../domain/progressMath';
 import { useSettingsStore } from '../store/useSettingsStore';
 import type {
@@ -124,7 +124,7 @@ function formatMetricValue(
     const kg = getPointE1rmKg(point, formula, maxReps);
     return kg > 0 ? formatarPeso(kg, unit) : `0 ${unit}`;
   }
-  const converted = unit === 'lb' ? point.volumeKg * KG_TO_LB : point.volumeKg;
+  const converted = kgToDisplay(point.volumeKg, unit);
   return `${formatInt(converted)} ${unit}`;
 }
 
@@ -140,9 +140,9 @@ function getNumericMetricValue(
   }
   if (metric === 'e1rm') {
     const kg = getPointE1rmKg(point, formula, maxReps);
-    return Math.max(0, unit === 'lb' ? kg * KG_TO_LB : kg);
+    return Math.max(0, kgToDisplay(kg, unit));
   }
-  return Math.max(0, unit === 'lb' ? point.volumeKg * KG_TO_LB : point.volumeKg);
+  return Math.max(0, kgToDisplay(point.volumeKg, unit));
 }
 
 function formatAxisLabel(value: number, metric: EvolutionMetric): string {

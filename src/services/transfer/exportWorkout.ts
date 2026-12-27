@@ -2,14 +2,14 @@ import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { getExpoDb } from '../../db/client';
-import { isMicroPauseTechnique, parseTechniqueConfig } from '../techniqueMath';
+import { isMicroPauseTechnique, parseTechniqueConfig } from '../../domain/techniqueMath';
 import type {
   EffortMode,
   ExerciseKind,
   RepsMode,
   SetType,
   SupersetType,
-} from '../types';
+} from '../../domain/types';
 import {
   WORKOUT_TRANSFER_APP_ID,
   WORKOUT_TRANSFER_SCHEMA_VERSION,
@@ -19,7 +19,7 @@ import {
   type TransferTechnique,
   type TransferWorkout,
   type WorkoutTransferPayload,
-} from './workoutTransferSchema';
+} from '../../domain/transfer/workoutTransferSchema';
 
 interface WorkoutRow {
   id: string;

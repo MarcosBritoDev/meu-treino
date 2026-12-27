@@ -18,7 +18,7 @@ import { Text } from './Text';
 import { PRBadge } from './PRBadge';
 import { triggerHaptic } from './haptics';
 import type { SessionHistoryItem, WeightUnit } from '../db/progress';
-import { KG_TO_LB } from '../domain/weight';
+import { kgToDisplay } from '../domain/weight';
 import {
   buildMonthCalendar,
   calcBestWeeklyStreak,
@@ -51,7 +51,7 @@ const ptBrInt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 
 function formatVolume(volumeKg: number, unit: WeightUnit): string {
   const safeKg = Number.isFinite(volumeKg) ? volumeKg : 0;
-  const converted = unit === 'lb' ? safeKg * KG_TO_LB : safeKg;
+  const converted = kgToDisplay(safeKg, unit);
   return `${ptBrInt.format(Math.round(converted))} ${unit}`;
 }
 

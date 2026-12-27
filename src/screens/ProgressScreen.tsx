@@ -66,7 +66,7 @@ import {
   isCustomDateRange,
   updateWeeklyGoal,
 } from '../db/progress';
-import { formatarPeso, KG_TO_LB } from '../domain/weight';
+import { formatarPeso, kgToDisplay } from '../domain/weight';
 import {
   calcWeeklyAverageSets,
   formatMuscleSeriesCount,
@@ -127,7 +127,7 @@ function formatDurationMinutes(min: number): string {
 /** Formata volume com separador de milhar brasileiro */
 function formatVolumeDisplay(volumeKg: number, unit: WeightUnit): string {
   const safeKg = Number.isFinite(volumeKg) ? volumeKg : 0;
-  const converted = unit === 'lb' ? safeKg * KG_TO_LB : safeKg;
+  const converted = kgToDisplay(safeKg, unit);
   return `${formatPtBrInt(converted)} ${unit}`;
 }
 

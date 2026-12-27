@@ -28,7 +28,7 @@ import {
   buildWorkoutExportPayload,
   copyPayloadToClipboard,
   sharePayloadAsFile,
-} from '../domain/transfer/exportWorkout';
+} from '../services/transfer/exportWorkout';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { ExerciseCard } from '../ui/ExerciseCard';
 import { CombinePairSheet } from '../ui/CombinePairSheet';
