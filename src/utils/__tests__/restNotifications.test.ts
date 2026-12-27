@@ -58,7 +58,12 @@ vi.mock('@notifee/react-native', () => ({
 vi.mock('../../db/client', () => ({
   getExpoDb: () => ({
     runSync: runSyncMock,
-    getAllSync: vi.fn(() => []),
+    getAllSync: vi.fn((sql: string) => {
+      if (sql.includes("status = 'in_progress'")) {
+        return [{ id: 'recovered-sess-1', workout_id: null }];
+      }
+      return [];
+    }),
   }),
 }));
 
@@ -88,6 +93,12 @@ import { useRestTimerStore } from '../../store/useRestTimerStore';
 describe('restNotifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    createChannelMock.mockResolvedValue('channel-id');
+    requestPermissionMock.mockResolvedValue({ authorizationStatus: 1 });
+    displayNotificationMock.mockResolvedValue('ongoing-id');
+    createTriggerNotificationMock.mockResolvedValue('alert-id');
+    cancelNotificationMock.mockResolvedValue(undefined);
+    onForegroundEventMock.mockReturnValue(() => {});
     __resetRestNotificationsForTests();
     useRestTimerStore.setState({
       sessionId: null,
@@ -278,5 +289,106 @@ describe('restNotifications', () => {
 
     expect(cancelNotificationMock).toHaveBeenCalledWith(ONGOING_NOTIFICATION_ID);
     expect(useRestTimerStore.getState().restEndsAt).toBeNull();
+  });
+
+  it('descarta agendamento em voo quando cancelRestNotification é chamado imediatamente (sem notificação órfã)', async () => {
+    let resolvePermission!: (val: { authorizationStatus: number }) => void;
+    const permissionStarted = new Promise<void>((resolveStarted) => {
+      requestPermissionMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePermission = resolve;
+            resolveStarted();
+          })
+      );
+    });
+
+    const restEndsAt = Date.now() + 90_000;
+    const schedulePromise = scheduleRestNotification(restEndsAt, {
+      exerciseName: 'Supino Reto',
+      nextSetNumber: 2,
+    });
+
+    await permissionStarted;
+    await cancelRestNotification();
+    resolvePermission({ authorizationStatus: 1 });
+    await schedulePromise;
+
+    expect(displayNotificationMock).not.toHaveBeenCalled();
+    expect(createTriggerNotificationMock).not.toHaveBeenCalled();
+    expect(cancelNotificationMock).toHaveBeenCalledWith(ONGOING_NOTIFICATION_ID);
+    expect(cancelNotificationMock).toHaveBeenCalledWith(ALERT_NOTIFICATION_ID);
+  });
+
+  it('permite retry em initRestNotifications se a primeira tentativa falhar', async () => {
+    createChannelMock
+      .mockRejectedValueOnce(new Error('Falha transitória'))
+      .mockResolvedValue('channel-id');
+
+    await initRestNotifications();
+    expect(onForegroundEventMock).not.toHaveBeenCalled();
+
+    await initRestNotifications();
+    // 1ª tentativa chama os 2 canais (1 falha, 1 resolve) + 2ª tentativa chama os 2 canais = 4
+    expect(createChannelMock).toHaveBeenCalledTimes(4);
+    expect(onForegroundEventMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('ação +30s com store vazia (pós-process death) atualiza store e persiste rest_end_at no SQLite', async () => {
+    const now = Date.now();
+    const fallbackEndsAt = now + 20_000;
+
+    await handleRestNotificationEvent({
+      type: 2,
+      detail: {
+        pressAction: { id: ACTION_ADD_30S },
+        notification: {
+          data: {
+            restEndsAt: String(fallbackEndsAt),
+            exerciseName: 'Agachamento Livre',
+            nextSetNumber: '3',
+            sessionId: 'sess-bg-99',
+          },
+        },
+      },
+    } as any);
+
+    const state = useRestTimerStore.getState();
+    expect(state.sessionId).toBe('sess-bg-99');
+    expect(state.restEndsAt).toBeGreaterThanOrEqual(fallbackEndsAt + 29_000);
+    expect(state.exerciseName).toBe('Agachamento Livre');
+    expect(state.nextSetNumber).toBe(3);
+
+    expect(runSyncMock).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE sessions'),
+      expect.arrayContaining(['sess-bg-99'])
+    );
+    expect(displayNotificationMock).toHaveBeenCalled();
+    expect(createTriggerNotificationMock).toHaveBeenCalled();
+  });
+
+  it('ação +30s com store vazia e sem sessionId na notificação recupera sessão ativa do SQLite', async () => {
+    const now = Date.now();
+    const fallbackEndsAt = now + 10_000;
+
+    await handleRestNotificationEvent({
+      type: 2,
+      detail: {
+        pressAction: { id: ACTION_ADD_30S },
+        notification: {
+          data: {
+            restEndsAt: String(fallbackEndsAt),
+          },
+        },
+      },
+    } as any);
+
+    const state = useRestTimerStore.getState();
+    expect(state.sessionId).toBe('recovered-sess-1');
+    expect(state.restEndsAt).toBeGreaterThanOrEqual(fallbackEndsAt + 29_000);
+    expect(runSyncMock).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE sessions'),
+      expect.arrayContaining(['recovered-sess-1'])
+    );
   });
 });

@@ -1,5 +1,46 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { calcularVolume, isSetInVolume, canGeneratePR } from '../../domain/sessionMath';
+import { formatarPeso } from '../../domain/weight';
+
+vi.mock('react-native', () => ({
+  View: 'View',
+  ScrollView: 'ScrollView',
+  Pressable: 'Pressable',
+  TextInput: 'TextInput',
+  BackHandler: { addEventListener: () => ({ remove: () => {} }) },
+  StyleSheet: { create: <T>(styles: T) => styles },
+}));
+vi.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: 'SafeAreaView',
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ reset: () => {}, navigate: () => {} }),
+  useRoute: () => ({ params: {} }),
+  useFocusEffect: () => {},
+}));
+vi.mock('@react-navigation/native-stack', () => ({}));
+vi.mock('lucide-react-native', () => new Proxy({}, { get: () => 'Icon' }));
+vi.mock('../../theme', () => ({
+  radii: { sm: 8, md: 12, pill: 999 },
+  fontFamilies: { outfitBold: 'Outfit-Bold', outfitSemiBold: 'Outfit-SemiBold', dmSansMedium: 'DMSans-Medium' },
+  spacing: { gutter: 12, buttonHeight: 52 },
+  withAlpha: (c: string) => c,
+}));
+vi.mock('../../theme/ThemeContext', () => ({
+  useTheme: () => ({ colors: {} }),
+  useThemedStyles: (fn: (c: any) => any) => fn({}),
+}));
+vi.mock('../../ui/Text', () => ({ Text: 'Text' }));
+vi.mock('../../ui/Card', () => ({ Card: 'Card' }));
+vi.mock('../../ui/haptics', () => ({ triggerHaptic: () => {} }));
+vi.mock('../../db/client', () => ({ getExpoDb: () => ({ getAllSync: () => [], runSync: () => {} }) }));
+
+import {
+  computePrDiffKg,
+  formatPrDeltaLabel,
+  formatVolumeDisplay,
+} from '../WorkoutSummaryScreen';
 
 describe('Tela 4.5 - Resumo do Treino Concluído (WorkoutSummaryScreen)', () => {
   describe('Cálculo de Volume Total e Formatação', () => {
@@ -117,20 +158,56 @@ describe('Tela 4.5 - Resumo do Treino Concluído (WorkoutSummaryScreen)', () => 
     });
 
     it('exibe "Volume recorde" quando o PR for exclusivamente de volume', () => {
-      const isPrWeight = false;
-      const isPrVolume = true;
-      const diffKg = null;
+      expect(formatPrDeltaLabel(null, 'kg', false)).toBe('Volume recorde');
+      expect(formatPrDeltaLabel(null, 'lb', false)).toBe('Volume recorde');
+    });
 
-      const badgeText =
-        diffKg !== null && diffKg > 0
-          ? `+${diffKg} kg recorde`
-          : isPrWeight
-            ? 'Carga recorde'
-            : isPrVolume
-              ? 'Volume recorde'
-              : 'Novo recorde';
+    it('calcula diffKg ignorando aquecimento, drop, micro-pausas e sessões futuras', () => {
+      const currentSessionId = 'sess_current';
+      const sessionEndedAt = 5000;
 
-      expect(badgeText).toBe('Volume recorde');
+      const history = [
+        // Válida anterior: 80 kg
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 80, type: 'normal', isWarmup: false, completedAt: 1900 },
+        // Inválidas anteriores mais pesadas (NÃO podem entrar no máximo)
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 120, type: 'warmup', isWarmup: true, completedAt: 1800 },
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 115, type: 'normal', isWarmup: true, completedAt: 1810 },
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 110, type: 'drop', isWarmup: false, completedAt: 1820 },
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 105, type: 'cluster', isWarmup: false, completedAt: 1830 },
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 105, type: 'muscle_round', isWarmup: false, completedAt: 1840 },
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 105, type: 'myo_reps', isWarmup: false, completedAt: 1850 },
+        { sessionId: 'sess_prev', sessionEndedAt: 2000, weight: 105, type: 'rest_pause', isWarmup: false, completedAt: 1860 },
+        // Sessão futura ou mesmo timestamp (NÃO pode entrar)
+        { sessionId: 'sess_same', sessionEndedAt: 5000, weight: 140, type: 'normal', isWarmup: false, completedAt: 4900 },
+        { sessionId: 'sess_future', sessionEndedAt: 8000, weight: 150, type: 'failure', isWarmup: false, completedAt: 7900 },
+        // Sessão atual (NÃO pode entrar)
+        { sessionId: 'sess_current', sessionEndedAt: 4900, weight: 100, type: 'normal', isWarmup: false, completedAt: 4800 },
+        // Série não concluída (NÃO pode entrar)
+        { sessionId: 'sess_prev2', sessionEndedAt: 3000, weight: 130, type: 'normal', isWarmup: false, completedAt: null },
+      ];
+
+      expect(computePrDiffKg(82.5, history, currentSessionId, sessionEndedAt)).toBe(2.5);
+      // Falha anterior válida também conta como base
+      const withFailure = [
+        ...history,
+        { sessionId: 'sess_prev2', sessionEndedAt: 3000, weight: 81, type: 'failure', isWarmup: false, completedAt: 2900 },
+      ];
+      expect(computePrDiffKg(82.5, withFailure, currentSessionId, sessionEndedAt)).toBe(1.5);
+      // Sem histórico válido anterior
+      expect(computePrDiffKg(82.5, [], currentSessionId, sessionEndedAt)).toBeNull();
+    });
+
+    it('formata delta de PR e cargas corretamente em kg e lb via helpers de weight.ts', () => {
+      expect(formatPrDeltaLabel(2.5, 'kg', true)).toBe(`+${formatarPeso(2.5, 'kg')} recorde`);
+      expect(formatPrDeltaLabel(2.5, 'lb', true)).toBe(`+${formatarPeso(2.5, 'lb')} recorde`);
+      expect(formatPrDeltaLabel(2.5, 'lb', true)).toContain('lb');
+      expect(formatPrDeltaLabel(2.5, 'lb', true)).not.toContain('kg');
+      expect(formatPrDeltaLabel(null, 'kg', true)).toBe('Carga recorde');
+    });
+
+    it('formata volume total na unidade ativa (kg e lb)', () => {
+      expect(formatVolumeDisplay(1000, 'kg')).toBe('1.000');
+      expect(formatVolumeDisplay(1000, 'lb')).toBe('2.205');
     });
   });
 

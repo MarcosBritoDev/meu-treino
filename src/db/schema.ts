@@ -86,7 +86,7 @@ export const workoutExercises = sqliteTable(
   'workout_exercises',
   {
     id: text('id').primaryKey(),
-    workoutId: text('workout_id').notNull().references(() => workouts.id),
+    workoutId: text('workout_id').notNull().references(() => workouts.id, { onDelete: 'cascade' }),
     exerciseId: text('exercise_id').notNull().references(() => exercises.id),
     position: integer('position').notNull().default(0),
     targetSets: integer('target_sets').notNull().default(3),
@@ -172,7 +172,7 @@ export const sessionExercises = sqliteTable(
   'session_exercises',
   {
     id: text('id').primaryKey(),
-    sessionId: text('session_id').notNull().references(() => sessions.id),
+    sessionId: text('session_id').notNull().references(() => sessions.id, { onDelete: 'cascade' }),
     exerciseId: text('exercise_id').notNull().references(() => exercises.id),
     position: integer('position').notNull().default(0),
     targetSets: integer('target_sets').notNull().default(3),
@@ -198,7 +198,7 @@ export const sets = sqliteTable(
   'sets',
   {
     id: text('id').primaryKey(),
-    sessionExerciseId: text('session_exercise_id').notNull().references(() => sessionExercises.id),
+    sessionExerciseId: text('session_exercise_id').notNull().references(() => sessionExercises.id, { onDelete: 'cascade' }),
     index: integer('index').notNull(),
     weight: real('weight').notNull(),
     reps: integer('reps').notNull(),

@@ -3,9 +3,14 @@ import { AppState, type AppStateStatus } from 'react-native';
 import {
   Accelerometer,
   Pedometer,
-  type AccelerometerMeasurement,
 } from 'expo-sensors';
 import type { CardioSource, CardioType } from '../db/schema';
+import {
+  createInitialDetectorState,
+  processPedalSample,
+  resetDetectorFilter,
+  type PedalDetectorState,
+} from '../domain/cardioDetector';
 
 export type CardioTrackerStatus = 'idle' | 'running' | 'paused' | 'finished';
 
@@ -41,80 +46,13 @@ interface SensorSubscription {
   remove: () => void;
 }
 
-interface PedalDetectorState {
-  baseline: number;
-  filtered: number;
-  isArmed: boolean;
-  lastPeakAtMs: number;
-}
-
 const TIMER_TICK_MS = 250;
 const ACCELEROMETER_INTERVAL_MS = 50; // 20 Hz
-
-// Parâmetros do filtro passa-baixa + detecção de picos para bicicleta ergométrica:
-// - BASELINE_ALPHA: estima lentamente a gravidade (~1g) independente da orientação do celular.
-// - LOW_PASS_ALPHA: suaviza ruído de alta frequência preservando a cadência da pedalada.
-// - PEAK_HIGH / PEAK_LOW: histerese para exigir queda do sinal antes de rearmar o detector.
-// - MIN_PEDAL_INTERVAL_MS: cooldown mínimo entre picos (350ms ≈ 171 RPM máx).
-const BASELINE_ALPHA = 0.04;
-const LOW_PASS_ALPHA = 0.28;
-const PEAK_HIGH_THRESHOLD = 0.14;
-const PEAK_LOW_THRESHOLD = 0.05;
-const MIN_PEDAL_INTERVAL_MS = 350;
 
 function getSensorSourceForModality(
   modality: CardioType
 ): Exclude<CardioSource, 'manual'> {
   return modality === 'bike' ? 'accelerometer' : 'pedometer';
-}
-
-function createInitialDetectorState(): PedalDetectorState {
-  return {
-    baseline: 1,
-    filtered: 0,
-    isArmed: true,
-    lastPeakAtMs: 0,
-  };
-}
-
-/**
- * Processa uma amostra 3D do acelerômetro com filtro passa-baixa exponencial,
- * histerese e cooldown mínimo. Retorna true quando um ciclo de pedalada é detectado.
- */
-function processPedalSample(
-  sample: AccelerometerMeasurement,
-  state: PedalDetectorState,
-  nowMs: number
-): boolean {
-  const magnitude = Math.sqrt(
-    sample.x * sample.x + sample.y * sample.y + sample.z * sample.z
-  );
-
-  // Atualiza a baseline de gravidade e extrai o componente dinâmico da aceleração
-  state.baseline += BASELINE_ALPHA * (magnitude - state.baseline);
-  const dynamicAccel = magnitude - state.baseline;
-
-  // Filtro passa-baixa exponencial (EMA) para eliminar vibrações rápidas da máquina
-  state.filtered += LOW_PASS_ALPHA * (dynamicAccel - state.filtered);
-
-  if (!state.isArmed) {
-    if (state.filtered <= PEAK_LOW_THRESHOLD) {
-      state.isArmed = true;
-    }
-    return false;
-  }
-
-  const elapsedSinceLastPeak = nowMs - state.lastPeakAtMs;
-  if (
-    state.filtered >= PEAK_HIGH_THRESHOLD &&
-    elapsedSinceLastPeak >= MIN_PEDAL_INTERVAL_MS
-  ) {
-    state.isArmed = false;
-    state.lastPeakAtMs = nowMs;
-    return true;
-  }
-
-  return false;
 }
 
 export function useCardioTracker(
@@ -130,6 +68,13 @@ export function useCardioTracker(
   const sensorSubRef = useRef<SensorSubscription | null>(null);
   const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isMountedRef = useRef(true);
+  const runIdRef = useRef(0);
+  const appStateRef = useRef<AppStateStatus>(
+    AppState.currentState === 'background' ||
+      AppState.currentState === 'inactive'
+      ? AppState.currentState
+      : 'active'
+  );
 
   // Refs para manter tempo exato mesmo com travamentos ou ida rápida para background
   const accumulatedMsRef = useRef(0);
@@ -183,12 +128,18 @@ export function useCardioTracker(
   }, [cleanupTimerInterval]);
 
   const attachSensorForModality = useCallback(
-    async (targetModality: CardioType): Promise<CardioSensorError | null> => {
+    async (
+      targetModality: CardioType,
+      runId: number
+    ): Promise<CardioSensorError | null> => {
       cleanupSensorSubscription();
+
+      const isStale = () => !isMountedRef.current || runIdRef.current !== runId;
 
       try {
         if (targetModality === 'bike') {
           const isAvailable = await Accelerometer.isAvailableAsync();
+          if (isStale()) return null;
           if (!isAvailable) {
             return {
               code: 'sensor_unavailable',
@@ -198,6 +149,7 @@ export function useCardioTracker(
           }
 
           const permission = await Accelerometer.requestPermissionsAsync();
+          if (isStale()) return null;
           if (!permission.granted) {
             return {
               code: 'permission_denied',
@@ -209,8 +161,8 @@ export function useCardioTracker(
           Accelerometer.setUpdateInterval(ACCELEROMETER_INTERVAL_MS);
           detectorRef.current = createInitialDetectorState();
 
-          sensorSubRef.current = Accelerometer.addListener((measurement) => {
-            if (!isMountedRef.current) return;
+          const sub = Accelerometer.addListener((measurement) => {
+            if (isStale()) return;
             const nowMs = Date.now();
             if (processPedalSample(measurement, detectorRef.current, nowMs)) {
               accumulatedCountRef.current += 1;
@@ -218,11 +170,18 @@ export function useCardioTracker(
             }
           });
 
+          if (isStale()) {
+            sub.remove();
+            return null;
+          }
+
+          sensorSubRef.current = sub;
           return null;
         }
 
         // Modalidades treadmill e stairs utilizam o Pedometer
         const isAvailable = await Pedometer.isAvailableAsync();
+        if (isStale()) return null;
         if (!isAvailable) {
           return {
             code: 'sensor_unavailable',
@@ -232,6 +191,7 @@ export function useCardioTracker(
         }
 
         const permission = await Pedometer.requestPermissionsAsync();
+        if (isStale()) return null;
         if (!permission.granted) {
           return {
             code: 'permission_denied',
@@ -242,15 +202,22 @@ export function useCardioTracker(
 
         sessionStepsOffsetRef.current = accumulatedCountRef.current;
 
-        sensorSubRef.current = Pedometer.watchStepCount((result) => {
-          if (!isMountedRef.current) return;
+        const sub = Pedometer.watchStepCount((result) => {
+          if (isStale()) return;
           const nextTotal = sessionStepsOffsetRef.current + Math.max(0, result.steps);
           accumulatedCountRef.current = nextTotal;
           setCount(nextTotal);
         });
 
+        if (isStale()) {
+          sub.remove();
+          return null;
+        }
+
+        sensorSubRef.current = sub;
         return null;
       } catch {
+        if (isStale()) return null;
         return {
           code: 'sensor_error',
           message:
@@ -264,6 +231,7 @@ export function useCardioTracker(
   const start = useCallback(async () => {
     if (status === 'running' || isBusy) return;
 
+    const runId = ++runIdRef.current;
     setIsBusy(true);
     setError(null);
 
@@ -275,9 +243,9 @@ export function useCardioTracker(
     setDurationSeconds(0);
     setCount(0);
 
-    const sensorError = await attachSensorForModality(modality);
+    const sensorError = await attachSensorForModality(modality, runId);
 
-    if (!isMountedRef.current) {
+    if (!isMountedRef.current || runIdRef.current !== runId) {
       cleanupSensorSubscription();
       return;
     }
@@ -302,6 +270,8 @@ export function useCardioTracker(
 
   const pause = useCallback(() => {
     if (status !== 'running') return;
+    runIdRef.current += 1;
+    setIsBusy(false);
     cleanupSensorSubscription();
     stopTimerClock();
     setStatus('paused');
@@ -310,12 +280,13 @@ export function useCardioTracker(
   const resume = useCallback(async () => {
     if (status !== 'paused' || isBusy) return;
 
+    const runId = ++runIdRef.current;
     setIsBusy(true);
     setError(null);
 
-    const sensorError = await attachSensorForModality(modality);
+    const sensorError = await attachSensorForModality(modality, runId);
 
-    if (!isMountedRef.current) {
+    if (!isMountedRef.current || runIdRef.current !== runId) {
       cleanupSensorSubscription();
       return;
     }
@@ -340,12 +311,15 @@ export function useCardioTracker(
 
   const finish = useCallback(() => {
     if (status !== 'running' && status !== 'paused') return;
+    runIdRef.current += 1;
+    setIsBusy(false);
     cleanupSensorSubscription();
     stopTimerClock();
     setStatus('finished');
   }, [cleanupSensorSubscription, status, stopTimerClock]);
 
   const reset = useCallback(() => {
+    runIdRef.current += 1;
     cleanupSensorSubscription();
     cleanupTimerInterval();
     accumulatedMsRef.current = 0;
@@ -377,13 +351,21 @@ export function useCardioTracker(
     setError(null);
   }, []);
 
-  // Ressincroniza o cronômetro ao voltar de segundo plano
+  // Ressincroniza o cronômetro e reseta o filtro do acelerômetro ao voltar de segundo plano
   useEffect(() => {
     const subscription = AppState.addEventListener(
       'change',
       (nextState: AppStateStatus) => {
-        if (nextState === 'active' && segmentStartedAtMsRef.current !== null) {
-          syncElapsedTime();
+        const previousState = appStateRef.current;
+        appStateRef.current = nextState;
+
+        if (nextState === 'active') {
+          if (segmentStartedAtMsRef.current !== null) {
+            syncElapsedTime();
+          }
+          if (previousState === 'background' || previousState === 'inactive') {
+            resetDetectorFilter(detectorRef.current);
+          }
         }
       }
     );
@@ -398,6 +380,7 @@ export function useCardioTracker(
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      runIdRef.current += 1;
       cleanupSensorSubscription();
       cleanupTimerInterval();
     };

@@ -1,5 +1,6 @@
 import { getExpoDb, runInTransaction } from './client';
 import { estimarDuracao } from '../domain/duration';
+import { calcEpley1RM } from '../domain/progressMath';
 import {
   formatTempoRelativoLog,
   calculateNextScheduledWorkoutIndex,
@@ -107,6 +108,141 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
     );
     const totalWorkouts = totalWorkoutsRows[0]?.count ?? 0;
 
+    if (groupRows.length === 0) {
+      return {
+        totalGroups: 0,
+        totalWorkouts,
+        groups: [],
+      };
+    }
+
+    // 3. Todos os treinos ativos desses grupos em lote
+    const groupIds = groupRows.map((g) => g.id);
+    const groupPlaceholders = groupIds.map(() => '?').join(', ');
+    type SummaryWorkoutRow = {
+      id: string;
+      groupId: string | null;
+      name: string;
+      position: number;
+    };
+    const allWorkoutRows = rawDb.getAllSync<SummaryWorkoutRow>(
+      `SELECT id, group_id AS groupId, name, position
+       FROM workouts
+       WHERE group_id IN (${groupPlaceholders}) AND is_active = 1
+       ORDER BY position ASC, name ASC`,
+      groupIds
+    );
+    const workoutsByGroup = new Map<string, SummaryWorkoutRow[]>();
+    for (const w of allWorkoutRows) {
+      if (!w.groupId) continue;
+      const list = workoutsByGroup.get(w.groupId);
+      if (list) {
+        list.push(w);
+      } else {
+        workoutsByGroup.set(w.groupId, [w]);
+      }
+    }
+
+    // 4. Último treino concluído por grupo ativo em lote
+    const activeGroupIds = groupRows
+      .filter((g) => Boolean(g.isActive) && (workoutsByGroup.get(g.id)?.length ?? 0) > 0)
+      .map((g) => g.id);
+    const lastWorkoutByGroup = new Map<string, string>();
+    if (activeGroupIds.length > 0) {
+      try {
+        const activeGroupPlaceholders = activeGroupIds.map(() => '?').join(', ');
+        const lastInGroupsRows = rawDb.getAllSync<{ groupId: string; workoutId: string }>(
+          `SELECT w.group_id AS groupId, s.workout_id AS workoutId
+           FROM sessions s
+           JOIN workouts w ON w.id = s.workout_id
+           WHERE s.status = 'completed' AND w.group_id IN (${activeGroupPlaceholders})
+           ORDER BY s.ended_at DESC, s.started_at DESC`,
+          activeGroupIds
+        );
+        for (const row of lastInGroupsRows) {
+          if (!lastWorkoutByGroup.has(row.groupId)) {
+            lastWorkoutByGroup.set(row.groupId, row.workoutId);
+          }
+        }
+      } catch {
+        // fallback mantém próximo treino como índice 0
+      }
+    }
+
+    // 5. Exercícios e séries de todos os treinos em lote
+    const allWorkoutIds = allWorkoutRows.map((w) => w.id);
+    type SummaryExRow = {
+      workoutExerciseId: string;
+      workoutId: string;
+      exerciseId: string;
+      name: string;
+      muscleGroup: string;
+      targetSets: number;
+      restS: number;
+      supersetId: string | null;
+      supersetType: SupersetType | null;
+    };
+    const exByWorkout = new Map<string, SummaryExRow[]>();
+    const setsByWorkoutExercise = new Map<string, { workoutExerciseId: string; type: string; restS: number | null }[]>();
+
+    if (allWorkoutIds.length > 0) {
+      const workoutPlaceholders = allWorkoutIds.map(() => '?').join(', ');
+      const allExRows = rawDb.getAllSync<SummaryExRow>(
+        `SELECT 
+          we.id AS workoutExerciseId,
+          we.workout_id AS workoutId,
+          we.exercise_id AS exerciseId,
+          e.name AS name,
+          e.muscle_group AS muscleGroup,
+          we.target_sets AS targetSets,
+          we.rest_s AS restS,
+          we.superset_id AS supersetId,
+          we.superset_type AS supersetType
+         FROM workout_exercises we
+         JOIN exercises e ON e.id = we.exercise_id
+         WHERE we.workout_id IN (${workoutPlaceholders})
+         ORDER BY we.position ASC`,
+        allWorkoutIds
+      );
+      for (const ex of allExRows) {
+        const list = exByWorkout.get(ex.workoutId);
+        if (list) {
+          list.push(ex);
+        } else {
+          exByWorkout.set(ex.workoutId, [ex]);
+        }
+      }
+
+      // Busca séries individuais em workout_exercise_sets
+      try {
+        const allSetsRows = rawDb.getAllSync<{
+          workoutExerciseId: string;
+          type: string;
+          restS: number | null;
+        }>(
+          `SELECT 
+            wes.workout_exercise_id AS workoutExerciseId,
+            wes.type AS type,
+            wes.rest_s AS restS
+           FROM workout_exercise_sets wes
+           JOIN workout_exercises we ON we.id = wes.workout_exercise_id
+           WHERE we.workout_id IN (${workoutPlaceholders})
+           ORDER BY wes.position ASC`,
+          allWorkoutIds
+        );
+        for (const s of allSetsRows) {
+          const list = setsByWorkoutExercise.get(s.workoutExerciseId);
+          if (list) {
+            list.push(s);
+          } else {
+            setsByWorkoutExercise.set(s.workoutExerciseId, [s]);
+          }
+        }
+      } catch {
+        // fallback caso a tabela não exista ou haja erro
+      }
+    }
+
     const groups: WorkoutGroupDetail[] = [];
 
     for (let gIdx = 0; gIdx < groupRows.length; gIdx++) {
@@ -114,38 +250,13 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
       const isGroupActive = Boolean(g.isActive);
 
       // Treinos deste grupo
-      const workoutRows = rawDb.getAllSync<{
-        id: string;
-        groupId: string | null;
-        name: string;
-        position: number;
-      }>(
-        `SELECT id, group_id AS groupId, name, position
-         FROM workouts
-         WHERE group_id = ? AND is_active = 1
-         ORDER BY position ASC, name ASC`,
-        [g.id]
-      );
+      const workoutRows = workoutsByGroup.get(g.id) ?? [];
 
       // Determina o próximo treino recomendado do ciclo para o grupo ativo
       let nextWorkoutIndex = -1;
       if (isGroupActive && workoutRows.length > 0) {
-        try {
-          const lastInGroupRows = rawDb.getAllSync<{ workout_id: string }>(
-            `SELECT workout_id 
-             FROM sessions 
-             WHERE status = 'completed' AND workout_id IN (
-               SELECT id FROM workouts WHERE group_id = ?
-             )
-             ORDER BY ended_at DESC, started_at DESC
-             LIMIT 1`,
-            [g.id]
-          );
-          const lastWorkoutId = lastInGroupRows[0]?.workout_id || null;
-          nextWorkoutIndex = calculateNextScheduledWorkoutIndex(workoutRows, lastWorkoutId);
-        } catch {
-          nextWorkoutIndex = 0;
-        }
+        const lastWorkoutId = lastWorkoutByGroup.get(g.id) || null;
+        nextWorkoutIndex = calculateNextScheduledWorkoutIndex(workoutRows, lastWorkoutId);
       }
 
       const workouts: WorkoutItemDetail[] = [];
@@ -158,60 +269,14 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
         const isNext = isGroupActive && (wIdx === (nextWorkoutIndex >= 0 ? nextWorkoutIndex : 0));
 
         // Exercícios deste treino
-        const exRows = rawDb.getAllSync<{
-          workoutExerciseId: string;
-          exerciseId: string;
-          name: string;
-          muscleGroup: string;
-          targetSets: number;
-          restS: number;
-          supersetId: string | null;
-          supersetType: SupersetType | null;
-        }>(
-          `SELECT 
-            we.id AS workoutExerciseId,
-            we.exercise_id AS exerciseId,
-            e.name AS name,
-            e.muscle_group AS muscleGroup,
-            we.target_sets AS targetSets,
-            we.rest_s AS restS,
-            we.superset_id AS supersetId,
-            we.superset_type AS supersetType
-           FROM workout_exercises we
-           JOIN exercises e ON e.id = we.exercise_id
-           WHERE we.workout_id = ?
-           ORDER BY we.position ASC`,
-          [w.id]
-        );
-
-        // Busca séries individuais em workout_exercise_sets
-        let setsRows: { workoutExerciseId: string; type: string; restS: number | null }[] = [];
-        try {
-          setsRows = rawDb.getAllSync<{
-            workoutExerciseId: string;
-            type: string;
-            restS: number | null;
-          }>(
-            `SELECT 
-              wes.workout_exercise_id AS workoutExerciseId,
-              wes.type AS type,
-              wes.rest_s AS restS
-             FROM workout_exercise_sets wes
-             JOIN workout_exercises we ON we.id = wes.workout_exercise_id
-             WHERE we.workout_id = ?
-             ORDER BY wes.position ASC`,
-            [w.id]
-          );
-        } catch {
-          // fallback caso a tabela não exista ou haja erro
-        }
+        const exRows = exByWorkout.get(w.id) ?? [];
 
         const exercises: WorkoutExerciseSummary[] = [];
         let totalSets = 0;
         const durExercises: { targetSets: number; restS: number; supersetId?: string | null; supersetType?: SupersetType | null }[] = [];
 
         for (const ex of exRows) {
-          const matchingSets = setsRows.filter((s) => s.workoutExerciseId === ex.workoutExerciseId);
+          const matchingSets = setsByWorkoutExercise.get(ex.workoutExerciseId) ?? [];
           let warmupCount = 0;
           let otherCount = 0;
 
@@ -360,12 +425,14 @@ export function getWorkoutGroupsSummary(): WorkoutSummaryResult {
  */
 export function setActiveGroup(groupId: string): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   rawDb.execSync(`
     UPDATE groups SET is_active = 0;
   `);
   rawDb.runSync(`
     UPDATE groups SET is_active = 1 WHERE id = ?;
   `, [groupId]);
+  });
 }
 
 /**
@@ -373,6 +440,7 @@ export function setActiveGroup(groupId: string): void {
  */
 export function duplicateGroup(groupId: string): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
 
   const groupRows = rawDb.getAllSync<{
     name: string;
@@ -476,6 +544,7 @@ export function duplicateGroup(groupId: string): void {
       }
     }
   }
+  });
 }
 
 /**
@@ -483,6 +552,7 @@ export function duplicateGroup(groupId: string): void {
  */
 export function deleteGroup(groupId: string): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
 
   // Busca IDs dos treinos deste grupo
   const workouts = rawDb.getAllSync<{ id: string }>(
@@ -510,6 +580,7 @@ export function deleteGroup(groupId: string): void {
       rawDb.runSync(`UPDATE groups SET is_active = 1 WHERE id = ?`, [firstGroup[0].id]);
     }
   }
+  });
 }
 
 /**
@@ -518,6 +589,7 @@ export function deleteGroup(groupId: string): void {
  */
 export function seedDefaultPPLGroup(): string {
   const rawDb = getExpoDb();
+  return runInTransaction(rawDb, () => {
 
   // Verifica idempotência: se já existir um grupo com o nome "PPL", ativa e retorna
   const existing = rawDb.getAllSync<{ id: string }>(
@@ -636,6 +708,7 @@ export function seedDefaultPPLGroup(): string {
   });
 
   return groupId;
+  });
 }
 
 export interface InProgressSessionInfo {
@@ -688,13 +761,13 @@ export function discardInProgressSession(): void {
 
 /**
  * Estima a carga de 1RM do exercício a partir das séries concluídas no histórico.
- * Utiliza a fórmula de Epley: 1RM = peso * (1 + reps / 30).
+ * Reutiliza `calcEpley1RM` do domínio (exclui warmup, drop, micro-pausa e respeita o limite de reps).
  */
-export function getExerciseEstimated1Rm(exerciseId: string): number | null {
+export function getExerciseEstimated1Rm(exerciseId: string, maxReps?: number): number | null {
   try {
     const rawDb = getExpoDb();
-    const rows = rawDb.getAllSync<{ weight: number; reps: number }>(
-      `SELECT st.weight, st.reps
+    const rows = rawDb.getAllSync<{ weight: number; reps: number; type: string | null }>(
+      `SELECT st.weight, st.reps, st.type
        FROM sets st
        JOIN session_exercises se ON st.session_exercise_id = se.id
        JOIN sessions s ON se.session_id = s.id
@@ -704,7 +777,7 @@ export function getExerciseEstimated1Rm(exerciseId: string): number | null {
     if (rows.length === 0) return null;
     let max1Rm = 0;
     for (const r of rows) {
-      const e1rm = r.reps === 1 ? r.weight : r.weight * (1 + r.reps / 30);
+      const e1rm = calcEpley1RM(r.weight, r.reps, r.type, maxReps);
       if (e1rm > max1Rm) max1Rm = e1rm;
     }
     return max1Rm > 0 ? Math.round(max1Rm * 10) / 10 : null;
@@ -1190,26 +1263,30 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
       }
     }
 
-    const workouts: GroupDetailWorkoutItem[] = [];
-    let groupTotalEstSeconds = 0;
+    // 5. Exercícios, séries e último log de todas as fichas em lote
+    const workoutIds = workoutRows.map((w) => w.id);
+    type DetailExRow = {
+      workoutExerciseId: string;
+      workoutId: string;
+      exerciseId: string;
+      name: string;
+      muscleGroup: string;
+      targetSets: number;
+      restS: number;
+      supersetId: string | null;
+      supersetType: SupersetType | null;
+    };
+    const exByWorkout = new Map<string, DetailExRow[]>();
+    const setsByWorkoutExercise = new Map<string, { workoutExerciseId: string; type: string; restS: number | null }[]>();
+    const lastLogByWorkout = new Map<string, number | null>();
 
-    for (let wIdx = 0; wIdx < workoutRows.length; wIdx++) {
-      const w = workoutRows[wIdx];
-      const code = `Rotina A-${wIdx + 1}`;
+    if (workoutIds.length > 0) {
+      const workoutPlaceholders = workoutIds.map(() => '?').join(', ');
 
-      // Exercícios
-      const exRows = rawDb.getAllSync<{
-        workoutExerciseId: string;
-        exerciseId: string;
-        name: string;
-        muscleGroup: string;
-        targetSets: number;
-        restS: number;
-        supersetId: string | null;
-        supersetType: SupersetType | null;
-      }>(
+      const allExRows = rawDb.getAllSync<DetailExRow>(
         `SELECT 
           we.id AS workoutExerciseId,
+          we.workout_id AS workoutId,
           we.exercise_id AS exerciseId,
           e.name AS name,
           e.muscle_group AS muscleGroup,
@@ -1219,15 +1296,22 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
           we.superset_type AS supersetType
          FROM workout_exercises we
          JOIN exercises e ON e.id = we.exercise_id
-         WHERE we.workout_id = ?
+         WHERE we.workout_id IN (${workoutPlaceholders})
          ORDER BY we.position ASC`,
-        [w.id]
+        workoutIds
       );
+      for (const ex of allExRows) {
+        const list = exByWorkout.get(ex.workoutId);
+        if (list) {
+          list.push(ex);
+        } else {
+          exByWorkout.set(ex.workoutId, [ex]);
+        }
+      }
 
       // Busca séries individuais em workout_exercise_sets
-      let setsRows: { workoutExerciseId: string; type: string; restS: number | null }[] = [];
       try {
-        setsRows = rawDb.getAllSync<{
+        const allSetsRows = rawDb.getAllSync<{
           workoutExerciseId: string;
           type: string;
           restS: number | null;
@@ -1238,20 +1322,51 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
             wes.rest_s AS restS
            FROM workout_exercise_sets wes
            JOIN workout_exercises we ON we.id = wes.workout_exercise_id
-           WHERE we.workout_id = ?
+           WHERE we.workout_id IN (${workoutPlaceholders})
            ORDER BY wes.position ASC`,
-          [w.id]
+          workoutIds
         );
+        for (const s of allSetsRows) {
+          const list = setsByWorkoutExercise.get(s.workoutExerciseId);
+          if (list) {
+            list.push(s);
+          } else {
+            setsByWorkoutExercise.set(s.workoutExerciseId, [s]);
+          }
+        }
       } catch {
         // fallback
       }
+
+      // Último log de cada ficha em lote
+      const lastLogsRows = rawDb.getAllSync<{ workoutId: string; endedAt: number | null }>(
+        `SELECT workout_id AS workoutId, MAX(ended_at) AS endedAt
+         FROM sessions
+         WHERE workout_id IN (${workoutPlaceholders}) AND status = 'completed'
+         GROUP BY workout_id`,
+        workoutIds
+      );
+      for (const row of lastLogsRows) {
+        lastLogByWorkout.set(row.workoutId, row.endedAt ?? null);
+      }
+    }
+
+    const workouts: GroupDetailWorkoutItem[] = [];
+    let groupTotalEstSeconds = 0;
+
+    for (let wIdx = 0; wIdx < workoutRows.length; wIdx++) {
+      const w = workoutRows[wIdx];
+      const code = `Rotina A-${wIdx + 1}`;
+
+      // Exercícios
+      const exRows = exByWorkout.get(w.id) ?? [];
 
       const exercises: WorkoutExerciseSummary[] = [];
       let totalSets = 0;
       const durExercises: { targetSets: number; restS: number; supersetId?: string | null; supersetType?: SupersetType | null }[] = [];
 
       for (const ex of exRows) {
-        const matchingSets = setsRows.filter((s) => s.workoutExerciseId === ex.workoutExerciseId);
+        const matchingSets = setsByWorkoutExercise.get(ex.workoutExerciseId) ?? [];
         let warmupCount = 0;
         let otherCount = 0;
 
@@ -1319,15 +1434,7 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
       const extraExerciseCount = Math.max(0, exercises.length - 4);
 
       // Último log desta ficha específica
-      const lastWorkoutLog = rawDb.getAllSync<{ endedAt: number | null }>(
-        `SELECT ended_at AS endedAt
-         FROM sessions
-         WHERE workout_id = ? AND status = 'completed'
-         ORDER BY ended_at DESC
-         LIMIT 1`,
-        [w.id]
-      );
-      const lastLogText = formatTempoRelativoLog(lastWorkoutLog[0]?.endedAt ?? null);
+      const lastLogText = formatTempoRelativoLog(lastLogByWorkout.get(w.id) ?? null);
 
       const isScheduledForToday = wIdx === scheduledWorkoutIndex;
 
@@ -1383,6 +1490,7 @@ export function getGroupDetail(groupId: string): GroupDetailResult | null {
  */
 export function duplicateWorkout(workoutId: string): string {
   const rawDb = getExpoDb();
+  return runInTransaction(rawDb, () => {
   const rows = rawDb.getAllSync<{ groupId: string; name: string; position: number }>(
     `SELECT group_id AS groupId, name, position FROM workouts WHERE id = ? LIMIT 1`,
     [workoutId]
@@ -1455,6 +1563,7 @@ export function duplicateWorkout(workoutId: string): string {
   }
 
   return newId;
+  });
 }
 
 /**
@@ -1462,9 +1571,11 @@ export function duplicateWorkout(workoutId: string): string {
  */
 export function deleteWorkout(workoutId: string): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   rawDb.runSync(`DELETE FROM workout_exercises WHERE workout_id = ?`, [workoutId]);
   rawDb.runSync(`UPDATE sessions SET workout_id = NULL WHERE workout_id = ?`, [workoutId]);
   rawDb.runSync(`DELETE FROM workouts WHERE id = ?`, [workoutId]);
+  });
 }
 
 /**
@@ -1489,6 +1600,7 @@ export function moveWorkoutToGroup(workoutId: string, targetGroupId: string): vo
  */
 export function reorderWorkout(workoutId: string, direction: 'up' | 'down'): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   const current = rawDb.getAllSync<{ id: string; groupId: string; position: number }>(
     `SELECT id, group_id AS groupId, position FROM workouts WHERE id = ? LIMIT 1`,
     [workoutId]
@@ -1512,6 +1624,7 @@ export function reorderWorkout(workoutId: string, direction: 'up' | 'down'): voi
   // Troca de posição
   rawDb.runSync(`UPDATE workouts SET position = ? WHERE id = ?`, [neighbor.position, curr.id]);
   rawDb.runSync(`UPDATE workouts SET position = ? WHERE id = ?`, [curr.position, neighbor.id]);
+  });
 }
 
 /**
@@ -1683,6 +1796,7 @@ export function saveWorkoutExerciseSets(
   sets: Array<Omit<PlannedSet, 'position'> | PlannedSet | any>
 ): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   rawDb.runSync(`DELETE FROM workout_exercise_sets WHERE workout_exercise_id = ?`, [workoutExerciseId]);
 
   for (let i = 0; i < sets.length; i++) {
@@ -1731,6 +1845,7 @@ export function saveWorkoutExerciseSets(
       ]
     );
   }
+  });
 }
 
 /**
@@ -2030,6 +2145,7 @@ export function saveWorkout(
   }
 ): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
 
   rawDb.runSync(
     `UPDATE workouts 
@@ -2137,6 +2253,7 @@ export function saveWorkout(
   }
 
   cleanOrphanSupersets(workoutId);
+  });
 }
 
 /**
@@ -2282,6 +2399,7 @@ export function linkExercisesPair(
   type: SupersetType
 ): string {
   const rawDb = getExpoDb();
+  return runInTransaction(rawDb, () => {
 
   // Verifica se estão em workout_exercises
   let isWorkout = true;
@@ -2353,6 +2471,7 @@ export function linkExercisesPair(
   );
 
   return supersetId;
+  });
 }
 
 /**
@@ -2362,6 +2481,7 @@ export function linkExercisesPair(
  */
 export function unlinkExercisePair(supersetId: string): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   rawDb.runSync(
     `UPDATE workout_exercises SET superset_id = NULL, superset_type = NULL WHERE superset_id = ?`,
     [supersetId]
@@ -2370,6 +2490,7 @@ export function unlinkExercisePair(supersetId: string): void {
     `UPDATE session_exercises SET superset_id = NULL, superset_type = NULL WHERE superset_id = ?`,
     [supersetId]
   );
+  });
 }
 
 /**
@@ -2377,6 +2498,7 @@ export function unlinkExercisePair(supersetId: string): void {
  */
 export function deleteWorkoutExercise(workoutExerciseId: string): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   const row = rawDb.getAllSync<{ workoutId: string }>(
     `SELECT workout_id AS workoutId FROM workout_exercises WHERE id = ?`,
     [workoutExerciseId]
@@ -2385,6 +2507,7 @@ export function deleteWorkoutExercise(workoutExerciseId: string): void {
   if (row) {
     cleanOrphanSupersets(row.workoutId);
   }
+  });
 }
 
 /**
@@ -2392,6 +2515,7 @@ export function deleteWorkoutExercise(workoutExerciseId: string): void {
  */
 export function reorderWorkoutExercises(workoutId: string, orderedExerciseIds: string[]): void {
   const rawDb = getExpoDb();
+  runInTransaction(rawDb, () => {
   for (let pos = 0; pos < orderedExerciseIds.length; pos++) {
     rawDb.runSync(
       `UPDATE workout_exercises SET position = ? WHERE workout_id = ? AND (id = ? OR exercise_id = ?)`,
@@ -2399,6 +2523,7 @@ export function reorderWorkoutExercises(workoutId: string, orderedExerciseIds: s
     );
   }
   cleanOrphanSupersets(workoutId);
+  });
 }
 
 

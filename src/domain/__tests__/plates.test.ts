@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { calculatePlates } from '../plates';
+import {
+  BAR_OPTIONS_LB,
+  DEFAULT_PLATES_LB,
+  calculatePlates,
+  getPlateVisualSpec,
+} from '../plates';
 
 describe('Plate Calculator Domain', () => {
   it('calculates plates correctly for 80kg with a 20kg bar', () => {
@@ -58,5 +63,32 @@ describe('Plate Calculator Domain', () => {
     expect(customResult.weightPerSide).toBe(0);
     expect(customResult.remainder).toBe(1);
     expect(customResult.platesPerSide).toEqual([]);
+  });
+
+  it('ignores non-positive/invalid/duplicate plates and handles NaN/negative weights', () => {
+    const res = calculatePlates(80, 20, [0, -5, Number.NaN, 25, 25, 5]);
+    expect(res.weightPerSide).toBe(30);
+    expect(res.platesPerSide).toEqual([
+      { plate: 25, count: 1 },
+      { plate: 5, count: 1 },
+    ]);
+
+    expect(calculatePlates(Number.NaN, 20)).toEqual({
+      targetWeight: 0,
+      barWeight: 20,
+      weightPerSide: 0,
+      platesPerSide: [],
+      totalActualWeight: 20,
+      remainder: 0,
+    });
+  });
+
+  it('calculates lb plates and returns visual specs', () => {
+    const barLb = BAR_OPTIONS_LB[0].weight; // 45lb
+    const res = calculatePlates(135, barLb, DEFAULT_PLATES_LB);
+    expect(res.platesPerSide).toEqual([{ plate: 45, count: 1 }]);
+    expect(res.remainder).toBe(0);
+    expect(getPlateVisualSpec(45, 'lb').color).toBe('#EF4444');
+    expect(getPlateVisualSpec(7.5, 'kg').width).toBeGreaterThan(0);
   });
 });

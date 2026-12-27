@@ -92,7 +92,7 @@ export function calcDoubleProgressionSuggestion(input: {
   }
 
   const daysSinceLastSession = (now - lastSessionAt) / MS_PER_DAY;
-  if (daysSinceLastSession > MAX_DAYS_SINCE_LAST_SESSION) {
+  if (daysSinceLastSession < 0 || daysSinceLastSession > MAX_DAYS_SINCE_LAST_SESSION) {
     return null;
   }
 
@@ -150,12 +150,13 @@ export function calcDoubleProgressionSuggestion(input: {
       return null;
     }
 
-    for (const set of validSets) {
+    const setsToCheck = validSets.slice(0, expectedCount);
+    for (const set of setsToCheck) {
       if (Number(set.reps) < Number(set.repMax)) {
         return null;
       }
     }
-    matchedLastSets.push(...validSets);
+    matchedLastSets.push(...setsToCheck);
   }
 
   const maxWeightKg = Math.max(...matchedLastSets.map((set) => Number(set.weightKg)));

@@ -1,6 +1,7 @@
-import { getExpoDb } from './client';
+import { getExpoDb, runInTransaction } from './client';
 import { ExerciseItemData, type EvolutionPoint } from '../domain/search';
 import {
+  isDumbbellEquipment,
   parseSecondaryMuscles,
   serializeSecondaryMuscles,
   sanitizeSecondaryMuscles,
@@ -470,7 +471,7 @@ export function getExerciseSessionHistory(
       `SELECT equipment FROM exercises WHERE id = ?`,
       [exerciseId]
     );
-    const isDumbbell = exRows[0]?.equipment?.trim().toLowerCase() === 'halteres';
+    const isDumbbell = isDumbbellEquipment(exRows[0]?.equipment);
     const multiplier = isDumbbell ? 2 : 1;
 
     // Sessões distintas onde o exercício esteve presente
@@ -490,21 +491,40 @@ export function getExerciseSessionHistory(
       [exerciseId]
     );
 
+    if (sessionRows.length === 0) {
+      return [];
+    }
+
+    const sessionExerciseIds = sessionRows.map((s) => s.sessionExerciseId);
+    const placeholders = sessionExerciseIds.map(() => '?').join(', ');
+    type HistorySetRow = {
+      sessionExerciseId: string;
+      weight: number;
+      reps: number;
+      rpe: number | null;
+    };
+    const allSetRows = rawDb.getAllSync<HistorySetRow>(
+      `SELECT session_exercise_id AS sessionExerciseId, weight, reps, rpe
+       FROM sets
+       WHERE session_exercise_id IN (${placeholders}) AND completed_at IS NOT NULL AND is_warmup = 0
+       ORDER BY weight DESC, reps DESC`,
+      sessionExerciseIds
+    );
+    const setsBySeId = new Map<string, HistorySetRow[]>();
+    for (const r of allSetRows) {
+      const list = setsBySeId.get(r.sessionExerciseId);
+      if (list) {
+        list.push(r);
+      } else {
+        setsBySeId.set(r.sessionExerciseId, [r]);
+      }
+    }
+
     const history: ExerciseSessionHistoryItem[] = [];
 
     for (const sRow of sessionRows) {
       // Séries concluídas dessa sessão
-      const setRows = rawDb.getAllSync<{
-        weight: number;
-        reps: number;
-        rpe: number | null;
-      }>(
-        `SELECT weight, reps, rpe
-         FROM sets
-         WHERE session_exercise_id = ? AND completed_at IS NOT NULL AND is_warmup = 0
-         ORDER BY weight DESC, reps DESC`,
-        [sRow.sessionExerciseId]
-      );
+      const setRows = setsBySeId.get(sRow.sessionExerciseId) ?? [];
 
       if (setRows.length === 0) continue;
 
@@ -662,41 +682,43 @@ export function getActiveWorkouts(): WorkoutOption[] {
  */
 export function addExerciseToWorkout(workoutId: string, exerciseId: string): void {
   const rawDb = getExpoDb();
-  const id = `we_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  runInTransaction(rawDb, () => {
+    const id = `we_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-  // Obtém o descanso padrão e default_target_type do exercício
-  const exRow = rawDb.getAllSync<{ defaultRestS: number; defaultTargetType: string }>(
-    'SELECT default_rest_s AS defaultRestS, default_target_type AS defaultTargetType FROM exercises WHERE id = ? LIMIT 1',
-    [exerciseId]
-  );
-  const defaultRestS = exRow[0]?.defaultRestS ?? 90;
-  const isTime = exRow[0]?.defaultTargetType === 'time';
-  const repsMode = isTime ? 'time' : 'reps_range';
-  const repMin = isTime ? 45 : 8;
-  const repMax = isTime ? 45 : 12;
-
-  // Próxima posição no treino
-  const maxPosRow = rawDb.getAllSync<{ maxPos: number | null }>(
-    'SELECT MAX(position) AS maxPos FROM workout_exercises WHERE workout_id = ?',
-    [workoutId]
-  );
-  const nextPos = (maxPosRow[0]?.maxPos ?? -1) + 1;
-
-  rawDb.runSync(
-    `INSERT INTO workout_exercises (
-      id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note
-    ) VALUES (?, ?, ?, ?, 3, ?, ?, ?, NULL)`,
-    [id, workoutId, exerciseId, nextPos, repMin, repMax, defaultRestS]
-  );
-
-  for (let sIdx = 0; sIdx < 3; sIdx++) {
-    rawDb.runSync(
-      `INSERT INTO workout_exercise_sets (
-        id, workout_exercise_id, position, type, reps_mode, min_reps, max_reps, effort_mode, rest_s
-      ) VALUES (?, ?, ?, 'normal', ?, ?, ?, 'none', NULL)`,
-      [`wes_${id}_${sIdx}`, id, sIdx, repsMode, repMin, repMax]
+    // Obtém o descanso padrão e default_target_type do exercício
+    const exRow = rawDb.getAllSync<{ defaultRestS: number; defaultTargetType: string }>(
+      'SELECT default_rest_s AS defaultRestS, default_target_type AS defaultTargetType FROM exercises WHERE id = ? LIMIT 1',
+      [exerciseId]
     );
-  }
+    const defaultRestS = exRow[0]?.defaultRestS ?? 90;
+    const isTime = exRow[0]?.defaultTargetType === 'time';
+    const repsMode = isTime ? 'time' : 'reps_range';
+    const repMin = isTime ? 45 : 8;
+    const repMax = isTime ? 45 : 12;
+
+    // Próxima posição no treino
+    const maxPosRow = rawDb.getAllSync<{ maxPos: number | null }>(
+      'SELECT MAX(position) AS maxPos FROM workout_exercises WHERE workout_id = ?',
+      [workoutId]
+    );
+    const nextPos = (maxPosRow[0]?.maxPos ?? -1) + 1;
+
+    rawDb.runSync(
+      `INSERT INTO workout_exercises (
+        id, workout_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, note
+      ) VALUES (?, ?, ?, ?, 3, ?, ?, ?, NULL)`,
+      [id, workoutId, exerciseId, nextPos, repMin, repMax, defaultRestS]
+    );
+
+    for (let sIdx = 0; sIdx < 3; sIdx++) {
+      rawDb.runSync(
+        `INSERT INTO workout_exercise_sets (
+          id, workout_exercise_id, position, type, reps_mode, min_reps, max_reps, effort_mode, rest_s
+        ) VALUES (?, ?, ?, 'normal', ?, ?, ?, 'none', NULL)`,
+        [`wes_${id}_${sIdx}`, id, sIdx, repsMode, repMin, repMax]
+      );
+    }
+  });
 }
 
 /**
@@ -705,42 +727,44 @@ export function addExerciseToWorkout(workoutId: string, exerciseId: string): voi
  */
 export function addExerciseToSession(sessionId: string, exerciseId: string): string {
   const rawDb = getExpoDb();
-  const seId = `se_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  return runInTransaction(rawDb, () => {
+    const seId = `se_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
-  const exRow = rawDb.getAllSync<{ defaultRestS: number; defaultTargetType: string }>(
-    'SELECT default_rest_s AS defaultRestS, default_target_type AS defaultTargetType FROM exercises WHERE id = ? LIMIT 1',
-    [exerciseId]
-  );
-  const defaultRestS = exRow[0]?.defaultRestS ?? 90;
-  const isTime = exRow[0]?.defaultTargetType === 'time';
-  const repsMode = isTime ? 'time' : 'reps_range';
-  const repMin = isTime ? 45 : 8;
-  const repMax = isTime ? 45 : 12;
-  const initialReps = isTime ? 45 : 10;
-  const initialWeight = isTime ? 0 : 20.0;
-
-  const maxPosRow = rawDb.getAllSync<{ maxPos: number | null }>(
-    `SELECT MAX(position) as maxPos FROM session_exercises WHERE session_id = ?`,
-    [sessionId]
-  );
-  const nextPos = (maxPosRow[0]?.maxPos ?? -1) + 1;
-
-  rawDb.runSync(
-    `INSERT INTO session_exercises (id, session_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, is_session_only)
-     VALUES (?, ?, ?, ?, 3, ?, ?, ?, 1)`,
-    [seId, sessionId, exerciseId, nextPos, repMin, repMax, defaultRestS]
-  );
-
-  for (let s = 1; s <= 3; s++) {
-    const setId = `set_${Date.now()}_${s}_${Math.random().toString(36).substring(2, 6)}`;
-    rawDb.runSync(
-      `INSERT INTO sets (id, session_exercise_id, "index", weight, reps, is_warmup, is_pr_weight, is_pr_volume, type, reps_mode, min_reps, max_reps, effort_mode, is_session_only)
-       VALUES (?, ?, ?, ?, ?, 0, 0, 0, 'normal', ?, ?, ?, 'none', 1)`,
-      [setId, seId, s, initialWeight, initialReps, repsMode, repMin, repMax]
+    const exRow = rawDb.getAllSync<{ defaultRestS: number; defaultTargetType: string }>(
+      'SELECT default_rest_s AS defaultRestS, default_target_type AS defaultTargetType FROM exercises WHERE id = ? LIMIT 1',
+      [exerciseId]
     );
-  }
+    const defaultRestS = exRow[0]?.defaultRestS ?? 90;
+    const isTime = exRow[0]?.defaultTargetType === 'time';
+    const repsMode = isTime ? 'time' : 'reps_range';
+    const repMin = isTime ? 45 : 8;
+    const repMax = isTime ? 45 : 12;
+    const initialReps = isTime ? 45 : 10;
+    const initialWeight = isTime ? 0 : 20.0;
 
-  return seId;
+    const maxPosRow = rawDb.getAllSync<{ maxPos: number | null }>(
+      `SELECT MAX(position) as maxPos FROM session_exercises WHERE session_id = ?`,
+      [sessionId]
+    );
+    const nextPos = (maxPosRow[0]?.maxPos ?? -1) + 1;
+
+    rawDb.runSync(
+      `INSERT INTO session_exercises (id, session_id, exercise_id, position, target_sets, rep_min, rep_max, rest_s, is_session_only)
+       VALUES (?, ?, ?, ?, 3, ?, ?, ?, 1)`,
+      [seId, sessionId, exerciseId, nextPos, repMin, repMax, defaultRestS]
+    );
+
+    for (let s = 1; s <= 3; s++) {
+      const setId = `set_${Date.now()}_${s}_${Math.random().toString(36).substring(2, 6)}`;
+      rawDb.runSync(
+        `INSERT INTO sets (id, session_exercise_id, "index", weight, reps, is_warmup, is_pr_weight, is_pr_volume, type, reps_mode, min_reps, max_reps, effort_mode, is_session_only)
+         VALUES (?, ?, ?, ?, ?, 0, 0, 0, 'normal', ?, ?, ?, 'none', 1)`,
+        [setId, seId, s, initialWeight, initialReps, repsMode, repMin, repMax]
+      );
+    }
+
+    return seId;
+  });
 }
 
 /**

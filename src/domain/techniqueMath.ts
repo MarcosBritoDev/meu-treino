@@ -84,8 +84,55 @@ export function isMicroPauseTechnique(
   );
 }
 
+function toFiniteNonNegative(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function toPositiveInt(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
+}
+
+function sanitizeParsedConfig(
+  type: MicroPauseSetType,
+  raw: Record<string, unknown>
+): TechniqueConfig {
+  if (type === 'cluster') {
+    const d = DEFAULT_CLUSTER_CONFIG;
+    return {
+      blocks: toPositiveInt(raw.blocks, d.blocks),
+      block_reps: toPositiveInt(raw.block_reps, d.block_reps),
+      intra_rest_s: toFiniteNonNegative(raw.intra_rest_s, d.intra_rest_s),
+    };
+  }
+  if (type === 'muscle_round') {
+    const d = DEFAULT_MUSCLE_ROUND_CONFIG;
+    return {
+      blocks: toPositiveInt(raw.blocks, d.blocks),
+      block_reps: toPositiveInt(raw.block_reps, d.block_reps),
+      intra_rest_s: toFiniteNonNegative(raw.intra_rest_s, d.intra_rest_s),
+    };
+  }
+  if (type === 'myo_reps') {
+    const d = DEFAULT_MYO_REPS_CONFIG;
+    return {
+      activation_min: toPositiveInt(raw.activation_min, d.activation_min),
+      activation_max: toPositiveInt(raw.activation_max, d.activation_max),
+      mini_target_reps: toPositiveInt(raw.mini_target_reps, d.mini_target_reps),
+      max_mini_sets: toFiniteNonNegative(raw.max_mini_sets, d.max_mini_sets),
+      intra_rest_s: toFiniteNonNegative(raw.intra_rest_s, d.intra_rest_s),
+    };
+  }
+  const d = DEFAULT_REST_PAUSE_CONFIG;
+  return {
+    pauses: toFiniteNonNegative(raw.pauses, d.pauses),
+    intra_rest_s: toFiniteNonNegative(raw.intra_rest_s, d.intra_rest_s),
+  };
+}
+
 /**
- * Parse seguro da configuração da técnica com fallback padrão.
+ * Parse seguro da configuração da técnica com fallback padrão e validação numérica.
  * Nunca quebra com JSON inválido ou vazio.
  */
 export function parseTechniqueConfig<T extends TechniqueConfig = TechniqueConfig>(
@@ -94,50 +141,57 @@ export function parseTechniqueConfig<T extends TechniqueConfig = TechniqueConfig
 ): T | null {
   if (!isMicroPauseTechnique(type)) return null;
 
-  const preset = TECHNIQUE_PRESETS[type as keyof typeof TECHNIQUE_PRESETS];
-  if (!preset) return null;
+  const preset = TECHNIQUE_PRESETS[type];
 
-  if (!rawJson) return { ...preset } as unknown as T;
+  if (!rawJson) return { ...preset } as T;
 
-  if (typeof rawJson === 'object' && rawJson !== null) {
-    return { ...preset, ...rawJson } as unknown as T;
+  if (typeof rawJson === 'object' && rawJson !== null && !Array.isArray(rawJson)) {
+    return sanitizeParsedConfig(type, rawJson as Record<string, unknown>) as T;
   }
 
   if (typeof rawJson !== 'string' || !rawJson.trim()) {
-    return { ...preset } as unknown as T;
+    return { ...preset } as T;
   }
 
   try {
-    const parsed = JSON.parse(rawJson);
+    const parsed: unknown = JSON.parse(rawJson);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { ...preset, ...parsed } as unknown as T;
+      return sanitizeParsedConfig(type, parsed as Record<string, unknown>) as T;
     }
-    return { ...preset } as unknown as T;
+    return { ...preset } as T;
   } catch {
-    return { ...preset } as unknown as T;
+    return { ...preset } as T;
   }
+}
+
+function normalizeSubRepsArray(values: unknown[]): number[] {
+  const result: number[] = [];
+  for (const item of values) {
+    if (item === null || item === undefined || typeof item === 'boolean') continue;
+    const n = Number(item);
+    if (Number.isFinite(n) && n >= 0) {
+      result.push(Math.floor(n));
+    }
+  }
+  return result;
 }
 
 /**
  * Parse seguro do array de sub_reps (reps de cada micro-bloco).
- * Nunca quebra com JSON inválido. Retorna array de inteiros >= 0.
+ * Nunca quebra com JSON inválido. Descarta entradas não numéricas e retorna inteiros >= 0.
  */
 export function parseSubReps(
   rawJson: string | number[] | null | undefined
 ): number[] {
   if (!rawJson) return [];
   if (Array.isArray(rawJson)) {
-    return rawJson
-      .map((n) => Math.max(0, Math.floor(Number(n) || 0)))
-      .filter((n) => !Number.isNaN(n));
+    return normalizeSubRepsArray(rawJson);
   }
   if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
   try {
-    const parsed = JSON.parse(rawJson);
+    const parsed: unknown = JSON.parse(rawJson);
     if (Array.isArray(parsed)) {
-      return parsed
-        .map((n) => Math.max(0, Math.floor(Number(n) || 0)))
-        .filter((n) => !Number.isNaN(n));
+      return normalizeSubRepsArray(parsed);
     }
     return [];
   } catch {
@@ -197,26 +251,22 @@ export function calcMicroPauseIntraRest(
 ): number {
   if (!isMicroPauseTechnique(type)) return 0;
 
-  const cfg = parseTechniqueConfig<any>(type, rawConfig);
-  if (!cfg) return 0;
-
   if (type === 'cluster' || type === 'muscle_round') {
-    const blocks = Number(cfg.blocks) || (type === 'muscle_round' ? 6 : 4);
-    const intraRestS =
-      Number(cfg.intra_rest_s) || (type === 'muscle_round' ? 10 : 15);
-    return Math.max(0, (blocks - 1) * intraRestS);
+    const cfg = parseTechniqueConfig<ClusterConfig | MuscleRoundConfig>(type, rawConfig);
+    if (!cfg) return 0;
+    return Math.max(0, (cfg.blocks - 1) * cfg.intra_rest_s);
   }
 
   if (type === 'rest_pause') {
-    const pauses = Number(cfg.pauses) || 2;
-    const intraRestS = Number(cfg.intra_rest_s) || 15;
-    return Math.max(0, pauses * intraRestS);
+    const cfg = parseTechniqueConfig<RestPauseConfig>(type, rawConfig);
+    if (!cfg) return 0;
+    return Math.max(0, cfg.pauses * cfg.intra_rest_s);
   }
 
   if (type === 'myo_reps') {
-    const maxMini = Number(cfg.max_mini_sets) || 5;
-    const intraRestS = Number(cfg.intra_rest_s) || 15;
-    return Math.max(0, maxMini * intraRestS);
+    const cfg = parseTechniqueConfig<MyoRepsConfig>(type, rawConfig);
+    if (!cfg) return 0;
+    return Math.max(0, cfg.max_mini_sets * cfg.intra_rest_s);
   }
 
   return 0;
@@ -233,38 +283,35 @@ export function getDefaultSubReps(
   if (!isMicroPauseTechnique(type)) return [];
 
   if (type === 'cluster') {
-    const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawConfig) || DEFAULT_CLUSTER_CONFIG;
-    const blocks = cfg.blocks || 4;
-    const blockReps = cfg.block_reps || 2;
-    return Array(blocks).fill(blockReps);
+    const cfg = parseTechniqueConfig<ClusterConfig>('cluster', rawConfig) ?? DEFAULT_CLUSTER_CONFIG;
+    return Array(cfg.blocks).fill(cfg.block_reps);
   }
 
   if (type === 'muscle_round') {
-    const cfg = parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawConfig) || DEFAULT_MUSCLE_ROUND_CONFIG;
-    const blocks = cfg.blocks || 6;
-    const blockReps = cfg.block_reps || 4;
-    return Array(blocks).fill(blockReps);
+    const cfg =
+      parseTechniqueConfig<MuscleRoundConfig>('muscle_round', rawConfig) ??
+      DEFAULT_MUSCLE_ROUND_CONFIG;
+    return Array(cfg.blocks).fill(cfg.block_reps);
   }
 
   if (type === 'myo_reps') {
-    const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawConfig) || DEFAULT_MYO_REPS_CONFIG;
+    const cfg = parseTechniqueConfig<MyoRepsConfig>('myo_reps', rawConfig) ?? DEFAULT_MYO_REPS_CONFIG;
     const activation =
       baseReps && baseReps > 0
         ? baseReps
-        : (cfg.activation_min === DEFAULT_MYO_REPS_CONFIG.activation_min &&
-           cfg.activation_max === DEFAULT_MYO_REPS_CONFIG.activation_max)
-        ? 15
-        : Math.round((cfg.activation_min + cfg.activation_max) / 2) || 15;
-    const miniReps = cfg.mini_target_reps || 4;
-    const miniSets = cfg.max_mini_sets || 5;
-    return [activation, ...Array(miniSets).fill(miniReps)];
+        : cfg.activation_min === DEFAULT_MYO_REPS_CONFIG.activation_min &&
+            cfg.activation_max === DEFAULT_MYO_REPS_CONFIG.activation_max
+          ? 15
+          : Math.round((cfg.activation_min + cfg.activation_max) / 2) || 15;
+    return [activation, ...Array(cfg.max_mini_sets).fill(cfg.mini_target_reps)];
   }
 
   if (type === 'rest_pause') {
-    const cfg = parseTechniqueConfig<RestPauseConfig>('rest_pause', rawConfig) || DEFAULT_REST_PAUSE_CONFIG;
+    const cfg =
+      parseTechniqueConfig<RestPauseConfig>('rest_pause', rawConfig) ??
+      DEFAULT_REST_PAUSE_CONFIG;
     const base = baseReps && baseReps > 0 ? baseReps : 8;
-    const pauses = cfg.pauses || 2;
-    return [base, ...Array(pauses).fill(3)];
+    return [base, ...Array(cfg.pauses).fill(3)];
   }
 
   return [];

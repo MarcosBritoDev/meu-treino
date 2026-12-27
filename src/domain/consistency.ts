@@ -1,4 +1,14 @@
-import type { SessionHistoryItem } from '../db/progress';
+export interface SessionHistoryItem {
+  id: string;
+  name: string;
+  workoutId?: string | null;
+  groupId?: string | null;
+  startedAt: number;
+  endedAt: number;
+  durationMin: number;
+  volumeKg: number;
+  hasPr: boolean;
+}
 
 export const MONTH_NAMES_PT = [
   'Janeiro',

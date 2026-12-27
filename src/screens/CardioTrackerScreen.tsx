@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Linking,
   Pressable,
@@ -37,6 +37,7 @@ import {
   type CardioType,
 } from '../db';
 import { useCardioTracker } from '../hooks/useCardioTracker';
+import { parseOptionalDecimal } from '../domain/cardioDetector';
 import { fontFamilies, radii, spacing, withAlpha, type ThemeColors } from '../theme';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
@@ -125,14 +126,6 @@ function parseNonNegativeInt(raw: string): number | null {
   return parsed;
 }
 
-function parseOptionalDecimal(raw: string): number | null {
-  const normalized = raw.replace(',', '.').replace(/[^0-9.]/g, '');
-  if (normalized.length === 0) return null;
-  const parsed = Number.parseFloat(normalized);
-  if (!Number.isFinite(parsed) || parsed < 0) return null;
-  return parsed;
-}
-
 export const CardioTrackerScreen: React.FC = () => {
   const navigation = useNavigation<CardioNavProp>();
   const route = useRoute<CardioRouteProp>();
@@ -150,6 +143,8 @@ export const CardioTrackerScreen: React.FC = () => {
   const [notesText, setNotesText] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
 
   const meta = MODALITY_META[tracker.modality];
   const isTrackingLocked =
@@ -209,11 +204,16 @@ export const CardioTrackerScreen: React.FC = () => {
   }, []);
 
   const handleSave = useCallback(() => {
+    if (isSavingRef.current) return;
+
     if (parsedEditedCount === null) {
       setEditError(`Informe um número válido de ${meta.countLabel.toLowerCase()}.`);
       triggerHaptic('warning');
       return;
     }
+
+    isSavingRef.current = true;
+    setIsSaving(true);
 
     try {
       insertCardioLog({
@@ -250,6 +250,9 @@ export const CardioTrackerScreen: React.FC = () => {
     } catch {
       triggerHaptic('warning');
       setEditError('Não foi possível salvar o registro agora.');
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
   }, [
     effectiveSaveSource,
@@ -551,12 +554,15 @@ export const CardioTrackerScreen: React.FC = () => {
               <Button
                 title="Salvar cardio"
                 variant="primary"
+                loading={isSaving}
+                disabled={isSaving}
                 onPress={handleSave}
                 icon={<Check size={18} color={colors.onPrimary} strokeWidth={2.2} />}
               />
               <Button
                 title="Descartar"
                 variant="text"
+                disabled={isSaving}
                 onPress={tracker.reset}
               />
             </View>

@@ -334,7 +334,7 @@ export function computeStagnantExercises(
   for (const sess of sessions) {
     for (const ex of sess.exercises) {
       for (const st of ex.sets) {
-        if (st.isWarmup || st.type === 'warmup' || st.type === 'drop' || st.reps < 1) {
+        if (st.isWarmup || isExcludedFrom1RM(st.type) || st.reps < 1) {
           continue;
         }
 
@@ -387,7 +387,10 @@ export function computeStagnantExercises(
     for (let i = ordered.length - 1; i >= 1; i--) {
       const curr = ordered[i];
       const prev = ordered[i - 1];
-      const progressed = curr.weightKg > prev.weightKg || curr.reps > prev.reps;
+      const progressed =
+        curr.weightKg > prev.weightKg ||
+        (curr.weightKg >= prev.weightKg && curr.reps > prev.reps) ||
+        (curr.e1rmKg > 0 && prev.e1rmKg > 0 && curr.e1rmKg > prev.e1rmKg);
       if (progressed) {
         break;
       }

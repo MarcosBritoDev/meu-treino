@@ -135,6 +135,10 @@ export const EditSessionScreen: React.FC = () => {
   // Refs para evitar modal de descarte ao salvar com sucesso ou confirmar descarte
   const allowExitRef = useRef(false);
   const pendingNavActionRef = useRef<any>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
+  const originalWeightBySetIdRef = useRef<Map<string, number>>(new Map());
+  const editedWeightSetIdsRef = useRef<Set<string>>(new Set());
 
   // Modais e sheets
   const [discardModalVisible, setDiscardModalVisible] = useState(false);
@@ -177,10 +181,16 @@ export const EditSessionScreen: React.FC = () => {
       setDurationInput(String(Math.max(1, data.durationMin)));
       setNoteInput(data.note ?? '');
       setDraftExercises(data.exercises);
+      const originalWeights = new Map<string, number>();
       const initialExpanded: Record<string, boolean> = {};
       for (const ex of data.exercises) {
         initialExpanded[ex.id] = true;
+        for (const st of ex.sets) {
+          originalWeights.set(st.id, st.weight);
+        }
       }
+      originalWeightBySetIdRef.current = originalWeights;
+      editedWeightSetIdsRef.current = new Set();
       setExpandedMap(initialExpanded);
       setIsDirty(false);
       setLoadError(false);
@@ -305,7 +315,7 @@ export const EditSessionScreen: React.FC = () => {
   }, [navigation]);
 
   const handleSave = useCallback(() => {
-    if (!sessionId) return;
+    if (!sessionId || isSavingRef.current) return;
 
     const trimmedDur = durationInput.trim();
     const parsedDur = Number(trimmedDur);
@@ -318,6 +328,9 @@ export const EditSessionScreen: React.FC = () => {
 
     const durationMin = Math.max(1, Math.round(parsedDur));
     const finalSessionEndedAt = sessionStartedAt + durationMin * 60 * 1000;
+
+    isSavingRef.current = true;
+    setIsSaving(true);
 
     try {
       updateCompletedSession(sessionId, {
@@ -334,27 +347,36 @@ export const EditSessionScreen: React.FC = () => {
           note: ex.note,
           supersetId: ex.supersetId,
           supersetType: ex.supersetType,
-          sets: ex.sets.map((st) => ({
-            id: st.id,
-            weight: unit === 'kg' ? st.weight : kgToDisplay(st.weight, unit),
-            reps: st.reps,
-            rpe: st.rpe,
-            isWarmup: st.isWarmup || st.type === 'warmup',
-            isCompleted: st.completedAt !== null,
-            completedAt: st.completedAt !== null ? (st.completedAt ?? finalSessionEndedAt) : null,
-            type: st.type,
-            repsMode: st.repsMode,
-            minReps: st.minReps,
-            maxReps: st.maxReps,
-            effortMode: st.effortMode,
-            effortValue: st.effortValue,
-            effortValueMax: st.effortValueMax,
-            effortRefExerciseId: st.effortRefExerciseId,
-            restS: st.restS,
-            dropPercent: st.dropPercent,
-            techniqueConfig: st.techniqueConfig,
-            subReps: st.subReps,
-          })),
+          sets: ex.sets.map((st) => {
+            const isUneditedOriginal =
+              !editedWeightSetIdsRef.current.has(st.id) &&
+              originalWeightBySetIdRef.current.has(st.id);
+            const exactWeightKg = isUneditedOriginal
+              ? originalWeightBySetIdRef.current.get(st.id)!
+              : st.weight;
+            return {
+              id: st.id,
+              weight: unit === 'kg' ? exactWeightKg : kgToDisplay(exactWeightKg, unit),
+              weightKg: exactWeightKg,
+              reps: st.reps,
+              rpe: st.rpe,
+              isWarmup: st.isWarmup || st.type === 'warmup',
+              isCompleted: st.completedAt !== null,
+              completedAt: st.completedAt !== null ? (st.completedAt ?? finalSessionEndedAt) : null,
+              type: st.type,
+              repsMode: st.repsMode,
+              minReps: st.minReps,
+              maxReps: st.maxReps,
+              effortMode: st.effortMode,
+              effortValue: st.effortValue,
+              effortValueMax: st.effortValueMax,
+              effortRefExerciseId: st.effortRefExerciseId,
+              restS: st.restS,
+              dropPercent: st.dropPercent,
+              techniqueConfig: st.techniqueConfig,
+              subReps: st.subReps,
+            };
+          }),
         })),
       });
 
@@ -362,6 +384,8 @@ export const EditSessionScreen: React.FC = () => {
       allowExitRef.current = true;
       navigation.goBack();
     } catch (err) {
+      isSavingRef.current = false;
+      setIsSaving(false);
       console.warn('Erro ao salvar alterações da sessão:', err);
       triggerHaptic('error');
       setToastMessage('Não foi possível salvar as alterações.');
@@ -441,6 +465,8 @@ export const EditSessionScreen: React.FC = () => {
 
   const handleActiveChange = useCallback(
     (exerciseId: string, setId: string, field: string, value: any) => {
+      let weightActuallyChanged = false;
+
       setDraftExercises((prev) =>
         prev.map((ex) => {
           if (ex.id !== exerciseId) return ex;
@@ -449,13 +475,36 @@ export const EditSessionScreen: React.FC = () => {
             if (st.id !== setId) return st;
             if (field === 'weight') {
               if (value === '' || value === null || (typeof value === 'string' && value.trim() === '')) {
+                weightActuallyChanged = true;
+                editedWeightSetIdsRef.current.add(st.id);
                 return { ...st, weight: 0 };
               }
               const parsed = typeof value === 'number' ? value : parseNumber(String(value));
               if (parsed === null) return st;
               const clamped = Math.min(2000, Math.max(0, parsed));
+
+              // Se o texto/valor exibido coincide exatamente com o valor original formatado na unidade ativa,
+              // não sobrescreve weightKg para evitar deriva kg -> lb -> kg.
+              const originalKg = originalWeightBySetIdRef.current.get(st.id);
+              if (
+                originalKg !== undefined &&
+                !editedWeightSetIdsRef.current.has(st.id) &&
+                unit === 'lb'
+              ) {
+                const formattedOriginal = formatWeight(originalKg, unit);
+                const formattedIncoming = String(Math.round(clamped * 10) / 10).replace('.', ',');
+                if (formattedIncoming === formattedOriginal) {
+                  return st;
+                }
+              }
+
               const kg = unit === 'kg' ? clamped : displayToKg(clamped, unit);
-              return { ...st, weight: Math.min(2000, kg) };
+              const nextWeight = Math.min(2000, kg);
+              if (nextWeight !== st.weight) {
+                weightActuallyChanged = true;
+                editedWeightSetIdsRef.current.add(st.id);
+              }
+              return { ...st, weight: nextWeight };
             }
             if (field === 'reps') {
               const parsed = typeof value === 'number' ? value : parseInt(String(value), 10);
@@ -471,14 +520,23 @@ export const EditSessionScreen: React.FC = () => {
             return st;
           });
 
-          if (field === 'weight') {
+          if (field === 'weight' && weightActuallyChanged) {
+            const beforeById = new Map(nextSets.map((s) => [s.id, s.weight]));
             nextSets = recalculateDropCascade(nextSets as any, defaultIncrement) as CompletedSessionEditSet[];
+            for (const s of nextSets) {
+              const prevW = beforeById.get(s.id);
+              if (prevW !== undefined && s.weight !== prevW) {
+                editedWeightSetIdsRef.current.add(s.id);
+              }
+            }
           }
 
           return { ...ex, sets: nextSets };
         })
       );
-      setIsDirty(true);
+      if (field !== 'weight' || weightActuallyChanged) {
+        setIsDirty(true);
+      }
     },
     [unit, defaultIncrement]
   );
@@ -1082,12 +1140,15 @@ export const EditSessionScreen: React.FC = () => {
           <Button
             title="Cancelar"
             variant="secondary"
+            disabled={isSaving}
             onPress={handleCancelPress}
             style={styles.footerBtn}
           />
           <Button
             title="Salvar alterações"
             variant="primary"
+            disabled={isSaving}
+            loading={isSaving}
             onPress={handleSave}
             style={styles.footerBtnPrimary}
           />

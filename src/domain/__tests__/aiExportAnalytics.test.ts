@@ -226,5 +226,76 @@ describe('aiExportAnalytics', () => {
       const stagnant = computeStagnantExercises(sessions, { minStagnantSessions: 3 });
       expect(stagnant).toHaveLength(0);
     });
+
+    it('ignora micro-pausas e não considera queda de carga como progressão', () => {
+      const sessions: AnalyticsSessionInput[] = [
+        makeSession('s-1', 21, [
+          {
+            exerciseId: 'ex-sup',
+            name: 'Supino Reto',
+            muscleGroup: 'Peito',
+            equipment: 'Barra',
+            sets: [{ weightKg: 80, reps: 8, isWarmup: false, type: 'normal' }],
+          },
+        ]),
+        makeSession('s-2', 14, [
+          {
+            exerciseId: 'ex-sup',
+            name: 'Supino Reto',
+            muscleGroup: 'Peito',
+            equipment: 'Barra',
+            sets: [
+              { weightKg: 80, reps: 8, isWarmup: false, type: 'normal' },
+              { weightKg: 80, reps: 20, isWarmup: false, type: 'rest_pause' },
+            ],
+          },
+        ]),
+        makeSession('s-3', 7, [
+          {
+            exerciseId: 'ex-sup',
+            name: 'Supino Reto',
+            muscleGroup: 'Peito',
+            equipment: 'Barra',
+            sets: [{ weightKg: 70, reps: 10, isWarmup: false, type: 'normal' }],
+          },
+        ]),
+      ];
+
+      const stagnant = computeStagnantExercises(sessions, { minStagnantSessions: 3 });
+      expect(stagnant).toHaveLength(1);
+      expect(stagnant[0].consecutiveSessions).toBe(3);
+    });
+  });
+
+  describe('fórmula Brzycki e direções down/flat', () => {
+    it('detecta direção down usando Brzycki', () => {
+      const sessions: AnalyticsSessionInput[] = [
+        makeSession('s-1', 14, [
+          {
+            exerciseId: 'ex-1',
+            name: 'Agachamento',
+            muscleGroup: 'Quadríceps',
+            equipment: 'Barra',
+            sets: [{ weightKg: 100, reps: 5, isWarmup: false, type: 'normal' }],
+          },
+        ]),
+        makeSession('s-2', 3, [
+          {
+            exerciseId: 'ex-1',
+            name: 'Agachamento',
+            muscleGroup: 'Quadríceps',
+            equipment: 'Barra',
+            sets: [{ weightKg: 90, reps: 5, isWarmup: false, type: 'normal' }],
+          },
+        ]),
+      ];
+
+      const trends = computeE1rmTrends30d(sessions, {
+        referenceTs: NOW,
+        oneRmFormula: 'brzycki',
+      });
+      expect(trends[0].direction).toBe('down');
+      expect(trends[0].deltaKg).toBeLessThan(0);
+    });
   });
 });

@@ -5,6 +5,7 @@ import {
   Pressable,
   StyleSheet,
   AccessibilityInfo,
+  AppState,
   BackHandler,
   ScrollView,
   useWindowDimensions,
@@ -62,6 +63,12 @@ import {
 import type { ThemeColors } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { BlockGrid } from './BlockGrid';
+import {
+  advanceHandsFreeState,
+  reconcileManualRest,
+  resolveManualMainPress,
+  type HandsFreePhase,
+} from './techniqueDockHelpers';
 import { F } from './tokens';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
@@ -106,8 +113,6 @@ export interface TechniqueDockProps {
   onFinishSet: (subReps: number[], stoppedByMin: boolean) => void;
   onUpdateSubReps?: (subReps: number[]) => void;
 }
-
-type HandsFreePhase = 'prep' | 'work' | 'rest' | 'review';
 
 interface ConfirmDialogState {
   title: string;
@@ -387,6 +392,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     five: false,
     end: false,
   });
+  const isManualRestingRef = useRef<boolean>(false);
+  useEffect(() => {
+    isManualRestingRef.current = isManualResting;
+  }, [isManualResting]);
   const restTrackWidth = useSharedValue(0);
   const restProgress = useSharedValue(0);
 
@@ -412,24 +421,54 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     manualLastSecRef.current = 0;
     manualTotalRef.current = 0;
     manualMilestoneRef.current = { ten: false, five: false, end: false };
+    isManualRestingRef.current = false;
     setIsManualResting(false);
     setManualRestRemaining(0);
     setLiveRestAnnouncement('');
   };
 
-  useEffect(() => {
-    if (!isManualResting) return;
+  const reconcileManualRestTick = useCallback(
+    (now: number, resyncAnimation = false) => {
+      const result = reconcileManualRest(
+        manualEndAtRef.current,
+        manualTotalRef.current,
+        now
+      );
 
-    const timer = setInterval(() => {
-      const msLeft = manualEndAtRef.current - Date.now();
-      const secLeft = Math.max(0, Math.ceil(msLeft / 1000));
+      if (result.expired) {
+        if (!manualMilestoneRef.current.end) {
+          manualMilestoneRef.current.end = true;
+          manualLastSecRef.current = 0;
+          cancelAnimation(restProgress);
+          restProgress.set(0);
+          triggerHaptic('success');
+          isManualRestingRef.current = false;
+          setIsManualResting(false);
+          setManualRestRemaining(0);
+          setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
+          AccessibilityInfo.announceForAccessibility?.('Pausa encerrada, próximo bloco');
+        }
+        return;
+      }
 
+      if (resyncAnimation && !reducedMotionSV.get()) {
+        const msLeft = Math.max(0, manualEndAtRef.current - now);
+        cancelAnimation(restProgress);
+        restProgress.set(result.progress);
+        restProgress.set(
+          withTiming(0, {
+            duration: Math.max(100, msLeft),
+            easing: Easing.linear,
+          })
+        );
+      }
+
+      const secLeft = result.remainingSec;
       if (secLeft !== manualLastSecRef.current) {
         manualLastSecRef.current = secLeft;
         setManualRestRemaining(secLeft);
         if (reducedMotionSV.get()) {
-          const total = Math.max(1, manualTotalRef.current);
-          restProgress.set(Math.max(0, Math.min(1, secLeft / total)));
+          restProgress.set(result.progress);
         }
 
         if (
@@ -453,20 +492,20 @@ export const TechniqueDock = React.memo(function TechniqueDock({
         if (secLeft === 3 || secLeft === 2 || secLeft === 1) {
           triggerHaptic('light');
         }
-        if (secLeft <= 0 && !manualMilestoneRef.current.end) {
-          manualMilestoneRef.current.end = true;
-          cancelAnimation(restProgress);
-          restProgress.set(0);
-          triggerHaptic('success');
-          setIsManualResting(false);
-          setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
-          AccessibilityInfo.announceForAccessibility?.('Pausa encerrada, próximo bloco');
-        }
       }
+    },
+    [reducedMotionSV, restProgress]
+  );
+
+  useEffect(() => {
+    if (!isManualResting) return;
+
+    const timer = setInterval(() => {
+      reconcileManualRestTick(Date.now());
     }, 50);
 
     return () => clearInterval(timer);
-  }, [isManualResting, reducedMotionSV, restProgress]);
+  }, [isManualResting, reconcileManualRestTick]);
 
   // 6. Modo Mãos Livres (Piloto Automático baseado em timestamp real, polling 50ms)
   const [handsFree, setHandsFree] = useState<boolean>(false);
@@ -484,6 +523,14 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     ten: false,
     five: false,
   });
+  const handsFreeRef = useRef<boolean>(false);
+  const hfPausedRef = useRef<boolean>(false);
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+  }, [handsFree]);
+  useEffect(() => {
+    hfPausedRef.current = hfPaused;
+  }, [hfPaused]);
 
   // Editor inline de bloco concluído (índice N) dentro do próprio Sheet
   const [editingBlock, setEditingBlock] = useState<{ index: number; val: number } | null>(
@@ -555,8 +602,10 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const toggleHandsFree = () => {
     triggerHaptic('light');
-    if (!handsFree) {
+    if (!handsFreeRef.current) {
       stopManualRest();
+      handsFreeRef.current = true;
+      hfPausedRef.current = false;
       setHandsFree(true);
       setHfPaused(false);
       if (subRepsRef.current.length >= totalBlocks) {
@@ -565,6 +614,8 @@ export const TechniqueDock = React.memo(function TechniqueDock({
         startHfPhase('prep', 3);
       }
     } else {
+      handsFreeRef.current = false;
+      hfPausedRef.current = false;
       setHandsFree(false);
       setHfPaused(false);
       setFullScreenVisible(false);
@@ -574,12 +625,14 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const handleToggleHfPause = () => {
     triggerHaptic('light');
-    if (!hfPaused) {
+    if (!hfPausedRef.current) {
       // Retoma com o segundo mostrado na tela por inteiro
       hfPausedMsRef.current = hfLastSecRef.current * 1000;
+      hfPausedRef.current = true;
       setHfPaused(true);
     } else {
       hfEndAtRef.current = Date.now() + hfPausedMsRef.current;
+      hfPausedRef.current = false;
       setHfPaused(false);
     }
   };
@@ -620,19 +673,30 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     setConfirmDialog(null);
   }, [set.id, stopStepperRepeat]);
 
-  // Timer do Mãos Livres: 1 único interval leve (50ms), renderizando só na virada do segundo
-  useEffect(() => {
-    if (!handsFree || hfPaused || hfPhase === 'review') return;
+  const reconcileHandsFreeTick = useCallback(
+    (now: number) => {
+      const transition = advanceHandsFreeState(
+        {
+          phase: hfPhaseRef.current,
+          endAt: hfEndAtRef.current,
+          subReps: subRepsRef.current,
+          paused: hfPausedRef.current,
+        },
+        {
+          totalBlocks,
+          workDurationSec: workDuration,
+          intraRestSec: intraRestS,
+          targetBlockReps,
+        },
+        now
+      );
 
-    const timer = setInterval(() => {
-      const msLeft = hfEndAtRef.current - Date.now();
-      const secLeft = Math.max(0, Math.ceil(msLeft / 1000));
-
-      if (secLeft === hfLastSecRef.current) return;
-      hfLastSecRef.current = secLeft;
-
-      if (secLeft > 0) {
+      if (!transition.advanced) {
+        const secLeft = transition.remainingSec;
+        if (secLeft === hfLastSecRef.current) return;
+        hfLastSecRef.current = secLeft;
         setHfRemaining(secLeft);
+
         if (
           hfPhaseRef.current === 'rest' &&
           secLeft === 10 &&
@@ -662,34 +726,87 @@ export const TechniqueDock = React.memo(function TechniqueDock({
         return;
       }
 
-      const phase = hfPhaseRef.current;
-      if (phase === 'prep' || phase === 'rest') {
-        triggerHaptic('medium');
-        if (phase === 'rest') {
-          setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
-          AccessibilityInfo.announceForAccessibility?.('Pausa encerrada, próximo bloco');
-        }
-        startHfPhase('work', workDuration);
-      } else if (phase === 'work') {
-        completeCurrentHfWorkBlock();
+      if (transition.completedBlocks > 0) {
+        subRepsRef.current = transition.subReps;
+        setSubReps(transition.subReps);
+        onUpdateSubRepsRef.current?.(transition.subReps);
       }
+
+      hfPhaseRef.current = transition.phase;
+      hfEndAtRef.current = transition.endAt;
+      hfLastSecRef.current = transition.remainingSec;
+      hfPausedMsRef.current = 0;
+      setHfPhase(transition.phase);
+      setHfRemaining(transition.remainingSec);
+
+      if (transition.reachedReview) {
+        hfRestTotalRef.current = 0;
+        triggerHaptic('success');
+        AccessibilityInfo.announceForAccessibility?.('Revisão dos blocos concluídos');
+        return;
+      }
+
+      if (transition.phase === 'rest') {
+        hfRestTotalRef.current = intraRestS;
+        hfRestMilestoneRef.current = { ten: false, five: false };
+        triggerHaptic('medium');
+        setLiveRestAnnouncement(`Pausa curta iniciada: ${transition.remainingSec} segundos`);
+        AccessibilityInfo.announceForAccessibility?.(
+          `Pausa curta iniciada: ${transition.remainingSec} segundos`
+        );
+      } else if (transition.phase === 'work') {
+        triggerHaptic('medium');
+        if (transition.endedRest) {
+          setLiveRestAnnouncement('Pausa encerrada, próximo bloco');
+        }
+        AccessibilityInfo.announceForAccessibility?.(
+          `Bloco ${subRepsRef.current.length + 1}: execute ${targetBlockReps} repetições`
+        );
+      }
+    },
+    [totalBlocks, workDuration, intraRestS, targetBlockReps]
+  );
+
+  // Timer do Mãos Livres: 1 único interval leve (50ms), renderizando só na virada do segundo
+  useEffect(() => {
+    if (!handsFree || hfPaused || hfPhase === 'review') return;
+
+    const timer = setInterval(() => {
+      reconcileHandsFreeTick(Date.now());
     }, 50);
 
     return () => clearInterval(timer);
-  }, [handsFree, hfPaused, hfPhase, totalBlocks, workDuration, intraRestS, targetBlockReps]);
+  }, [handsFree, hfPaused, hfPhase, reconcileHandsFreeTick]);
+
+  // Reconciliação ao retornar do background (AppState -> 'active')
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      const now = Date.now();
+      if (isManualRestingRef.current) {
+        reconcileManualRestTick(now, true);
+      }
+      if (handsFreeRef.current && !hfPausedRef.current && hfPhaseRef.current !== 'review') {
+        reconcileHandsFreeTick(now);
+      }
+    });
+
+    return () => subscription.remove();
+  }, [reconcileManualRestTick, reconcileHandsFreeTick]);
 
   // 7. Desfazer último bloco (modo manual e Mãos Livres)
   const handleUndoLastBlock = () => {
-    if (subReps.length === 0) return;
+    const currentSubs = subRepsRef.current;
+    if (currentSubs.length === 0) return;
     triggerHaptic('light');
     stopManualRest();
-    const removedVal = subReps[subReps.length - 1];
-    const nextSubs = subReps.slice(0, -1);
+    const removedVal = currentSubs[currentSubs.length - 1];
+    const nextSubs = currentSubs.slice(0, -1);
     subRepsRef.current = nextSubs;
     setSubReps(nextSubs);
     restoreValRef.current = removedVal;
-    onUpdateSubReps?.(nextSubs);
-    if (handsFree) {
+    onUpdateSubRepsRef.current?.(nextSubs);
+    if (handsFreeRef.current) {
       startHfPhase('prep', 3);
       hfPausedMsRef.current = 3000;
       setHfPaused(true);
@@ -750,12 +867,11 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     (isFixedTotal || setType === 'myo_reps') && currentBlockIdx >= totalBlocks - 1;
   const doneSum = sumSubReps(subReps);
 
-  const startManualPauseAndSaveBlock = () => {
+  const startManualPauseAndSaveBlock = (nextSubs: number[]) => {
     triggerHaptic('success');
-    const nextSubs = [...subReps, stepperValue];
     subRepsRef.current = nextSubs;
     setSubReps(nextSubs);
-    onUpdateSubReps?.(nextSubs);
+    onUpdateSubRepsRef.current?.(nextSubs);
 
     manualTotalRef.current = intraRestS;
     manualMilestoneRef.current = { ten: false, five: false, end: false };
@@ -772,6 +888,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
       );
     }
     setManualRestRemaining(intraRestS);
+    isManualRestingRef.current = true;
     setIsManualResting(true);
     setLiveRestAnnouncement(`Pausa curta iniciada: ${intraRestS} segundos`);
     AccessibilityInfo.announceForAccessibility?.(
@@ -780,31 +897,46 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   };
 
   const executeManualMainPress = () => {
-    if (isAtCompletedCap) return;
-    if (isMyoRepsBelowMin) {
-      triggerHaptic('warning');
-      const finalSubs = [...subReps, stepperValue];
-      onFinishSet(finalSubs, true);
-    } else if (isLastAllowedBlock) {
-      triggerHaptic('success');
-      const finalSubs = [...subReps, stepperValue];
-      onFinishSet(finalSubs, false);
+    const outcome = resolveManualMainPress({
+      currentSubReps: subRepsRef.current,
+      stepperValue: stepperValRef.current,
+      setType,
+      isFixedTotal,
+      totalBlocks,
+      myoRepsCfg,
+    });
+
+    if (outcome.action === 'noop') return;
+    if (outcome.action === 'finish') {
+      subRepsRef.current = outcome.finalSubReps;
+      triggerHaptic(outcome.stoppedByMin ? 'warning' : 'success');
+      onFinishSet(outcome.finalSubReps, outcome.stoppedByMin);
     } else {
-      startManualPauseAndSaveBlock();
+      startManualPauseAndSaveBlock(outcome.nextSubReps);
     }
   };
 
   const handleManualMainPress = () => {
-    if (isAtCompletedCap) return;
-    if (stepperValue === 0) {
+    const currentSubs = subRepsRef.current;
+    const outcomePreview = resolveManualMainPress({
+      currentSubReps: currentSubs,
+      stepperValue: stepperValRef.current,
+      setType,
+      isFixedTotal,
+      totalBlocks,
+      myoRepsCfg,
+    });
+    if (outcomePreview.action === 'noop') return;
+
+    if (stepperValRef.current === 0) {
       triggerHaptic('warning');
       setConfirmDialog({
         title:
-          subReps.length === 0
+          currentSubs.length === 0
             ? 'Registrar 0 reps no Bloco 1?'
             : 'Registrar 0 reps neste bloco?',
         message:
-          subReps.length > 0
+          currentSubs.length > 0
             ? 'O contador está em 0 repetições. Deseja realmente registrar 0 reps neste bloco ou encerrar a série?'
             : 'O contador está em 0 repetições. Deseja realmente registrar 0 reps neste bloco?',
         confirmLabel: 'Registrar 0 reps',
@@ -812,12 +944,18 @@ export const TechniqueDock = React.memo(function TechniqueDock({
           setConfirmDialog(null);
           executeManualMainPress();
         },
-        ...(subReps.length > 0
+        ...(currentSubs.length > 0
           ? {
               extraActionLabel: 'Encerrar série',
               onExtraAction: () => {
                 setConfirmDialog(null);
-                onFinishSet(subReps, isMyoRepsBelowMin);
+                const latestSubs = subRepsRef.current;
+                const belowMin =
+                  setType === 'myo_reps' &&
+                  latestSubs.length >= 1 &&
+                  myoRepsCfg !== null &&
+                  stepperValRef.current < myoMinTarget;
+                onFinishSet(latestSubs, belowMin);
               },
             }
           : {}),
@@ -828,14 +966,26 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   };
 
   // 10. Minimizar, Swipe-down na UI thread, BackHandler, Reiniciar e Descartar com diálogo temático
+  const minimizeFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearMinimizeFocusTimer = useCallback(() => {
+    if (minimizeFocusTimerRef.current !== null) {
+      clearTimeout(minimizeFocusTimerRef.current);
+      minimizeFocusTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearMinimizeFocusTimer, [clearMinimizeFocusTimer]);
+
   const commitMinimize = useCallback(() => {
     stopStepperRepeat();
+    clearMinimizeFocusTimer();
     setConfirmDialog(null);
     setFullScreenVisible(false);
     setMoreMenuVisible(false);
     if (onChangeMode) {
       onChangeMode('mini');
-      setTimeout(() => {
+      minimizeFocusTimerRef.current = setTimeout(() => {
+        minimizeFocusTimerRef.current = null;
         const node = findNodeHandle(miniDockBarRef.current);
         if (node) {
           AccessibilityInfo.setAccessibilityFocus?.(node);
@@ -845,7 +995,13 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     } else {
       onClose();
     }
-  }, [onChangeMode, onMinimizeFocusRestore, onClose, stopStepperRepeat]);
+  }, [
+    clearMinimizeFocusTimer,
+    onChangeMode,
+    onMinimizeFocusRestore,
+    onClose,
+    stopStepperRepeat,
+  ]);
 
   const fireSnapHomeHaptic = useCallback(() => {
     triggerHaptic('light');
@@ -1092,11 +1248,12 @@ export const TechniqueDock = React.memo(function TechniqueDock({
 
   const executeTruncateFromBlock = (targetIdx: number) => {
     triggerHaptic('medium');
-    const removedVal = subReps[targetIdx];
-    const truncated = subReps.slice(0, targetIdx);
+    const currentSubs = subRepsRef.current;
+    const removedVal = currentSubs[targetIdx];
+    const truncated = currentSubs.slice(0, targetIdx);
 
     stopManualRest();
-    if (handsFree) {
+    if (handsFreeRef.current) {
       setHfPaused(false);
       startHfPhase('prep', 3);
     }
@@ -1104,7 +1261,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
     subRepsRef.current = truncated;
     setSubReps(truncated);
     restoreValRef.current = removedVal;
-    onUpdateSubReps?.(truncated);
+    onUpdateSubRepsRef.current?.(truncated);
     setEditingBlock(null);
     setConfirmDialog(null);
     AccessibilityInfo.announceForAccessibility?.(
@@ -1113,7 +1270,7 @@ export const TechniqueDock = React.memo(function TechniqueDock({
   };
 
   const handleRequestResetFromBlock = (targetIdx: number) => {
-    const trailingCount = subReps.length - 1 - targetIdx;
+    const trailingCount = subRepsRef.current.length - 1 - targetIdx;
     if (trailingCount > 0) {
       triggerHaptic('medium');
       const trailingLabel =

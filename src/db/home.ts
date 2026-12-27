@@ -349,20 +349,39 @@ export function getHomeScreenData(referenceDate: Date = new Date()): HomeScreenD
         [sess.id]
       );
 
+      type LastSessionSetRow = {
+        session_exercise_id: string;
+        weight: number;
+        reps: number;
+        is_warmup: number;
+        type?: string;
+        completed_at: number | null;
+      };
+      const setsBySeId = new Map<string, LastSessionSetRow[]>();
+      if (exVolRows.length > 0) {
+        const seIds = exVolRows.map((ex) => ex.id);
+        const placeholders = seIds.map(() => '?').join(', ');
+        const allSetRows = rawDb.getAllSync<LastSessionSetRow>(
+          `SELECT session_exercise_id, weight, reps, is_warmup, type, completed_at
+           FROM sets
+           WHERE session_exercise_id IN (${placeholders})`,
+          seIds
+        );
+        for (const r of allSetRows) {
+          const list = setsBySeId.get(r.session_exercise_id);
+          if (list) {
+            list.push(r);
+          } else {
+            setsBySeId.set(r.session_exercise_id, [r]);
+          }
+        }
+      }
+
       let totalVolume = 0;
       let setsCount = 0;
 
       for (const ex of exVolRows) {
-        const sRows = rawDb.getAllSync<{
-          weight: number;
-          reps: number;
-          is_warmup: number;
-          type?: string;
-          completed_at: number | null;
-        }>(
-          `SELECT weight, reps, is_warmup, type, completed_at FROM sets WHERE session_exercise_id = ?`,
-          [ex.id]
-        );
+        const sRows = setsBySeId.get(ex.id) ?? [];
 
         totalVolume += calcularVolume(
           sRows.map((r) => ({

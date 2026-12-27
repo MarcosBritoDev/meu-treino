@@ -11,6 +11,84 @@ export interface Migration {
   sql: string[];
 }
 
+export interface MigrationDb {
+  execSync: (sql: string) => void;
+  runSync: (sql: string, params: any[]) => unknown;
+  getAllSync: <T = any>(sql: string) => T[];
+}
+
+function isForeignKeyPragma(statement: string): boolean {
+  return /^\s*PRAGMA\s+foreign_keys\s*=\s*(OFF|ON)\s*;?\s*$/i.test(statement);
+}
+
+function extractAlterAddColumn(statement: string): { table: string; column: string } | null {
+  const match = statement.match(
+    /^\s*ALTER\s+TABLE\s+["'`]?(\w+)["'`]?\s+ADD\s+COLUMN\s+["'`]?(\w+)["'`]?\b/i
+  );
+  if (!match) return null;
+  return { table: match[1], column: match[2] };
+}
+
+function columnExists(rawDb: MigrationDb, table: string, column: string): boolean {
+  const cols = rawDb.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`);
+  return cols.some((c) => c.name === column);
+}
+
+/**
+ * Executa migrações pendentes de forma atômica (1 transação por migration).
+ * - Toggles de `PRAGMA foreign_keys` são executados fora da transação (SQLite exige isso).
+ * - Statements `ALTER TABLE ... ADD COLUMN` são verificados via `PRAGMA table_info` para idempotência.
+ */
+export function runMigrations(
+  rawDb: MigrationDb,
+  migrationList: Migration[],
+  runInTx: <T>(db: { execSync: (sql: string) => void }, fn: () => T) => T
+): void {
+  rawDb.execSync(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at INTEGER NOT NULL
+    );
+  `);
+
+  const appliedRows = rawDb.getAllSync<{ version: number }>(
+    'SELECT version FROM _migrations ORDER BY version ASC'
+  );
+  const appliedVersions = new Set(appliedRows.map((r) => r.version));
+
+  for (const m of migrationList) {
+    if (appliedVersions.has(m.version)) continue;
+
+    const togglesForeignKeys = m.sql.some(isForeignKeyPragma);
+    const bodyStatements = m.sql.filter((stmt) => !isForeignKeyPragma(stmt));
+
+    if (togglesForeignKeys) {
+      rawDb.execSync('PRAGMA foreign_keys = OFF;');
+    }
+
+    try {
+      runInTx(rawDb, () => {
+        for (const statement of bodyStatements) {
+          const alterTarget = extractAlterAddColumn(statement);
+          if (alterTarget && columnExists(rawDb, alterTarget.table, alterTarget.column)) {
+            continue;
+          }
+          rawDb.execSync(statement);
+        }
+        rawDb.runSync(
+          'INSERT INTO _migrations (version, name, applied_at) VALUES (?, ?, ?)',
+          [m.version, m.name, Date.now()]
+        );
+      });
+    } finally {
+      if (togglesForeignKeys) {
+        rawDb.execSync('PRAGMA foreign_keys = ON;');
+      }
+    }
+  }
+}
+
 export const migrations: Migration[] = [
   {
     version: 1,
@@ -360,6 +438,13 @@ export const migrations: Migration[] = [
       `ALTER TABLE cardio_logs ADD COLUMN incline_percent REAL NULL;`,
       `ALTER TABLE cardio_logs ADD COLUMN resistance_level INTEGER NULL;`,
       `ALTER TABLE cardio_logs ADD COLUMN notes TEXT NULL;`,
+    ],
+  },
+  {
+    version: 20,
+    name: 'add_note_to_sessions',
+    sql: [
+      `ALTER TABLE sessions ADD COLUMN note TEXT;`,
     ],
   },
 ];

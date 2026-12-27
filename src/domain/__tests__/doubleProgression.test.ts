@@ -239,6 +239,38 @@ describe('calcDoubleProgressionSuggestion', () => {
         now: NOW,
       })
     ).toBeNull();
+
+    // Sessão futura é inválida
+    expect(
+      calcDoubleProgressionSuggestion({
+        lastSessionSets: [makeRangeSet(), makeRangeSet(), makeRangeSet()],
+        plannedRangeSetCount: 3,
+        incrementKg: 2.5,
+        lastSessionAt: NOW + DAY_MS,
+        now: NOW,
+      })
+    ).toBeNull();
+  });
+
+  it('no fallback sem plannedSets avalia apenas as primeiras plannedRangeSetCount séries', () => {
+    const result = calcDoubleProgressionSuggestion({
+      lastSessionSets: [
+        makeRangeSet({ reps: 12 }),
+        makeRangeSet({ reps: 12 }),
+        makeRangeSet({ reps: 12 }),
+        makeRangeSet({ reps: 8 }), // extra abaixo do teto
+      ],
+      plannedRangeSetCount: 3,
+      incrementKg: 2.5,
+      lastSessionAt: THREE_DAYS_AGO,
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      currentLoadKg: 20,
+      suggestedLoadKg: 22.5,
+      incrementKg: 2.5,
+    });
   });
 
   it('esconde sugestão se a sessão atual já tiver série de trabalho >= carga sugerida', () => {

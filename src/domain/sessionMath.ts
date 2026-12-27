@@ -1,10 +1,15 @@
-import { PlannedSet, SetType, RepsMode, EffortMode, SupersetType, SkipRestResult } from './types';
-export type { PlannedSet, SetType, RepsMode, EffortMode, SupersetType, SkipRestResult } from './types';
+import { PlannedSet, SetType, RepsMode, EffortMode, SupersetType, SkipRestResult, PRResult } from './types';
+export type { PlannedSet, SetType, RepsMode, EffortMode, SupersetType, SkipRestResult, PRResult } from './types';
+import { KG_TO_LB } from './weight';
+export { KG_TO_LB } from './weight';
+import { isSetInVolume, calcularVolume as calcularVolumeBase } from './volume';
+export { isSetInVolume } from './volume';
+import { canGeneratePR, evaluatePR } from './pr';
+export { canGeneratePR } from './pr';
 import {
   isMicroPauseTechnique,
   parseTechniqueConfig,
   parseSubReps,
-  sumSubReps,
   shouldStopMyoReps,
   calcMicroPauseIntraRest,
   DEFAULT_CLUSTER_CONFIG,
@@ -24,7 +29,6 @@ export * from './techniqueMath';
 
 export type Unit = 'kg' | 'lb';
 
-export const KG_TO_LB = 2.20462262185;
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 export const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -101,9 +105,11 @@ export function formatDecimalBR(val: number | null | undefined): string {
   return String(rounded).replace('.', ',');
 }
 
-/** Aceita "62,5" ou "62.5". Retorna null se inválido ou negativo. */
+/** Aceita "62,5" ou "62.5". Retorna null se vazio, inválido ou negativo. */
 export function parseNumber(text: string): number | null {
-  const n = Number(text.trim().replace(',', '.'));
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed.replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
@@ -965,33 +971,8 @@ export function sanitizePlannedSet<T extends Record<string, any>>(set: T): T {
 }
 
 // ============================================================================
-// 5. REGRAS DE VOLUME E PR
+// 5. REGRAS DE VOLUME E PR (delegadas para volume.ts e pr.ts)
 // ============================================================================
-
-/**
- * Verifica se a série conta para o volume de treino:
- * - warmup: NÃO conta
- * - drop, failure, normal: CONTAM
- */
-export function isSetInVolume(set: { type?: SetType | string; isWarmup?: boolean }): boolean {
-  if (set.type) {
-    return set.type !== 'warmup';
-  }
-  return !set.isWarmup;
-}
-
-/**
- * Verifica se a série é elegível a gerar Recorde Pessoal (PR):
- * - warmup: NUNCA gera PR
- * - drop: NUNCA gera PR
- * - normal e failure: PODEM gerar PR
- */
-export function canGeneratePR(set: { type?: SetType | string; isWarmup?: boolean }): boolean {
-  if (set.type) {
-    return set.type === 'normal' || set.type === 'failure';
-  }
-  return !set.isWarmup;
-}
 
 export interface SetLike {
   weight: number; // kg
@@ -999,71 +980,32 @@ export interface SetLike {
   isWarmup?: boolean;
   type?: SetType | string;
   completedAt?: number | null | boolean; // epoch ms
+  sub_reps?: string | null;
+  subReps?: string | null;
 }
 
 /**
  * Carga total: carga × reps das séries concluídas, sem aquecimento.
  * Halteres contam o par. Drop e falha entram normalmente no volume.
+ * Delega para a implementação canônica em `src/domain/volume.ts`.
  */
 export function calcularVolume(sets: SetLike[], equipment?: string): number {
-  const factor = equipment?.trim().toLowerCase() === 'halteres' ? 2 : 1;
-  return round2(
-    sets
-      .filter((s) => s.completedAt !== null && s.completedAt !== false && isSetInVolume(s))
-      .reduce((sum, s) => {
-        const rawSub = (s as any).sub_reps ?? (s as any).subReps;
-        const reps = Number(s.reps) || (rawSub ? sumSubReps(rawSub) : 0);
-        return sum + (Number(s.weight) || 0) * reps * factor;
-      }, 0),
-  );
-}
-
-export interface PRResult {
-  isPrWeight: boolean;
-  isPrVolume: boolean;
+  return calcularVolumeBase(sets as Parameters<typeof calcularVolumeBase>[0], equipment);
 }
 
 /**
  * PR de carga: maior carga já feita (empate de carga vence quem tem mais reps).
  * PR de volume: maior carga × reps de uma série.
- * - Aquecimento e Drop NUNCA geram PR.
+ * - Aquecimento, Drop e micro-pausas NUNCA geram PR.
  * - Falha e Normal contam no PR.
- * - Sem histórico válido não há PR.
+ * - Sem histórico válido não há PR (linha de base para ActiveSessionScreen).
+ * Delega para a implementação canônica em `src/domain/pr.ts`.
  */
 export function detectarPR(
   history: Array<{ weight: number; reps: number; type?: SetType | string; isWarmup?: boolean }>,
   set: { weight: number; reps: number; type?: SetType | string; isWarmup?: boolean },
 ): PRResult {
-  // Aquecimento e drop nunca geram PR
-  if (!canGeneratePR(set)) {
-    return { isPrWeight: false, isPrVolume: false };
-  }
-
-  const weight = Number(set.weight) || 0;
-  const reps = Number(set.reps) || 0;
-
-  if (weight <= 0 || reps <= 0) {
-    return { isPrWeight: false, isPrVolume: false };
-  }
-
-  const validHistory = (history || []).filter(
-    (h) => Number(h.weight) > 0 && Number(h.reps) > 0 && canGeneratePR(h)
-  );
-
-  if (validHistory.length === 0) {
-    return { isPrWeight: false, isPrVolume: false };
-  }
-
-  const maxW = Math.max(...validHistory.map((h) => h.weight));
-  const maxRepsAtMaxW = Math.max(
-    ...validHistory.filter((h) => h.weight === maxW).map((h) => h.reps),
-  );
-  const maxVol = Math.max(...validHistory.map((h) => h.weight * h.reps));
-
-  return {
-    isPrWeight: weight > maxW || (Math.abs(weight - maxW) < 0.001 && reps > maxRepsAtMaxW),
-    isPrVolume: weight * reps > maxVol,
-  };
+  return evaluatePR(history, set, { firstSetIsPr: false });
 }
 
 // ============================================================================
@@ -1133,6 +1075,14 @@ export function getTypeLabel(type?: string): string {
       return 'Falha';
     case 'drop':
       return 'Drop';
+    case 'cluster':
+      return 'Cluster';
+    case 'muscle_round':
+      return 'Muscle-Round';
+    case 'myo_reps':
+      return 'Myo-Reps';
+    case 'rest_pause':
+      return 'Rest-Pause';
     default:
       return 'Normal';
   }

@@ -69,6 +69,13 @@ import {
   DEFAULT_MUSCLE_ROUND_CONFIG,
 } from '../../domain/techniqueMath';
 import { triggerHaptic } from '../haptics';
+import {
+  sanitizeRepsInput,
+  resolveQuickBarSync,
+  shouldClearSelectionOnLogModeChange,
+  openTechniqueDockWithFlush,
+  type QuickBarSyncState,
+} from './setTableHelpers';
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
@@ -206,17 +213,26 @@ export interface SetTableProps {
   weightErrorSetId?: string | null;
 }
 
-export function SetTable(p: SetTableProps) {
+export const SetTable = memo(function SetTable(p: SetTableProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
   const mode = p.mode ?? 'active';
   const logMode = p.logMode ?? 'table';
   const [activeMenuSetId, setActiveMenuSetId] = useState<string | null>(null);
   const [quickSelectedSetId, setQuickSelectedSetId] = useState<string | null>(null);
+  const prevLogModeRef = useRef(logMode);
   const activeTechniqueSetId = p.activeTechniqueSetId ?? p.activeDockSetId ?? null;
   const reducedMotion = useReducedMotion();
   const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= 360;
+
+  useEffect(() => {
+    if (shouldClearSelectionOnLogModeChange(prevLogModeRef.current, logMode)) {
+      prevLogModeRef.current = logMode;
+      setQuickSelectedSetId(null);
+      setActiveMenuSetId(null);
+    }
+  }, [logMode]);
 
   useEffect(() => {
     if (activeMenuSetId !== null && !p.sets.some((item) => item.id === activeMenuSetId)) {
@@ -238,6 +254,60 @@ export function SetTable(p: SetTableProps) {
       p.onFocusInput?.(setId, node);
     },
     [p.onFocusInput]
+  );
+
+  const handleQuickRowPress = useCallback(
+    (setId: string, isDone: boolean, isCurrent: boolean) => {
+      triggerHaptic('light');
+      if (isDone) {
+        setQuickSelectedSetId((prev) => (prev === setId ? null : setId));
+      } else if (isCurrent) {
+        setQuickSelectedSetId(null);
+      } else {
+        setQuickSelectedSetId((prev) => (prev === setId ? null : setId));
+      }
+    },
+    []
+  );
+
+  const handleClearQuickSelection = useCallback(() => {
+    setQuickSelectedSetId(null);
+  }, []);
+
+  const handleQuickUncheckSet = useCallback(
+    (setId: string) => {
+      p.onToggle?.(setId);
+      setQuickSelectedSetId(null);
+    },
+    [p.onToggle]
+  );
+
+  const handleQuickConfirmStandard = useCallback(
+    (setId: string, weightText: string, repsText: string) => {
+      if (p.onQuickConfirmSet) {
+        p.onQuickConfirmSet(setId, weightText, repsText);
+      } else {
+        p.onActiveChange?.(setId, 'weight', weightText);
+        p.onActiveChange?.(setId, 'reps', repsText);
+        const targetSet = p.sets.find((item) => item.id === setId);
+        if (targetSet && !isSetCompletedLike(targetSet)) {
+          p.onToggle?.(setId);
+        }
+      }
+      setQuickSelectedSetId(null);
+    },
+    [p.onQuickConfirmSet, p.onActiveChange, p.onToggle, p.sets]
+  );
+
+  const handleQuickStartTechnique = useCallback(
+    (setId: string, weightText: string) => {
+      if (weightText.trim() !== '') {
+        p.onActiveChange?.(setId, 'weight', weightText);
+      }
+      p.onOpenTechniqueDock?.(setId);
+      setQuickSelectedSetId(null);
+    },
+    [p.onActiveChange, p.onOpenTechniqueDock]
   );
 
   const truncateRefName = (name?: string) => {
@@ -594,17 +664,7 @@ export function SetTable(p: SetTableProps) {
           isActiveInBar={isActiveInBar}
           activeTechniqueSetId={activeTechniqueSetId}
           refExerciseName={p.refExerciseName}
-          onPress={() => {
-            triggerHaptic('light');
-            const done = isSetCompletedLike(set);
-            if (done) {
-              setQuickSelectedSetId((prev) => (prev === set.id ? null : set.id));
-            } else if (states[i] === 'current') {
-              setQuickSelectedSetId(null);
-            } else {
-              setQuickSelectedSetId((prev) => (prev === set.id ? null : set.id));
-            }
-          }}
+          onPress={handleQuickRowPress}
         />
       );
 
@@ -686,30 +746,10 @@ export function SetTable(p: SetTableProps) {
             isNarrow={isNarrow}
             reducedMotion={reducedMotion}
             onFocusInput={handleSetInputFocus}
-            onClearSelection={() => setQuickSelectedSetId(null)}
-            onUncheckSet={(setId) => {
-              p.onToggle?.(setId);
-              setQuickSelectedSetId(null);
-            }}
-            onConfirmStandard={(setId, weightText, repsText) => {
-              if (p.onQuickConfirmSet) {
-                p.onQuickConfirmSet(setId, weightText, repsText);
-              } else {
-                p.onActiveChange?.(setId, 'weight', weightText);
-                p.onActiveChange?.(setId, 'reps', repsText);
-                if (!isSetCompletedLike(quickActiveSet)) {
-                  p.onToggle?.(setId);
-                }
-              }
-              setQuickSelectedSetId(null);
-            }}
-            onStartTechnique={(setId, weightText) => {
-              if (weightText.trim() !== '') {
-                p.onActiveChange?.(setId, 'weight', weightText);
-              }
-              p.onOpenTechniqueDock?.(setId);
-              setQuickSelectedSetId(null);
-            }}
+            onClearSelection={handleClearQuickSelection}
+            onUncheckSet={handleQuickUncheckSet}
+            onConfirmStandard={handleQuickConfirmStandard}
+            onStartTechnique={handleQuickStartTechnique}
           />
         )}
       </View>
@@ -830,10 +870,7 @@ export function SetTable(p: SetTableProps) {
       </View>
     </View>
   );
-}
-
-// ============================================================================
-// COMPONENTES DO MODO RÁPIDO (QuickSetRow & QuickSetBar)
+});
 // ============================================================================
 
 interface QuickSetRowProps {
@@ -846,7 +883,7 @@ interface QuickSetRowProps {
   isActiveInBar: boolean;
   activeTechniqueSetId?: string | null;
   refExerciseName?: (refExId: string) => string | undefined;
-  onPress: () => void;
+  onPress: (setId: string, isDone: boolean, isCurrent: boolean) => void;
 }
 
 const QuickSetRow = memo(function QuickSetRow({
@@ -929,9 +966,13 @@ const QuickSetRow = memo(function QuickSetRow({
 
   const isPrActive = Boolean(set.isPr);
 
+  const handlePress = useCallback(() => {
+    onPress(set.id, done, state === 'current');
+  }, [onPress, set.id, done, state]);
+
   return (
     <Pressable
-      onPress={onPress}
+      onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={`Série ${label}, ${
         done ? `concluída ${resultText}. Tocar para editar ou desmarcar` : 'pendente. Tocar para selecionar'
@@ -1069,7 +1110,7 @@ interface QuickSetBarProps {
   onStartTechnique: (setId: string, weightText: string) => void;
 }
 
-const QuickSetBar: React.FC<QuickSetBarProps> = ({
+const QuickSetBar = memo(function QuickSetBar({
   set,
   setIndex,
   badgeLabel,
@@ -1086,7 +1127,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   onUncheckSet,
   onConfirmStandard,
   onStartTechnique,
-}) => {
+}: QuickSetBarProps) {
   const { colors } = useTheme();
   const s = useThemedStyles(makeStyles);
   const weightTextRef = useRef(initialWeightText);
@@ -1096,17 +1137,31 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
   const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const repsInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
 
-  const lastSetIdRef = useRef<string | null>(null);
+  const lastSyncRef = useRef<QuickBarSyncState>({
+    lastSetId: null,
+    lastWeightText: null,
+    lastRepsText: null,
+  });
 
   useEffect(() => {
-    if (lastSetIdRef.current !== set.id) {
-      lastSetIdRef.current = set.id;
+    const sync = resolveQuickBarSync(lastSyncRef.current, {
+      setId: set.id,
+      weightText: initialWeightText,
+      repsText: initialRepsText,
+      isWeightFocused: weightFocused,
+      isRepsFocused: repsFocused,
+    });
+    lastSyncRef.current = sync.nextState;
+
+    if (sync.syncWeight) {
       weightTextRef.current = initialWeightText;
-      repsTextRef.current = initialRepsText;
       weightInputRef.current?.setNativeProps?.({ text: initialWeightText });
+    }
+    if (sync.syncReps) {
+      repsTextRef.current = initialRepsText;
       repsInputRef.current?.setNativeProps?.({ text: initialRepsText });
     }
-  }, [set.id, initialWeightText, initialRepsText]);
+  }, [set.id, initialWeightText, initialRepsText, weightFocused, repsFocused]);
 
   const setType = (set.type ||
     (set.isWarmup ? 'warmup' : set.isFailure ? 'failure' : 'normal')) as string;
@@ -1233,7 +1288,11 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
               allowFontScaling={true}
               defaultValue={initialRepsText}
               onChangeText={(val) => {
-                repsTextRef.current = val;
+                const digits = sanitizeRepsInput(val);
+                if (digits !== val) {
+                  repsInputRef.current?.setNativeProps?.({ text: digits });
+                }
+                repsTextRef.current = digits;
               }}
               onFocus={() => {
                 setRepsFocused(true);
@@ -1302,7 +1361,7 @@ const QuickSetBar: React.FC<QuickSetBarProps> = ({
       </View>
     </View>
   );
-};
+});
 
 interface AnimatedCheckButtonProps {
   setId: string;
@@ -1611,6 +1670,14 @@ const SetRow = memo(function SetRow({
     }
   }, [onActiveChange, set.id]);
 
+  const handleOpenTechniqueDock = useCallback(
+    (haptic: 'light' | 'medium') => {
+      triggerHaptic(haptic);
+      openTechniqueDockWithFlush(set.id, flushWeight, onOpenTechniqueDock);
+    },
+    [flushWeight, onOpenTechniqueDock, set.id]
+  );
+
   const colWeightStyle = isNarrow ? s.activeColWeightNarrow : s.activeColWeight;
   const colRepsStyle = isNarrow ? s.activeColRepsNarrow : s.activeColReps;
   const colCheckStyle = isNarrow ? s.activeColCheckNarrow : s.activeColCheck;
@@ -1721,10 +1788,7 @@ const SetRow = memo(function SetRow({
       {/* 2. META E ANTERIOR */}
       {isMicroPause && isCompleted ? (
         <Pressable
-          onPress={() => {
-            triggerHaptic('light');
-            onOpenTechniqueDock?.(set.id);
-          }}
+          onPress={() => handleOpenTechniqueDock('light')}
           hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
           style={({ pressed }) => [
             s.activeColMeta,
@@ -1859,11 +1923,7 @@ const SetRow = memo(function SetRow({
             <View style={s.techniqueCompletedRow}>
               <View style={colRepsStyle}>
                 <Pressable
-                  onPress={() => {
-                    flushWeight();
-                    triggerHaptic('light');
-                    onOpenTechniqueDock?.(set.id);
-                  }}
+                  onPress={() => handleOpenTechniqueDock('light')}
                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                   style={({ pressed }) => [
                     s.microPauseTotalBtn,
@@ -1887,11 +1947,7 @@ const SetRow = memo(function SetRow({
                   done={true}
                   reducedMotion={reducedMotion}
                   disableHeavyMotion={disableHeavyMotion}
-                  onPress={() => {
-                    flushWeight();
-                    triggerHaptic('light');
-                    onOpenTechniqueDock?.(set.id);
-                  }}
+                  onPress={() => handleOpenTechniqueDock('light')}
                   accessibilityRole="button"
                   accessibilityLabel={`Série ${label} concluída com ${
                     completedTotalReps === 1 ? '1 repetição' : `${completedTotalLabel} repetições`
@@ -1903,10 +1959,7 @@ const SetRow = memo(function SetRow({
             <View style={s.techniqueSlot}>
               {!isTechniqueActive ? (
                 <Pressable
-                  onPress={() => {
-                    triggerHaptic('medium');
-                    onOpenTechniqueDock?.(set.id);
-                  }}
+                  onPress={() => handleOpenTechniqueDock('medium')}
                   hitSlop={4}
                   pressRetentionOffset={16}
                   style={s.techniqueFillBtn}
@@ -1929,11 +1982,7 @@ const SetRow = memo(function SetRow({
                 </Pressable>
               ) : (
                 <Pressable
-                  onPress={() => {
-                    flushWeight();
-                    triggerHaptic('light');
-                    onOpenTechniqueDock?.(set.id);
-                  }}
+                  onPress={() => handleOpenTechniqueDock('light')}
                   hitSlop={4}
                   pressRetentionOffset={16}
                   style={s.techniqueFillBtn}
@@ -1972,7 +2021,7 @@ const SetRow = memo(function SetRow({
               allowFontScaling={true}
               defaultValue={displayReps}
               onChangeText={(val) => {
-                const digits = val.replace(/[^0-9]/g, '');
+                const digits = sanitizeRepsInput(val);
                 if (digits !== val) {
                   repsInputRef.current?.setNativeProps?.({ text: digits });
                 }

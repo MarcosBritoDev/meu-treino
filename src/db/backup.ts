@@ -79,6 +79,10 @@ function asBoolInt(value: unknown, fallback: 0 | 1): 0 | 1 {
   return fallback;
 }
 
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
 /**
  * Retorna true apenas se o usuário já concluiu >= 3 treinos e nunca fez backup
  * ou o último backup ocorreu há 15 dias ou mais.
@@ -148,25 +152,27 @@ export function formatLastBackupStatus(
 export function buildBackupPayload(nowMs: number = Date.now()): VoltBackupPayload {
   const rawDb = getExpoDb();
 
-  let cardioRows: BackupRow[] = [];
-  try {
-    cardioRows = rawDb.getAllSync<BackupRow>('SELECT * FROM cardio_logs');
-  } catch {
-    cardioRows = [];
-  }
+  const data: VoltBackupData = runInTransaction(rawDb, () => {
+    let cardioRows: BackupRow[] = [];
+    try {
+      cardioRows = rawDb.getAllSync<BackupRow>('SELECT * FROM cardio_logs');
+    } catch {
+      cardioRows = [];
+    }
 
-  const data: VoltBackupData = {
-    settings: rawDb.getAllSync<BackupRow>('SELECT * FROM settings'),
-    exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM exercises'),
-    groups: rawDb.getAllSync<BackupRow>('SELECT * FROM groups'),
-    workouts: rawDb.getAllSync<BackupRow>('SELECT * FROM workouts'),
-    workout_exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM workout_exercises'),
-    workout_exercise_sets: rawDb.getAllSync<BackupRow>('SELECT * FROM workout_exercise_sets'),
-    sessions: rawDb.getAllSync<BackupRow>('SELECT * FROM sessions'),
-    session_exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM session_exercises'),
-    sets: rawDb.getAllSync<BackupRow>('SELECT * FROM sets'),
-    cardio_logs: cardioRows,
-  };
+    return {
+      settings: rawDb.getAllSync<BackupRow>('SELECT * FROM settings'),
+      exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM exercises'),
+      groups: rawDb.getAllSync<BackupRow>('SELECT * FROM groups'),
+      workouts: rawDb.getAllSync<BackupRow>('SELECT * FROM workouts'),
+      workout_exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM workout_exercises'),
+      workout_exercise_sets: rawDb.getAllSync<BackupRow>('SELECT * FROM workout_exercise_sets'),
+      sessions: rawDb.getAllSync<BackupRow>('SELECT * FROM sessions'),
+      session_exercises: rawDb.getAllSync<BackupRow>('SELECT * FROM session_exercises'),
+      sets: rawDb.getAllSync<BackupRow>('SELECT * FROM sets'),
+      cardio_logs: cardioRows,
+    };
+  });
 
   return {
     app: BACKUP_APP_ID,
@@ -255,8 +261,8 @@ function validateTableRows(table: BackupTableName, rows: unknown[]): string | nu
       return `Série planejada inválida na posição ${i + 1}.`;
     }
 
-    if (table === 'sessions' && typeof row.started_at !== 'number') {
-      return `Sessão inválida na posição ${i + 1} (data de início ausente).`;
+    if (table === 'sessions' && !isNonNegativeFiniteNumber(row.started_at)) {
+      return `Sessão inválida na posição ${i + 1} (data de início inválida).`;
     }
 
     if (table === 'session_exercises') {
@@ -265,8 +271,16 @@ function validateTableRows(table: BackupTableName, rows: unknown[]): string | nu
       }
     }
 
-    if (table === 'sets' && !asNonEmptyString(row.session_exercise_id)) {
-      return `Série registrada inválida na posição ${i + 1}.`;
+    if (table === 'sets') {
+      if (!asNonEmptyString(row.session_exercise_id)) {
+        return `Série registrada inválida na posição ${i + 1}.`;
+      }
+      if (!isNonNegativeFiniteNumber(row.weight)) {
+        return `Série registrada inválida na posição ${i + 1} (carga inválida).`;
+      }
+      if (!isNonNegativeFiniteNumber(row.reps)) {
+        return `Série registrada inválida na posição ${i + 1} (repetições inválidas).`;
+      }
     }
 
     if (table === 'cardio_logs') {
@@ -278,8 +292,87 @@ function validateTableRows(table: BackupTableName, rows: unknown[]): string | nu
       if (typeof row.source !== 'string' || !validSources.has(row.source)) {
         return `Registro de cardio inválido na posição ${i + 1} (origem inválida).`;
       }
+      if (!isNonNegativeFiniteNumber(row.duration_seconds)) {
+        return `Registro de cardio inválido na posição ${i + 1} (duração inválida).`;
+      }
+      if (!isNonNegativeFiniteNumber(row.steps_or_reps)) {
+        return `Registro de cardio inválido na posição ${i + 1} (passos/repetições inválidos).`;
+      }
+      if (!isNonNegativeFiniteNumber(row.created_at)) {
+        return `Registro de cardio inválido na posição ${i + 1} (data inválida).`;
+      }
     }
   }
+  return null;
+}
+
+function validateReferentialIntegrity(data: VoltBackupData): string | null {
+  const groupIds = new Set(data.groups.map((r) => String(r.id)));
+  const exerciseIds = new Set(data.exercises.map((r) => String(r.id)));
+  const workoutIds = new Set(data.workouts.map((r) => String(r.id)));
+  const workoutExerciseIds = new Set(data.workout_exercises.map((r) => String(r.id)));
+  const sessionIds = new Set(data.sessions.map((r) => String(r.id)));
+  const sessionExerciseIds = new Set(data.session_exercises.map((r) => String(r.id)));
+
+  for (let i = 0; i < data.workouts.length; i++) {
+    const groupId = data.workouts[i].group_id;
+    if (groupId !== null && groupId !== undefined && !groupIds.has(String(groupId))) {
+      return `Referência inválida na tabela "workouts" (item ${i + 1}): grupo "${String(groupId)}" não encontrado.`;
+    }
+  }
+
+  for (let i = 0; i < data.workout_exercises.length; i++) {
+    const row = data.workout_exercises[i];
+    const workoutId = String(row.workout_id);
+    if (!workoutIds.has(workoutId)) {
+      return `Referência inválida na tabela "workout_exercises" (item ${i + 1}): treino "${workoutId}" não encontrado.`;
+    }
+    const exerciseId = String(row.exercise_id);
+    if (!exerciseIds.has(exerciseId)) {
+      return `Referência inválida na tabela "workout_exercises" (item ${i + 1}): exercício "${exerciseId}" não encontrado.`;
+    }
+  }
+
+  for (let i = 0; i < data.workout_exercise_sets.length; i++) {
+    const weId = String(data.workout_exercise_sets[i].workout_exercise_id);
+    if (!workoutExerciseIds.has(weId)) {
+      return `Referência inválida na tabela "workout_exercise_sets" (item ${i + 1}): exercício de treino "${weId}" não encontrado.`;
+    }
+  }
+
+  for (let i = 0; i < data.sessions.length; i++) {
+    const workoutId = data.sessions[i].workout_id;
+    if (workoutId !== null && workoutId !== undefined && !workoutIds.has(String(workoutId))) {
+      return `Referência inválida na tabela "sessions" (item ${i + 1}): treino "${String(workoutId)}" não encontrado.`;
+    }
+  }
+
+  for (let i = 0; i < data.session_exercises.length; i++) {
+    const row = data.session_exercises[i];
+    const sessionId = String(row.session_id);
+    if (!sessionIds.has(sessionId)) {
+      return `Referência inválida na tabela "session_exercises" (item ${i + 1}): sessão "${sessionId}" não encontrada.`;
+    }
+    const exerciseId = String(row.exercise_id);
+    if (!exerciseIds.has(exerciseId)) {
+      return `Referência inválida na tabela "session_exercises" (item ${i + 1}): exercício "${exerciseId}" não encontrado.`;
+    }
+  }
+
+  for (let i = 0; i < data.sets.length; i++) {
+    const seId = String(data.sets[i].session_exercise_id);
+    if (!sessionExerciseIds.has(seId)) {
+      return `Referência inválida na tabela "sets" (item ${i + 1}): exercício de sessão "${seId}" não encontrado.`;
+    }
+  }
+
+  for (let i = 0; i < data.cardio_logs.length; i++) {
+    const sessionId = data.cardio_logs[i].workout_session_id;
+    if (sessionId !== null && sessionId !== undefined && !sessionIds.has(String(sessionId))) {
+      return `Referência inválida na tabela "cardio_logs" (item ${i + 1}): sessão "${String(sessionId)}" não encontrada.`;
+    }
+  }
+
   return null;
 }
 
@@ -376,6 +469,12 @@ export function parseAndValidateBackup(rawJson: string): BackupValidationResult 
     sets: rawData.sets ?? [],
     cardio_logs: rawData.cardio_logs ?? [],
   };
+
+  const refError = validateReferentialIntegrity(data);
+  if (refError) {
+    return { ok: false, error: refError };
+  }
+
   const exportedAt =
     typeof parsed.exportedAt === 'number' && Number.isFinite(parsed.exportedAt)
       ? parsed.exportedAt
@@ -408,58 +507,18 @@ export function parseAndValidateBackup(rawJson: string): BackupValidationResult 
  */
 export async function restoreBackupPayload(payload: VoltBackupPayload): Promise<void> {
   const rawDb = getExpoDb();
-
-  const activeRows = rawDb.getAllSync<{ id: string }>(
-    "SELECT id FROM sessions WHERE status = 'in_progress' LIMIT 1"
-  );
-  if (activeRows.length > 0) {
-    throw new Error(
-      'Existe um treino em andamento. Finalize ou descarte o treino ativo antes de restaurar um backup.'
-    );
-  }
-
-  try {
-    rawDb.runSync('ALTER TABLE sessions ADD COLUMN note TEXT;');
-  } catch {
-    // coluna já existe
-  }
-
-  try {
-    rawDb.execSync(`
-      CREATE TABLE IF NOT EXISTS cardio_logs (
-        id TEXT PRIMARY KEY,
-        workout_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
-        type TEXT NOT NULL CHECK (type IN ('treadmill', 'stairs', 'bike')),
-        duration_seconds INTEGER NOT NULL,
-        steps_or_reps INTEGER NOT NULL,
-        source TEXT NOT NULL CHECK (source IN ('pedometer', 'accelerometer', 'manual')),
-        speed_kmh REAL NULL,
-        incline_percent REAL NULL,
-        resistance_level INTEGER NULL,
-        notes TEXT NULL,
-        created_at INTEGER NOT NULL
-      );
-    `);
-  } catch {
-    // tabela já existe
-  }
-
-  for (const colSql of [
-    'ALTER TABLE cardio_logs ADD COLUMN speed_kmh REAL NULL;',
-    'ALTER TABLE cardio_logs ADD COLUMN incline_percent REAL NULL;',
-    'ALTER TABLE cardio_logs ADD COLUMN resistance_level INTEGER NULL;',
-    'ALTER TABLE cardio_logs ADD COLUMN notes TEXT NULL;',
-  ]) {
-    try {
-      rawDb.runSync(colSql);
-    } catch {
-      // coluna já existe
-    }
-  }
-
   const { data } = payload;
 
   runInTransaction(rawDb, () => {
+    const activeRows = rawDb.getAllSync<{ id: string }>(
+      "SELECT id FROM sessions WHERE status = 'in_progress' LIMIT 1"
+    );
+    if (activeRows.length > 0) {
+      throw new Error(
+        'Existe um treino em andamento. Finalize ou descarte o treino ativo antes de restaurar um backup.'
+      );
+    }
+
     // 1. Limpeza na ordem inversa das foreign keys
     rawDb.execSync(`
       DELETE FROM sets;

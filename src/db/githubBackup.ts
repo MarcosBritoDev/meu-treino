@@ -137,8 +137,9 @@ export async function fetchWithTimeout(
     });
   } catch (err: unknown) {
     if (err instanceof Error && err.name === 'AbortError') {
+      const timeoutSeconds = Math.max(1, Math.round(timeoutMs / 1000));
       throw new Error(
-        'Tempo limite excedido (15s). Verifique sua conexão e tente novamente.'
+        `Tempo limite excedido (${timeoutSeconds}s). Verifique sua conexão e tente novamente.`
       );
     }
     throw err;
@@ -164,7 +165,19 @@ function assertGitHubResponseOk(res: Response): void {
   if (res.status === 401) {
     throw new Error('Token do GitHub inválido ou expirado.');
   }
+  if (res.status === 429) {
+    throw new Error(
+      'Limite de requisições do GitHub excedido. Aguarde alguns instantes e tente novamente.'
+    );
+  }
   if (res.status === 403) {
+    const remaining = res.headers?.get('x-ratelimit-remaining');
+    const retryAfter = res.headers?.get('retry-after');
+    if (remaining === '0' || Boolean(retryAfter)) {
+      throw new Error(
+        'Limite de requisições do GitHub excedido. Aguarde alguns instantes e tente novamente.'
+      );
+    }
     throw new Error(
       'Sem permissão para acessar Gists. Gere um Token Classic com o escopo "gist".'
     );
@@ -196,21 +209,27 @@ export async function findExistingBackupGistId(
   timeoutMs: number = GITHUB_REQUEST_TIMEOUT_MS
 ): Promise<string | null> {
   const cleanToken = normalizeTokenOrThrow(token);
-  const res = await fetchWithTimeout(
-    `${GITHUB_API_BASE}/gists?per_page=100`,
-    {
-      method: 'GET',
-      headers: buildGitHubHeaders(cleanToken),
-    },
-    timeoutMs
-  );
-  assertGitHubResponseOk(res);
+  const perPage = 100;
 
-  const gists = (await res.json()) as GitHubGistResponse[];
-  if (!Array.isArray(gists)) return null;
+  for (let page = 1; ; page++) {
+    const res = await fetchWithTimeout(
+      `${GITHUB_API_BASE}/gists?per_page=${perPage}&page=${page}`,
+      {
+        method: 'GET',
+        headers: buildGitHubHeaders(cleanToken),
+      },
+      timeoutMs
+    );
+    assertGitHubResponseOk(res);
 
-  const match = gists.find((g) => Boolean(g?.files?.[GITHUB_GIST_FILENAME]));
-  return match?.id ?? null;
+    const gists = (await res.json()) as GitHubGistResponse[];
+    if (!Array.isArray(gists) || gists.length === 0) return null;
+
+    const match = gists.find((g) => Boolean(g?.files?.[GITHUB_GIST_FILENAME]));
+    if (match?.id) return match.id;
+
+    if (gists.length < perPage) return null;
+  }
 }
 
 /**
@@ -383,12 +402,10 @@ export async function tryAutoBackupToGist(): Promise<boolean> {
     await uploadBackupToGist({ token, gistId, payload });
     return true;
   } catch (err) {
-    const message =
-      err instanceof Error && err.message
-        ? err.message
-        : 'Falha ao enviar o backup automático.';
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const message = rawMessage || 'Falha ao enviar o backup automático.';
     await setLastGitHubBackupError(message).catch(() => undefined);
-    console.warn('Auto-backup GitHub falhou (offline ou erro de rede):', err);
+    console.warn('Auto-backup GitHub falhou (offline ou erro de rede):', rawMessage);
     return false;
   }
 }

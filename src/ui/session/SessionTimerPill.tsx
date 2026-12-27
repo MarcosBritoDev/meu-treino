@@ -93,16 +93,26 @@ export const SessionTimerPill = React.memo(function SessionTimerPill({
 
   useEffect(() => {
     cancelAnimation(pausedProgressSV);
+    const target = isPaused ? 1 : 0;
+    if (reducedMotion) {
+      pausedProgressSV.set(target);
+      return;
+    }
     pausedProgressSV.set(
-      withTiming(isPaused ? 1 : 0, {
+      withTiming(target, {
         duration: 160,
         easing: EASE_OUT,
       })
     );
-  }, [isPaused, pausedProgressSV]);
+  }, [isPaused, pausedProgressSV, reducedMotion]);
 
-  const pausedBorderIdle = withAlpha(colors.primary, 0);
-  const pausedBorderActive = withAlpha(colors.primary, 0.35);
+  const { pausedBorderIdle, pausedBorderActive } = useMemo(
+    () => ({
+      pausedBorderIdle: withAlpha(colors.primary, 0),
+      pausedBorderActive: withAlpha(colors.primary, 0.35),
+    }),
+    [colors.primary]
+  );
 
   const pausedPillAnimatedStyle = useAnimatedStyle(() => ({
     borderColor: interpolateColor(

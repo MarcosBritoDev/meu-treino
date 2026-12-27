@@ -34,15 +34,21 @@ export function formatarPeso(kg: number, unidade: WeightUnit = 'kg'): string {
 }
 
 /**
- * Converte valor de lb para kg (para inserção de dados)
+ * Converte valor de lb para kg (para inserção de dados).
+ * Valores inválidos ou negativos retornam 0.
  */
 export function converterLbParaKg(lb: number): number {
-  return Math.round((Number(lb) * LB_TO_KG) * 100) / 100;
+  const numLb = Number(lb);
+  if (!Number.isFinite(numLb) || numLb <= 0) {
+    return 0;
+  }
+  const rounded = Math.round(numLb * LB_TO_KG * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 /**
  * Calcula a próxima carga com base no incremento e na direção.
- * 
+ *
  * @param atual Carga atual em kg
  * @param incremento Valor do incremento (ex: 2.5)
  * @param direcao 'up' para aumentar, 'down' para diminuir
@@ -53,13 +59,11 @@ export function proximaCarga(
   incremento: number,
   direcao: 'up' | 'down'
 ): number {
-  const base = Number(atual) || 0;
-  const inc = Number(incremento) > 0 ? Number(incremento) : 2.5;
+  const parsedAtual = Number(atual);
+  const base = Number.isFinite(parsedAtual) && parsedAtual > 0 ? parsedAtual : 0;
+  const parsedInc = Number(incremento);
+  const inc = Number.isFinite(parsedInc) && parsedInc > 0 ? parsedInc : 2.5;
 
-  let result = direcao === 'up' ? base + inc : base - inc;
-  if (result < 0) {
-    result = 0;
-  }
-
+  const result = Math.max(0, direcao === 'up' ? base + inc : base - inc);
   return Math.round(result * 100) / 100;
 }

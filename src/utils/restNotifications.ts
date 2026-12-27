@@ -10,6 +10,7 @@ import notifee, {
 } from '@notifee/react-native';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useRestTimerStore } from '../store/useRestTimerStore';
+import { getActiveInProgressSession } from '../db/sessions';
 
 export const ONGOING_CHANNEL_ID = 'volt_rest_ongoing';
 export const ALERT_CHANNEL_ID = 'volt_rest_alert';
@@ -24,6 +25,7 @@ export interface RestNotificationContext {
   exerciseName?: string | null;
   nextSetNumber?: number | null;
   label?: string;
+  sessionId?: string | null;
 }
 
 export interface RestLiveActivityAdapter {
@@ -32,6 +34,8 @@ export interface RestLiveActivityAdapter {
 }
 
 let isInitialized = false;
+let initPromise: Promise<void> | null = null;
+let scheduleGeneration = 0;
 let unsubscribeForeground: (() => void) | null = null;
 let liveActivityAdapter: RestLiveActivityAdapter | null = null;
 
@@ -123,25 +127,44 @@ export async function handleRestNotificationEvent(event: Event): Promise<void> {
       if (actionId === ACTION_ADD_30S) {
         const store = useRestTimerStore.getState();
         const data = detail.notification?.data as Record<string, string> | undefined;
+        const now = Date.now();
 
         let nextEndsAt: number | null = null;
+        let recoveredSessionId: string | null = store.sessionId;
+        const parsedNextSet = data?.nextSetNumber ? Number(data.nextSetNumber) : NaN;
+        const resolvedNextSet =
+          store.nextSetNumber ?? (Number.isFinite(parsedNextSet) ? parsedNextSet : null);
+        const resolvedExerciseName = store.exerciseName ?? (data?.exerciseName || null);
+        const resolvedLabel = store.label || data?.label || 'Descanso';
+
         if (store.restEndsAt !== null) {
-          nextEndsAt = store.adjustRest(30);
+          nextEndsAt = store.adjustRest(30, now);
         } else {
           const fallbackRaw = data?.restEndsAt ? Number(data.restEndsAt) : NaN;
-          const base = Number.isFinite(fallbackRaw) && fallbackRaw > Date.now()
-            ? fallbackRaw
-            : Date.now();
+          const base = Number.isFinite(fallbackRaw) && fallbackRaw > now ? fallbackRaw : now;
           nextEndsAt = base + 30_000;
+          recoveredSessionId =
+            store.sessionId ??
+            data?.sessionId ??
+            getActiveInProgressSession()?.sessionId ??
+            null;
+
+          useRestTimerStore.getState().startRest({
+            sessionId: recoveredSessionId,
+            durationSeconds: Math.max(1, Math.ceil((nextEndsAt - now) / 1000)),
+            label: resolvedLabel,
+            exerciseName: resolvedExerciseName,
+            nextSetNumber: resolvedNextSet,
+            now,
+          });
         }
 
-        if (nextEndsAt !== null && nextEndsAt > Date.now()) {
-          const parsedNextSet = data?.nextSetNumber ? Number(data.nextSetNumber) : NaN;
+        if (nextEndsAt !== null && nextEndsAt > now) {
           const context: RestNotificationContext = {
-            exerciseName: store.exerciseName ?? (data?.exerciseName || null),
-            nextSetNumber:
-              store.nextSetNumber ?? (Number.isFinite(parsedNextSet) ? parsedNextSet : null),
-            label: store.label,
+            exerciseName: resolvedExerciseName,
+            nextSetNumber: resolvedNextSet,
+            label: resolvedLabel,
+            sessionId: recoveredSessionId,
           };
           await scheduleRestNotification(nextEndsAt, context);
         }
@@ -169,41 +192,50 @@ export function registerRestNotificationBackgroundHandler(): void {
  */
 export async function initRestNotifications(): Promise<void> {
   if (isInitialized) return;
-  isInitialized = true;
+  if (initPromise) return initPromise;
 
-  try {
-    if (Platform.OS === 'android') {
-      const mode = useSettingsStore.getState().restAlert;
-      const { wantsSound, wantsVibrate } = resolveAlertPreferences(mode);
+  initPromise = (async () => {
+    try {
+      if (Platform.OS === 'android') {
+        const mode = useSettingsStore.getState().restAlert;
+        const { wantsSound, wantsVibrate } = resolveAlertPreferences(mode);
 
-      await Promise.all([
-        notifee.createChannel({
-          id: ONGOING_CHANNEL_ID,
-          name: 'Descanso em andamento',
-          importance: AndroidImportance.LOW,
-          visibility: AndroidVisibility.PUBLIC,
-          vibration: false,
-        }),
-        notifee.createChannel({
-          id: ALERT_CHANNEL_ID,
-          name: 'Fim do descanso',
-          importance: AndroidImportance.HIGH,
-          visibility: AndroidVisibility.PUBLIC,
-          sound: wantsSound ? 'default' : undefined,
-          vibration: wantsVibrate,
-          ...(wantsVibrate ? { vibrationPattern: [250, 150, 250, 150] } : {}),
-        }),
-      ]);
+        await Promise.all([
+          notifee.createChannel({
+            id: ONGOING_CHANNEL_ID,
+            name: 'Descanso em andamento',
+            importance: AndroidImportance.LOW,
+            visibility: AndroidVisibility.PUBLIC,
+            vibration: false,
+          }),
+          notifee.createChannel({
+            id: ALERT_CHANNEL_ID,
+            name: 'Fim do descanso',
+            importance: AndroidImportance.HIGH,
+            visibility: AndroidVisibility.PUBLIC,
+            sound: wantsSound ? 'default' : undefined,
+            vibration: wantsVibrate,
+            ...(wantsVibrate ? { vibrationPattern: [250, 150, 250, 150] } : {}),
+          }),
+        ]);
+      }
+
+      if (!unsubscribeForeground) {
+        unsubscribeForeground = notifee.onForegroundEvent((event) => {
+          void handleRestNotificationEvent(event);
+        });
+      }
+
+      isInitialized = true;
+    } catch {
+      // Não marca isInitialized em caso de erro para permitir retry posterior
+      isInitialized = false;
+    } finally {
+      initPromise = null;
     }
+  })();
 
-    if (!unsubscribeForeground) {
-      unsubscribeForeground = notifee.onForegroundEvent((event) => {
-        void handleRestNotificationEvent(event);
-      });
-    }
-  } catch {
-    // Nunca interrompe o app caso o dispositivo/ambiente não suporte notificações
-  }
+  return initPromise;
 }
 
 /**
@@ -225,6 +257,7 @@ export async function ensureRestNotificationPermission(): Promise<boolean> {
  * Cancela tanto a notificação persistente quanto o alerta agendado de término.
  */
 export async function cancelRestNotification(): Promise<void> {
+  scheduleGeneration += 1;
   try {
     await Promise.all([
       notifee.cancelNotification(ONGOING_NOTIFICATION_ID),
@@ -245,6 +278,7 @@ export async function scheduleRestNotification(
   contextOrLabel?: RestNotificationContext | string,
   alertMode?: string
 ): Promise<void> {
+  const myGeneration = ++scheduleGeneration;
   try {
     if (!Number.isFinite(restEndsAt) || restEndsAt <= Date.now()) {
       await cancelRestNotification();
@@ -252,8 +286,10 @@ export async function scheduleRestNotification(
     }
 
     await initRestNotifications();
+    if (myGeneration !== scheduleGeneration) return;
+
     const granted = await ensureRestNotificationPermission();
-    if (!granted) return;
+    if (!granted || myGeneration !== scheduleGeneration) return;
 
     const context = normalizeContext(contextOrLabel);
     const mode = alertMode ?? useSettingsStore.getState().restAlert;
@@ -262,8 +298,10 @@ export async function scheduleRestNotification(
     const ongoingContent = buildOngoingContent(context);
     const data: Record<string, string> = {
       restEndsAt: String(restEndsAt),
+      ...(context.sessionId ? { sessionId: context.sessionId } : {}),
       ...(context.exerciseName ? { exerciseName: context.exerciseName } : {}),
       ...(context.nextSetNumber != null ? { nextSetNumber: String(context.nextSetNumber) } : {}),
+      ...(context.label ? { label: context.label } : {}),
     };
 
     const tasks: Promise<unknown>[] = [
@@ -339,6 +377,16 @@ export async function scheduleRestNotification(
     }
 
     await Promise.all(tasks);
+
+    // Se um cancelamento ou novo agendamento ocorreu enquanto este estava em voo,
+    // limpa imediatamente as notificações recém-postadas para evitar órfãs.
+    if (myGeneration !== scheduleGeneration) {
+      await Promise.all([
+        notifee.cancelNotification(ONGOING_NOTIFICATION_ID),
+        notifee.cancelNotification(ALERT_NOTIFICATION_ID),
+        liveActivityAdapter?.stop() ?? Promise.resolve(),
+      ]);
+    }
   } catch {
     // Nunca quebra a sessão de treino caso o agendamento falhe
   }
@@ -346,6 +394,8 @@ export async function scheduleRestNotification(
 
 export function __resetRestNotificationsForTests(): void {
   isInitialized = false;
+  initPromise = null;
+  scheduleGeneration = 0;
   unsubscribeForeground = null;
   liveActivityAdapter = null;
 }

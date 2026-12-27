@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import * as schema from './schema';
-import { migrations } from './migrations';
+import { migrations, runMigrations } from './migrations';
 import { seedExercises } from './seed';
 
 export const DB_NAME = 'volt_precision.db';
@@ -19,6 +19,7 @@ export function getExpoDb(): SQLite.SQLiteDatabase {
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA temp_store = MEMORY;
+      PRAGMA foreign_keys = ON;
     `);
   }
   return expoDbInstance;
@@ -99,33 +100,8 @@ export async function initializeDatabase(): Promise<void> {
     PRAGMA foreign_keys = ON;
   `);
 
-  // Garante tabela de migrações
-  rawDb.execSync(`
-    CREATE TABLE IF NOT EXISTS _migrations (
-      version INTEGER PRIMARY KEY,
-      name TEXT NOT NULL,
-      applied_at INTEGER NOT NULL
-    );
-  `);
-
-  // Lê migrações já aplicadas
-  const appliedRows = rawDb.getAllSync<{ version: number }>(
-    'SELECT version FROM _migrations ORDER BY version ASC'
-  );
-  const appliedVersions = new Set(appliedRows.map((r) => r.version));
-
-  // Executa migrações pendentes em ordem
-  for (const m of migrations) {
-    if (!appliedVersions.has(m.version)) {
-      for (const statement of m.sql) {
-        rawDb.execSync(statement);
-      }
-      rawDb.runSync(
-        'INSERT INTO _migrations (version, name, applied_at) VALUES (?, ?, ?)',
-        [m.version, m.name, Date.now()]
-      );
-    }
-  }
+  // Executa migrações pendentes de forma atômica e idempotente
+  runMigrations(rawDb, migrations, runInTransaction);
 
   // Garante linha de configurações padrão (id = 1)
   const existingSettings = rawDb.getAllSync(

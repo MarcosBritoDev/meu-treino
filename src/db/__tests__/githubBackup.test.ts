@@ -79,10 +79,14 @@ function makePayload(overrides?: Partial<VoltBackupPayload['data']>): VoltBackup
   };
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders: Record<string, string> = {}
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
   });
 }
 
@@ -135,6 +139,56 @@ describe('githubBackup', () => {
       mockFetch.mockResolvedValueOnce(jsonResponse([{ id: 'other', files: {} }]));
       const id = await findExistingBackupGistId('ghp_testtoken');
       expect(id).toBeNull();
+    });
+
+    it('pagina com per_page=100 e para assim que encontra o gist na página seguinte', async () => {
+      const page1 = Array.from({ length: 100 }, (_, i) => ({
+        id: `gist-${i}`,
+        files: { 'notes.txt': { filename: 'notes.txt' } },
+      }));
+      const page2 = [
+        { id: 'gist-100', files: {} },
+        {
+          id: 'backup-gist-page2',
+          files: { [GITHUB_GIST_FILENAME]: { filename: GITHUB_GIST_FILENAME } },
+        },
+      ];
+
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse(page1))
+        .mockResolvedValueOnce(jsonResponse(page2));
+
+      const id = await findExistingBackupGistId('ghp_testtoken');
+      expect(id).toBe('backup-gist-page2');
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(mockFetch.mock.calls[0][0]).toContain('per_page=100');
+      expect(mockFetch.mock.calls[0][0]).toContain('page=1');
+      expect(mockFetch.mock.calls[1][0]).toContain('per_page=100');
+      expect(mockFetch.mock.calls[1][0]).toContain('page=2');
+    });
+
+    it('para a paginação ao receber página vazia ou incompleta', async () => {
+      const fullPage = Array.from({ length: 100 }, (_, i) => ({
+        id: `gist-${i}`,
+        files: {},
+      }));
+
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse(fullPage))
+        .mockResolvedValueOnce(jsonResponse([]));
+
+      const idEmpty = await findExistingBackupGistId('ghp_testtoken');
+      expect(idEmpty).toBeNull();
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+
+      mockFetch.mockReset();
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse(fullPage))
+        .mockResolvedValueOnce(jsonResponse([{ id: 'only-one', files: {} }]));
+
+      const idIncomplete = await findExistingBackupGistId('ghp_testtoken');
+      expect(idIncomplete).toBeNull();
+      expect(mockFetch).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -201,6 +255,37 @@ describe('githubBackup', () => {
       await expect(
         uploadBackupToGist({ token: 'ghp_noscope', gistId: 'g1', payload })
       ).rejects.toThrow('Token Classic com o escopo "gist"');
+    });
+
+    it('distingue 403 por rate limit e 429 Too Many Requests de falta de escopo gist', async () => {
+      const payload = makePayload();
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ message: 'API rate limit exceeded' }, 403, {
+          'X-RateLimit-Remaining': '0',
+        })
+      );
+      await expect(
+        uploadBackupToGist({ token: 'ghp_ok', gistId: 'g1', payload })
+      ).rejects.toThrow(/limite de requisições/i);
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ message: 'Secondary rate limit' }, 403, {
+          'Retry-After': '60',
+        })
+      );
+      await expect(
+        uploadBackupToGist({ token: 'ghp_ok', gistId: 'g1', payload })
+      ).rejects.toThrow(/limite de requisições/i);
+
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ message: 'Too Many Requests' }, 429, {
+          'Retry-After': '30',
+        })
+      );
+      await expect(
+        uploadBackupToGist({ token: 'ghp_ok', gistId: 'g1', payload })
+      ).rejects.toThrow(/limite de requisições/i);
     });
 
     it('rejeita token com acentos ou espaços antes de chamar o fetch', async () => {
@@ -303,7 +388,7 @@ describe('githubBackup', () => {
   });
 
   describe('fetchWithTimeout', () => {
-    it('aborta e lança erro de timeout quando excede o limite', async () => {
+    it('aborta e lança erro de timeout usando o valor real de timeoutMs', async () => {
       vi.useFakeTimers();
 
       mockFetch.mockImplementationOnce(
@@ -317,9 +402,9 @@ describe('githubBackup', () => {
           })
       );
 
-      const promise = fetchWithTimeout('https://api.github.com/gists', {}, 15_000);
-      const assertion = expect(promise).rejects.toThrow('Tempo limite excedido (15s)');
-      await vi.advanceTimersByTimeAsync(15_000);
+      const promise = fetchWithTimeout('https://api.github.com/gists', {}, 5_000);
+      const assertion = expect(promise).rejects.toThrow('Tempo limite excedido (5s)');
+      await vi.advanceTimersByTimeAsync(5_000);
       await assertion;
     });
   });
@@ -372,11 +457,15 @@ describe('githubBackup', () => {
       mockGetAllSync.mockImplementation((sql: string) =>
         sql.includes('FROM sessions') ? [{ id: 's-1', started_at: 1000 }] : []
       );
-      mockFetch.mockRejectedValueOnce(new Error('Network request failed'));
+      const networkErr = new Error('Network request failed');
+      mockFetch.mockRejectedValueOnce(networkErr);
 
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const ok = await tryAutoBackupToGist();
       expect(ok).toBe(false);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][1]).toBe('Network request failed');
+      expect(warnSpy.mock.calls[0][1]).not.toBe(networkErr);
       warnSpy.mockRestore();
 
       const cfgAfterFail = await loadGitHubBackupConfig();

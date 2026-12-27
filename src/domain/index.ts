@@ -10,6 +10,7 @@ export * from './progressMath';
 export * from './exerciseCatalog';
 export * from './percentageCalculator';
 export * from './doubleProgression';
+export * from './cardioDetector';
 export {
   RPE_OPTIONS,
   RIR_OPTIONS,

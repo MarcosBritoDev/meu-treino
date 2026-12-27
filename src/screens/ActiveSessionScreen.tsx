@@ -67,8 +67,18 @@ import { triggerHaptic } from '../ui/haptics';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useRestTimerStore } from '../store/useRestTimerStore';
+import { useRestTimerController } from '../hooks/useRestTimerController';
+import {
+  createActionLock,
+  isSessionOpenableStatus,
+  resolveRemovedExerciseCleanup,
+} from '../hooks/useSessionLifecycle';
 import { getExpoDb } from '../db/client';
-import { ensureSessionRecoveryColumns } from '../db/sessions';
+import {
+  discardSessionTx,
+  ensureSessionRecoveryColumns,
+  finishSessionTx,
+} from '../db/sessions';
 import { tryAutoBackupToGist } from '../db/githubBackup';
 import {
   cancelRestNotification,
@@ -283,6 +293,7 @@ export const ActiveSessionScreen: React.FC = () => {
       triggeredBySetId: s.triggeredBySetId,
     }))
   );
+  const restController = useRestTimerController();
   const restActive = restEndsAt !== null;
   const [measuredRestHeight, setMeasuredRestHeight] = useState<number>(0);
 
@@ -309,9 +320,22 @@ export const ActiveSessionScreen: React.FC = () => {
   const setToggleSeqRef = useRef<Map<string, number>>(new Map());
   const pendingDbTasksRef = useRef<(() => void)[]>([]);
   const dbFlushScheduledRef = useRef<boolean>(false);
+  const dbFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dbFlushRafRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const sessionExitLockRef = useRef(createActionLock());
+  const hydratedRestSessionIdRef = useRef<string | null>(null);
 
   const flushDeferredDb = useCallback(() => {
     dbFlushScheduledRef.current = false;
+    if (dbFlushTimerRef.current !== null) {
+      clearTimeout(dbFlushTimerRef.current);
+      dbFlushTimerRef.current = null;
+    }
+    if (dbFlushRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(dbFlushRafRef.current);
+      dbFlushRafRef.current = null;
+    }
     const tasks = pendingDbTasksRef.current;
     if (tasks.length === 0) return;
     pendingDbTasksRef.current = [];
@@ -330,18 +354,32 @@ export const ActiveSessionScreen: React.FC = () => {
       if (dbFlushScheduledRef.current) return;
       dbFlushScheduledRef.current = true;
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
+        dbFlushRafRef.current = requestAnimationFrame(() => {
+          dbFlushRafRef.current = null;
           flushDeferredDb();
         });
       } else {
-        setTimeout(flushDeferredDb, 0);
+        dbFlushTimerRef.current = setTimeout(() => {
+          dbFlushTimerRef.current = null;
+          flushDeferredDb();
+        }, 0);
       }
     },
     [flushDeferredDb]
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      if (dbFlushTimerRef.current !== null) {
+        clearTimeout(dbFlushTimerRef.current);
+        dbFlushTimerRef.current = null;
+      }
+      if (dbFlushRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(dbFlushRafRef.current);
+        dbFlushRafRef.current = null;
+      }
       flushDeferredDb();
     };
   }, [flushDeferredDb]);
@@ -547,6 +585,7 @@ export const ActiveSessionScreen: React.FC = () => {
       // Sessão
       const sessRows = rawDb.getAllSync<{
         id: string;
+        status: string;
         workout_id: string | null;
         name_snapshot: string;
         started_at: number;
@@ -563,6 +602,7 @@ export const ActiveSessionScreen: React.FC = () => {
       }>(
         `SELECT
           id,
+          status,
           workout_id,
           name_snapshot,
           started_at,
@@ -584,6 +624,20 @@ export const ActiveSessionScreen: React.FC = () => {
       if (sessRows.length === 0) return;
 
       const s = sessRows[0];
+      if (!isSessionOpenableStatus(s.status)) {
+        persistedActiveTechniqueBySession.delete(sessionId);
+        restController.clearRest();
+        if (s.status === 'completed') {
+          navigation.replace('WorkoutSummary', { sessionId });
+        } else {
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'MainTabs' }],
+          });
+        }
+        return;
+      }
+
       setSessionName(s.name_snapshot);
       setSessionWorkoutId(s.workout_id ?? null);
       setStartedAt(s.started_at);
@@ -592,13 +646,16 @@ export const ActiveSessionScreen: React.FC = () => {
       setIsPaused(restoredPaused);
       setPausedAt(restoredPaused ? (s.paused_at ?? Date.now()) : null);
 
-      useRestTimerStore.getState().hydrateRest({
-        sessionId,
-        restEndsAt: s.rest_end_at ?? null,
-        totalSeconds: Math.max(1, s.rest_total_s || 90),
-        label: s.rest_label || 'Descanso',
-        triggeredBySetId: s.rest_triggered_set_id ?? null,
-      });
+      if (hydratedRestSessionIdRef.current !== sessionId) {
+        hydratedRestSessionIdRef.current = sessionId;
+        useRestTimerStore.getState().hydrateRest({
+          sessionId,
+          restEndsAt: s.rest_end_at ?? null,
+          totalSeconds: Math.max(1, s.rest_total_s || 90),
+          label: s.rest_label || 'Descanso',
+          triggeredBySetId: s.rest_triggered_set_id ?? null,
+        });
+      }
 
       // Nome do grupo se houver
       if (s.workout_id) {
@@ -1012,11 +1069,13 @@ export const ActiveSessionScreen: React.FC = () => {
     } catch (err) {
       console.warn('Erro ao carregar sessão ativa:', err);
     }
-  }, [sessionId, unit, devFixtureMode, persistSessionRuntime]);
+  }, [sessionId, unit, devFixtureMode, persistSessionRuntime, navigation, restController]);
 
   useEffect(() => {
     hasHydratedProgressRef.current = false;
     pendingInitialProgressSnapRef.current = false;
+    hydratedRestSessionIdRef.current = null;
+    sessionExitLockRef.current.release();
   }, [sessionId, devFixtureMode]);
 
   useEffect(() => {
@@ -1031,6 +1090,7 @@ export const ActiveSessionScreen: React.FC = () => {
     if (!isPaused) {
       setIsPaused(true);
       setPausedAt(now);
+      restController.pauseRest(now);
       persistSessionRuntime({
         is_paused: 1,
         paused_at: now,
@@ -1041,13 +1101,14 @@ export const ActiveSessionScreen: React.FC = () => {
       setTotalPausedS(newTotalPaused);
       setIsPaused(false);
       setPausedAt(null);
+      restController.resumeRest(restAlert, now);
       persistSessionRuntime({
         total_paused_s: newTotalPaused,
         is_paused: 0,
         paused_at: null,
       });
     }
-  }, [isPaused, pausedAt, totalPausedS, persistSessionRuntime]);
+  }, [isPaused, pausedAt, totalPausedS, persistSessionRuntime, restController, restAlert]);
 
   const resolveRestNotificationContext = useCallback(
     (triggeredBySetId: string | null, label: string) => {
@@ -1085,9 +1146,8 @@ export const ActiveSessionScreen: React.FC = () => {
   );
 
   const clearRestTimer = useCallback(() => {
-    useRestTimerStore.getState().clearRest();
-    void cancelRestNotification();
-  }, []);
+    restController.clearRest();
+  }, [restController]);
 
   const startRestTimer = useCallback(
     (
@@ -1098,39 +1158,25 @@ export const ActiveSessionScreen: React.FC = () => {
     ) => {
       const total = Math.max(minFloor, seconds || defaultRestS || 90);
       const context = resolveRestNotificationContext(triggeredBySetId, label);
-      const endTs = useRestTimerStore.getState().startRest({
+      restController.startRest({
         sessionId: isDevFixtureActive ? null : sessionId ?? null,
         durationSeconds: total,
         label,
         exerciseName: context.exerciseName,
         nextSetNumber: context.nextSetNumber,
         triggeredBySetId,
+        restAlert,
       });
-      void scheduleRestNotification(endTs, context, restAlert);
     },
-    [defaultRestS, isDevFixtureActive, resolveRestNotificationContext, restAlert, sessionId]
+    [defaultRestS, isDevFixtureActive, resolveRestNotificationContext, restAlert, restController, sessionId]
   );
 
   const handleAdjustRest = useCallback(
     (deltaSeconds: number) => {
       triggerHaptic('light');
-      const store = useRestTimerStore.getState();
-      const nextEnd = store.adjustRest(deltaSeconds);
-      if (nextEnd !== null && nextEnd > Date.now()) {
-        void scheduleRestNotification(
-          nextEnd,
-          {
-            exerciseName: store.exerciseName,
-            nextSetNumber: store.nextSetNumber,
-            label: store.label,
-          },
-          restAlert
-        );
-      } else {
-        void cancelRestNotification();
-      }
+      restController.adjustRest(deltaSeconds, restAlert);
     },
-    [restAlert]
+    [restAlert, restController]
   );
 
   const handleRestFinished = useCallback(() => {
@@ -1220,7 +1266,21 @@ export const ActiveSessionScreen: React.FC = () => {
           `UPDATE sets SET completed_at = NULL, is_pr_weight = 0, is_pr_volume = 0 WHERE id = ?`,
           [setItem.id]
         );
-      } catch {}
+      } catch (err) {
+        console.warn('Erro ao desmarcar série no SQLite:', err);
+        setExercises((prev) =>
+          prev.map((ex) =>
+            ex.id === exercise.id
+              ? {
+                  ...ex,
+                  sets: ex.sets.map((s) => (s.id === setItem.id ? setItem : s)),
+                }
+              : ex
+          )
+        );
+        setToastMessage('Erro ao salvar alteração da série');
+        setToastVisible(true);
+      }
     } else {
       if (!canCompleteSetWithWeight(setItem.weight, exercise.equipment)) {
         setWeightErrorSetId(setItem.id);
@@ -1329,7 +1389,22 @@ export const ActiveSessionScreen: React.FC = () => {
           `UPDATE sets SET completed_at = ? WHERE id = ?`,
           [completedTime, setItem.id]
         );
-      } catch {}
+      } catch (err) {
+        console.warn('Erro ao concluir série no SQLite:', err);
+        setExercises((prev) =>
+          prev.map((ex) =>
+            ex.id === exercise.id
+              ? {
+                  ...ex,
+                  sets: ex.sets.map((s) => (s.id === setItem.id ? setItem : s)),
+                }
+              : ex
+          )
+        );
+        setToastMessage('Erro ao salvar conclusão da série');
+        setToastVisible(true);
+        return;
+      }
 
       const prSummary = `Novo recorde: ${formatWeight(setItem.weight, unit)} ${unit} × ${setItem.reps}`;
 
@@ -1352,7 +1427,7 @@ export const ActiveSessionScreen: React.FC = () => {
           [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setItem.id]
         );
 
-        if (isPrW || isPrV) {
+        if ((isPrW || isPrV) && isMountedRef.current) {
           setExercises((prev) =>
             prev.map((ex) =>
               ex.id === exercise.id
@@ -1706,7 +1781,7 @@ export const ActiveSessionScreen: React.FC = () => {
         }
       }
     },
-    [unit, updateExerciseSetWeight, getSessionDb, scheduleDeferredDb]
+    [unit, weightErrorSetId, updateExerciseSetWeight, getSessionDb, scheduleDeferredDb]
   );
 
   // Confirmação atômica no Modo Rápido: salva peso/reps, conclui (se pendente) e dispara descanso/PR
@@ -1847,6 +1922,7 @@ export const ActiveSessionScreen: React.FC = () => {
           `UPDATE sets SET is_pr_weight = ?, is_pr_volume = ? WHERE id = ?`,
           [isPrW ? 1 : 0, isPrV ? 1 : 0, setId]
         );
+        if (!isMountedRef.current) return;
         setExercises((prev) =>
           prev.map((ex) =>
             ex.id === exerciseId
@@ -1961,7 +2037,7 @@ export const ActiveSessionScreen: React.FC = () => {
         [completedTime, isPrW ? 1 : 0, isPrV ? 1 : 0, setId]
       );
 
-      if (isPrW || isPrV) {
+      if ((isPrW || isPrV) && isMountedRef.current) {
         setExercises((prev) =>
           prev.map((ex) =>
             ex.id === exerciseId
@@ -2114,6 +2190,7 @@ export const ActiveSessionScreen: React.FC = () => {
     setToastVisible(true);
     setSetTypeSheetVisible(false);
     setAddSetExerciseId(null);
+    flushDeferredDb();
     loadSession();
   };
 
@@ -2520,8 +2597,25 @@ export const ActiveSessionScreen: React.FC = () => {
 
   const handleRemoveExerciseById = (sessionExerciseId: string) => {
     try {
+      const targetEx = exercisesRef.current.find((e) => e.id === sessionExerciseId);
+      const removedSetIds = targetEx ? targetEx.sets.map((s) => s.id) : [];
+      const cleanup = resolveRemovedExerciseCleanup(
+        removedSetIds,
+        activeTechniqueSetId,
+        restTriggeredBySetId
+      );
+
+      flushDeferredDb();
       const rawDb = getSessionDb();
       rawDb.runSync(`DELETE FROM session_exercises WHERE id = ?`, [sessionExerciseId]);
+
+      if (cleanup.shouldClearTechnique) {
+        setActiveTechniqueSetId(null);
+      }
+      if (cleanup.shouldClearRest) {
+        restController.clearRest();
+      }
+
       triggerHaptic('medium');
       setToastMessage('Exercício removido deste treino');
       setToastVisible(true);
@@ -2532,6 +2626,8 @@ export const ActiveSessionScreen: React.FC = () => {
       }
     } catch (err) {
       console.warn('Erro ao remover exercício:', err);
+      setToastMessage('Erro ao remover exercício');
+      setToastVisible(true);
     }
   };
 
@@ -2561,6 +2657,7 @@ export const ActiveSessionScreen: React.FC = () => {
     if (idx === -1) return;
     const rawDb = getSessionDb();
     if (direction === 'up' && idx > 0) {
+      flushDeferredDb();
       const cur = exercises[idx];
       const prev = exercises[idx - 1];
       rawDb.runSync(`UPDATE session_exercises SET position = ? WHERE id = ?`, [idx - 1, cur.id]);
@@ -2568,6 +2665,7 @@ export const ActiveSessionScreen: React.FC = () => {
       triggerHaptic('light');
       loadSession();
     } else if (direction === 'down' && idx < exercises.length - 1) {
+      flushDeferredDb();
       const cur = exercises[idx];
       const next = exercises[idx + 1];
       rawDb.runSync(`UPDATE session_exercises SET position = ? WHERE id = ?`, [idx + 1, cur.id]);
@@ -2599,6 +2697,7 @@ export const ActiveSessionScreen: React.FC = () => {
       triggerHaptic('medium');
       setToastMessage('Série removida');
       setToastVisible(true);
+      flushDeferredDb();
       loadSession();
     } else if (action === 'duplicate') {
       const src = ex.sets[idx];
@@ -2636,8 +2735,10 @@ export const ActiveSessionScreen: React.FC = () => {
       triggerHaptic('light');
       setToastMessage('Série duplicada');
       setToastVisible(true);
+      flushDeferredDb();
       loadSession();
     } else if (action === 'up' && idx > 0) {
+      flushDeferredDb();
       const cur = ex.sets[idx];
       const prev = ex.sets[idx - 1];
       rawDb.runSync(`UPDATE sets SET "index" = ? WHERE id = ?`, [idx, cur.id]);
@@ -2645,6 +2746,7 @@ export const ActiveSessionScreen: React.FC = () => {
       triggerHaptic('light');
       loadSession();
     } else if (action === 'down' && idx < ex.sets.length - 1) {
+      flushDeferredDb();
       const cur = ex.sets[idx];
       const next = ex.sets[idx + 1];
       rawDb.runSync(`UPDATE sets SET "index" = ? WHERE id = ?`, [idx + 2, cur.id]);
@@ -2954,20 +3056,39 @@ export const ActiveSessionScreen: React.FC = () => {
 
   const handleRemoveExercise = () => {
     if (!selectedExerciseForAction) return;
-    triggerHaptic('medium');
+    const removedSetIds = selectedExerciseForAction.sets.map((s) => s.id);
+    const cleanup = resolveRemovedExerciseCleanup(
+      removedSetIds,
+      activeTechniqueSetId,
+      restTriggeredBySetId
+    );
     try {
+      flushDeferredDb();
       const rawDb = getSessionDb();
       rawDb.runSync(`DELETE FROM session_exercises WHERE id = ?`, [selectedExerciseForAction.id]);
-    } catch {}
-
-    setExercises((prev) => prev.filter((e) => e.id !== selectedExerciseForAction.id));
+      if (cleanup.shouldClearTechnique) {
+        setActiveTechniqueSetId(null);
+      }
+      if (cleanup.shouldClearRest) {
+        restController.clearRest();
+      }
+      triggerHaptic('medium');
+      setExercises((prev) => prev.filter((e) => e.id !== selectedExerciseForAction.id));
+    } catch (err) {
+      console.warn('Erro ao remover exercício:', err);
+      setToastMessage('Erro ao remover exercício');
+      setToastVisible(true);
+    }
   };
 
   const handleReplaceExercise = () => {
     if (!selectedExerciseForAction) return;
     navigation.navigate('AddExercises', {
       sessionId,
-      existingExerciseIds: exercises.map((e) => e.exerciseId),
+      replaceTargetWorkoutExerciseId: selectedExerciseForAction.id,
+      existingExerciseIds: exercises
+        .map((e) => e.exerciseId)
+        .filter((id) => id !== selectedExerciseForAction.exerciseId),
       fromScreen: 'ActiveSession',
     });
   };
@@ -3029,6 +3150,7 @@ export const ActiveSessionScreen: React.FC = () => {
       triggerHaptic('success');
       setToastMessage('Exercício atualizado');
       setToastVisible(true);
+      flushDeferredDb();
       loadSession();
     } catch (err) {
       console.warn('Erro ao atualizar exercício da sessão:', err);
@@ -3077,35 +3199,17 @@ export const ActiveSessionScreen: React.FC = () => {
       return;
     }
     if (!sessionId) return;
+    if (!sessionExitLockRef.current.tryAcquire()) return;
     try {
       flushDeferredDb();
-      const now = Date.now();
-      const extraPausedS =
-        isPaused && pausedAt != null
-          ? Math.max(0, Math.floor((now - pausedAt) / 1000))
-          : 0;
-      const finalTotalPausedS = Math.max(0, totalPausedS + extraPausedS);
-      const rawDb = getExpoDb();
-      rawDb.runSync(
-        `UPDATE sessions
-         SET status = 'completed',
-             ended_at = ?,
-             total_paused_s = ?,
-             is_paused = 0,
-             paused_at = NULL,
-             rest_end_at = NULL,
-             rest_total_s = NULL,
-             rest_label = NULL,
-             rest_triggered_set_id = NULL,
-             active_technique_set_id = NULL,
-             technique_dock_mode = NULL,
-             expanded_exercise_id = NULL
-         WHERE id = ?`,
-        [now, finalTotalPausedS, sessionId]
-      );
+      finishSessionTx(sessionId, {
+        now: Date.now(),
+        isPaused,
+        pausedAt,
+        totalPausedS,
+      });
       persistedActiveTechniqueBySession.delete(sessionId);
-      useRestTimerStore.getState().clearRest();
-      void cancelRestNotification();
+      restController.clearRest();
       void tryAutoBackupToGist();
       triggerHaptic('success');
       setFinishModalVisible(false);
@@ -3113,7 +3217,10 @@ export const ActiveSessionScreen: React.FC = () => {
         sessionId,
       });
     } catch (err) {
+      sessionExitLockRef.current.release();
       console.warn('Erro ao concluir treino:', err);
+      setToastMessage('Erro ao concluir treino');
+      setToastVisible(true);
     }
   };
 
@@ -3129,28 +3236,14 @@ export const ActiveSessionScreen: React.FC = () => {
       return;
     }
     if (!sessionId) return;
+    if (!sessionExitLockRef.current.tryAcquire()) return;
     try {
       flushDeferredDb();
-      const rawDb = getExpoDb();
-      rawDb.runSync(
-        `UPDATE sessions
-         SET status = 'discarded',
-             ended_at = ?,
-             is_paused = 0,
-             paused_at = NULL,
-             rest_end_at = NULL,
-             rest_total_s = NULL,
-             rest_label = NULL,
-             rest_triggered_set_id = NULL,
-             active_technique_set_id = NULL,
-             technique_dock_mode = NULL,
-             expanded_exercise_id = NULL
-         WHERE id = ?`,
-        [Date.now(), sessionId]
-      );
+      discardSessionTx(sessionId, {
+        now: Date.now(),
+      });
       persistedActiveTechniqueBySession.delete(sessionId);
-      useRestTimerStore.getState().clearRest();
-      void cancelRestNotification();
+      restController.clearRest();
       triggerHaptic('medium');
       setDiscardModalVisible(false);
       navigation.reset({
@@ -3158,7 +3251,10 @@ export const ActiveSessionScreen: React.FC = () => {
         routes: [{ name: 'MainTabs' }],
       });
     } catch (err) {
+      sessionExitLockRef.current.release();
       console.warn('Erro ao descartar treino:', err);
+      setToastMessage('Erro ao descartar treino');
+      setToastVisible(true);
     }
   };
 

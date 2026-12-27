@@ -79,7 +79,6 @@ function setupMemoryDb() {
       memoryDb.exec(stmt);
     }
   }
-  memoryDb.exec('ALTER TABLE sessions ADD COLUMN note TEXT;');
   memoryDb.exec(`
     INSERT INTO settings (id, user_name, unit, default_increment, default_rest_s, auto_rest_timer, rest_alert, onboarded)
     VALUES (1, 'Atleta', 'kg', 2.5, 90, 1, 'vibrate', 1);
@@ -199,6 +198,145 @@ describe('Backup e Restauração — Volt Precision', () => {
           exercisesCount: 1,
           cardioLogsCount: 0,
         });
+      }
+    });
+
+    it('rejeita registros órfãos de integridade referencial cruzada', () => {
+      seedSampleData();
+      const base = buildBackupPayload(1700100000000);
+
+      const cases: Array<{ name: string; mutate: (p: any) => void; expected: string }> = [
+        {
+          name: 'workouts.group_id inexistente',
+          mutate: (p) => {
+            p.data.workouts[0].group_id = 'grp_missing';
+          },
+          expected: 'workouts',
+        },
+        {
+          name: 'workout_exercises.workout_id inexistente',
+          mutate: (p) => {
+            p.data.workout_exercises[0].workout_id = 'wk_missing';
+          },
+          expected: 'workout_exercises',
+        },
+        {
+          name: 'workout_exercises.exercise_id inexistente',
+          mutate: (p) => {
+            p.data.workout_exercises[0].exercise_id = 'ex_missing';
+          },
+          expected: 'workout_exercises',
+        },
+        {
+          name: 'workout_exercise_sets.workout_exercise_id inexistente',
+          mutate: (p) => {
+            p.data.workout_exercise_sets[0].workout_exercise_id = 'we_missing';
+          },
+          expected: 'workout_exercise_sets',
+        },
+        {
+          name: 'sessions.workout_id inexistente',
+          mutate: (p) => {
+            p.data.sessions[0].workout_id = 'wk_missing';
+          },
+          expected: 'sessions',
+        },
+        {
+          name: 'session_exercises.session_id inexistente',
+          mutate: (p) => {
+            p.data.session_exercises[0].session_id = 'sess_missing';
+          },
+          expected: 'session_exercises',
+        },
+        {
+          name: 'session_exercises.exercise_id inexistente',
+          mutate: (p) => {
+            p.data.session_exercises[0].exercise_id = 'ex_missing';
+          },
+          expected: 'session_exercises',
+        },
+        {
+          name: 'sets.session_exercise_id inexistente',
+          mutate: (p) => {
+            p.data.sets[0].session_exercise_id = 'se_missing';
+          },
+          expected: 'sets',
+        },
+        {
+          name: 'cardio_logs.workout_session_id inexistente',
+          mutate: (p) => {
+            p.data.cardio_logs = [
+              {
+                id: 'cardio_1',
+                workout_session_id: 'sess_missing',
+                type: 'treadmill',
+                duration_seconds: 600,
+                steps_or_reps: 1000,
+                source: 'manual',
+                created_at: 1700002000000,
+              },
+            ];
+          },
+          expected: 'cardio_logs',
+        },
+      ];
+
+      for (const tc of cases) {
+        const clone = structuredClone(base);
+        tc.mutate(clone);
+        const res = parseAndValidateBackup(JSON.stringify(clone));
+        expect(res.ok, `esperava falha para ${tc.name}`).toBe(false);
+        if (!res.ok) {
+          expect(res.error, `erro inesperado para ${tc.name}`).toContain(tc.expected);
+        }
+      }
+    });
+
+    it('rejeita NaN, Infinity e valores negativos em campos numéricos obrigatórios', () => {
+      seedSampleData();
+      const base = buildBackupPayload(1700100000000);
+      base.data.cardio_logs = [
+        {
+          id: 'cardio_1',
+          workout_session_id: 'sess_1',
+          type: 'bike',
+          duration_seconds: 300,
+          steps_or_reps: 500,
+          source: 'manual',
+          created_at: 1700002000000,
+        },
+      ];
+
+      const invalidTargets: Array<{
+        label: string;
+        apply: (p: any, badValue: unknown) => void;
+      }> = [
+        { label: 'sessions.started_at', apply: (p, v) => { p.data.sessions[0].started_at = v; } },
+        { label: 'sets.weight', apply: (p, v) => { p.data.sets[0].weight = v; } },
+        { label: 'sets.reps', apply: (p, v) => { p.data.sets[0].reps = v; } },
+        { label: 'cardio_logs.duration_seconds', apply: (p, v) => { p.data.cardio_logs[0].duration_seconds = v; } },
+        { label: 'cardio_logs.steps_or_reps', apply: (p, v) => { p.data.cardio_logs[0].steps_or_reps = v; } },
+        { label: 'cardio_logs.created_at', apply: (p, v) => { p.data.cardio_logs[0].created_at = v; } },
+      ];
+
+      for (const target of invalidTargets) {
+        // Valor negativo via JSON real
+        const negClone = structuredClone(base);
+        target.apply(negClone, -1);
+        const negRes = parseAndValidateBackup(JSON.stringify(negClone));
+        expect(negRes.ok, `${target.label} deveria rejeitar -1`).toBe(false);
+
+        // NaN e Infinity via retorno direto do parser
+        for (const badValue of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+          const spy = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => {
+            const clone = structuredClone(base);
+            target.apply(clone, badValue);
+            return clone;
+          });
+          const res = parseAndValidateBackup('{"mock":true}');
+          spy.mockRestore();
+          expect(res.ok, `${target.label} deveria rejeitar ${String(badValue)}`).toBe(false);
+        }
       }
     });
   });

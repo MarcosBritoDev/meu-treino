@@ -1,13 +1,30 @@
 import { SetData } from './types';
 import { isDumbbellEquipment } from './exerciseCatalog';
+import { sumSubReps } from './techniqueMath';
+
+/**
+ * Verifica se a série conta para o volume de treino:
+ * - warmup: NÃO conta
+ * - drop, failure, normal e micro-pausas: CONTAM
+ */
+export function isSetInVolume(set: {
+  type?: string | null;
+  isWarmup?: boolean | null;
+}): boolean {
+  if (set.type) {
+    return set.type.trim().toLowerCase() !== 'warmup';
+  }
+  return !set.isWarmup;
+}
 
 /**
  * Calcula o volume total de uma lista de séries.
- * 
+ *
  * Regra:
  * Volume = soma de (carga x reps) das séries concluídas sem aquecimento,
- * com carga x 2 quando o equipamento for 'Halteres'.
- * 
+ * com carga x 2 quando o equipamento for 'Halteres' (inclui alias legado 'halter').
+ * Quando reps é 0/ausente, usa a soma de sub_reps/subReps (técnicas de micro-pausa).
+ *
  * @param sets Lista de séries
  * @param equipment Tipo de equipamento utilizado
  * @returns Volume total em kg arredondado a 2 casas decimais
@@ -20,14 +37,11 @@ export function calcularVolume(
     return 0;
   }
 
-  const isDumbbell = isDumbbellEquipment(equipment);
-  const multiplier = isDumbbell ? 2 : 1;
-
+  const multiplier = isDumbbellEquipment(equipment) ? 2 : 1;
   let totalVolume = 0;
 
   for (const set of sets) {
-    // Ignora séries de aquecimento
-    if (set.isWarmup || (set as any).type === 'warmup') {
+    if (!isSetInVolume(set)) {
       continue;
     }
 
@@ -37,7 +51,8 @@ export function calcularVolume(
     }
 
     const weight = Number(set.weight) || 0;
-    const reps = Number(set.reps) || 0;
+    const rawSub = set.sub_reps ?? set.subReps;
+    const reps = Number(set.reps) || (rawSub ? sumSubReps(rawSub) : 0);
 
     if (weight > 0 && reps > 0) {
       totalVolume += weight * multiplier * reps;

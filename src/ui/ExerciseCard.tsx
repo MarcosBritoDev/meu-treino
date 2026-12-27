@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -95,6 +95,8 @@ export interface ExerciseCardProps {
   progressionSuggestion?: DoubleProgressionSuggestion | null;
   weightErrorSetId?: string | null;
 }
+
+const EMPTY_SETS: SetVM[] = [];
 
 export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
   index,
@@ -203,7 +205,73 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
     exercise.defaultRestS ??
     90;
 
-  const setsList = exercise.sets || [];
+  const setsList = useMemo(() => exercise.sets ?? EMPTY_SETS, [exercise.sets]);
+  const previousList = useMemo(
+    () => setsList.map((s: any) => s.previous ?? null),
+    [setsList]
+  );
+
+  const handleSetRowClick = useCallback(
+    (set: SetVM, badgeLabel: string) => {
+      onRowClick?.(exercise, set, badgeLabel);
+    },
+    [exercise, onRowClick]
+  );
+
+  const handleSetMenuAction = useCallback(
+    (action: SetMenuAction, setId: string) => {
+      onMenuAction?.(exercise.id, action, setId);
+    },
+    [exercise.id, onMenuAction]
+  );
+
+  const handleToggleSet = useCallback(
+    (setId: string) => {
+      const targetSet = setsList.find((s) => s.id === setId);
+      if (targetSet) onToggleComplete?.(exercise.id, targetSet);
+    },
+    [exercise.id, setsList, onToggleComplete]
+  );
+
+  const handleToggleAllComplete = useCallback(() => {
+    onToggleAllComplete?.(exercise.id);
+  }, [exercise.id, onToggleAllComplete]);
+
+  const handleFocusSetInput = useCallback(
+    (setId: string, node: any) => {
+      onFocusSetInput?.(exercise.id, setId, node);
+    },
+    [exercise.id, onFocusSetInput]
+  );
+
+  const handleActiveChange = useCallback(
+    (setId: string, field: string, val: any) => {
+      onActiveChange?.(exercise.id, setId, field, val);
+    },
+    [exercise.id, onActiveChange]
+  );
+
+  const handleQuickConfirmSet = useCallback(
+    (setId: string, weightText: string, repsText: string) => {
+      onQuickConfirmSet?.(exercise.id, setId, weightText, repsText);
+    },
+    [exercise.id, onQuickConfirmSet]
+  );
+
+  const handleUpdateSubReps = useCallback(
+    (setId: string, subReps: number[], isCompleteAll: boolean) => {
+      onUpdateSubReps?.(exercise.id, setId, subReps, isCompleteAll);
+    },
+    [exercise.id, onUpdateSubReps]
+  );
+
+  const handleOpenTechniqueDock = useCallback(
+    (setId: string) => {
+      onOpenTechniqueDock?.(exercise.id, setId);
+    },
+    [exercise.id, onOpenTechniqueDock]
+  );
+
   const completedCount = setsList.filter(
     (s: any) => Boolean(s.completed || (s.completedAt !== null && s.completedAt !== undefined))
   ).length;
@@ -401,31 +469,21 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
           <SetTable
             mode={mode}
             logMode={logMode}
-            sets={exercise.sets || []}
+            sets={setsList}
             unit={unit}
-            previous={(exercise.sets || []).map((s: any) => s.previous ?? null)}
+            previous={previousList}
             refExerciseName={refExerciseName}
-            onRowClick={(set, badgeLabel) => onRowClick?.(exercise, set, badgeLabel)}
-            onMenuAction={(action, setId) => onMenuAction?.(exercise.id, action, setId)}
-            onToggle={(setId) => {
-              const targetSet = (exercise.sets || []).find((s) => s.id === setId);
-              if (targetSet) onToggleComplete?.(exercise.id, targetSet);
-            }}
-            onToggleAllComplete={() => onToggleAllComplete?.(exercise.id)}
-            onFocusInput={(setId, node) => onFocusSetInput?.(exercise.id, setId, node)}
-            onActiveChange={(setId, field, val) => onActiveChange?.(exercise.id, setId, field, val)}
+            onRowClick={handleSetRowClick}
+            onMenuAction={handleSetMenuAction}
+            onToggle={handleToggleSet}
+            onToggleAllComplete={handleToggleAllComplete}
+            onFocusInput={handleFocusSetInput}
+            onActiveChange={handleActiveChange}
             weightErrorSetId={weightErrorSetId}
-            onQuickConfirmSet={
-              onQuickConfirmSet
-                ? (setId, weightText, repsText) =>
-                    onQuickConfirmSet(exercise.id, setId, weightText, repsText)
-                : undefined
-            }
-            onUpdateSubReps={(setId, subReps, isCompleteAll) =>
-              onUpdateSubReps?.(exercise.id, setId, subReps, isCompleteAll)
-            }
+            onQuickConfirmSet={onQuickConfirmSet ? handleQuickConfirmSet : undefined}
+            onUpdateSubReps={handleUpdateSubReps}
             activeDockSetId={activeDockSetId}
-            onOpenTechniqueDock={(setId) => onOpenTechniqueDock?.(exercise.id, setId)}
+            onOpenTechniqueDock={handleOpenTechniqueDock}
           />
 
           {/* RODAPÉ DO CARD: + Adicionar série, Substituir, Anilhas */}

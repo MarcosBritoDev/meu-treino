@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   ScrollView,
@@ -30,7 +30,68 @@ import { Text } from '../ui/Text';
 import { Card } from '../ui/Card';
 import { triggerHaptic } from '../ui/haptics';
 import { getExpoDb } from '../db/client';
-import { calcularVolume } from '../domain/sessionMath';
+import { calcularVolume, canGeneratePR, round2, type Unit } from '../domain/sessionMath';
+import { formatarPeso, KG_TO_LB } from '../domain/weight';
+
+export interface PrHistorySetRow {
+  sessionId: string;
+  sessionEndedAt: number | null;
+  weight: number;
+  type?: string | null;
+  isWarmup?: boolean | null;
+  completedAt: number | null;
+}
+
+/**
+ * Calcula o delta em kg entre a carga recorde atual e a maior carga válida anterior.
+ * Ignora aquecimento, drop sets, técnicas de micro-pausa, séries não concluídas,
+ * a própria sessão e sessões com `ended_at >= sessionEndedAt`.
+ */
+export function computePrDiffKg(
+  currentWeightKg: number,
+  history: PrHistorySetRow[],
+  currentSessionId: string,
+  sessionEndedAt: number
+): number | null {
+  let prevMax: number | null = null;
+  for (const row of history) {
+    if (row.sessionId === currentSessionId) continue;
+    if (row.sessionEndedAt === null || row.sessionEndedAt >= sessionEndedAt) continue;
+    if (row.completedAt === null || row.completedAt === undefined) continue;
+    if (row.isWarmup) continue;
+    if (!canGeneratePR({ type: row.type ?? undefined, isWarmup: row.isWarmup })) continue;
+    if (!Number.isFinite(row.weight) || row.weight <= 0) continue;
+    if (prevMax === null || row.weight > prevMax) {
+      prevMax = row.weight;
+    }
+  }
+  if (prevMax === null) return null;
+  const delta = currentWeightKg - prevMax;
+  return delta > 0 ? round2(delta) : null;
+}
+
+/**
+ * Formata o selo de delta de PR na unidade ativa ('kg' ou 'lb').
+ */
+export function formatPrDeltaLabel(
+  diffKg: number | null,
+  unit: Unit,
+  isPrWeight: boolean
+): string {
+  if (diffKg !== null && diffKg > 0) {
+    return `+${formatarPeso(diffKg, unit)} recorde`;
+  }
+  return isPrWeight ? 'Carga recorde' : 'Volume recorde';
+}
+
+/**
+ * Converte volume total (armazenado em kg) para a unidade ativa e formata em pt-BR.
+ */
+export function formatVolumeDisplay(volumeKg: number, unit: Unit): string {
+  const safeKg = Number.isFinite(volumeKg) ? volumeKg : 0;
+  const value = unit === 'lb' ? safeKg * KG_TO_LB : safeKg;
+  return Math.round(value).toLocaleString('pt-BR');
+}
 
 type RouteParams = RouteProp<RootStackParamList, 'WorkoutSummary'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -99,7 +160,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
   const [completedSets, setCompletedSets] = useState(0);
   const [plannedSets, setPlannedSets] = useState(0);
   const [avgRestS, setAvgRestS] = useState(90);
-  const [unit, setUnit] = useState('kg');
+  const [unit, setUnit] = useState<Unit>('kg');
   const [records, setRecords] = useState<PRRecordItem[]>([]);
   const [exerciseLoads, setExerciseLoads] = useState<ExerciseLoadSummary[]>([]);
   const [sessionNote, setSessionNote] = useState('');
@@ -110,9 +171,6 @@ export const WorkoutSummaryScreen: React.FC = () => {
       if (!sessionId) return;
       try {
         const rawDb = getExpoDb();
-        try {
-          rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
-        } catch {}
         const trimmed = noteText.trim();
         rawDb.runSync(`UPDATE sessions SET note = ? WHERE id = ?`, [
           trimmed || null,
@@ -157,15 +215,11 @@ export const WorkoutSummaryScreen: React.FC = () => {
     try {
       const rawDb = getExpoDb();
 
-      try {
-        rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
-      } catch {}
-
       // 1. Unidade de medida
       const sRows = rawDb.getAllSync<{ unit: string }>(
         'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
       );
-      const currentUnit = sRows.length > 0 && sRows[0].unit ? sRows[0].unit : 'kg';
+      const currentUnit: Unit = sRows[0]?.unit === 'lb' ? 'lb' : 'kg';
       setUnit(currentUnit);
 
       // 2. Informações da sessão
@@ -195,7 +249,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
         setDurationMin(Math.max(1, Math.round(durMs / 60000)));
       }
 
-      // 3. Métricas de séries e volume total
+      // 3. Métricas de séries e volume total (em lote, sem N+1)
       const metricsRows = rawDb.getAllSync<{
         setsCount: number;
       }>(
@@ -219,24 +273,44 @@ export const WorkoutSummaryScreen: React.FC = () => {
         [sessionId]
       );
 
+      type SummarySetRow = {
+        session_exercise_id: string;
+        weight: number;
+        reps: number;
+        is_warmup: number;
+        type?: string | null;
+        completed_at: number | null;
+      };
+
+      const curSetsBySeId = new Map<string, SummarySetRow[]>();
+      if (exVolRows.length > 0) {
+        const seIds = exVolRows.map((ex) => ex.id);
+        const placeholders = seIds.map(() => '?').join(', ');
+        const allCurSetRows = rawDb.getAllSync<SummarySetRow>(
+          `SELECT session_exercise_id, weight, reps, is_warmup, type, completed_at
+           FROM sets
+           WHERE session_exercise_id IN (${placeholders})`,
+          seIds
+        );
+        for (const row of allCurSetRows) {
+          const bucket = curSetsBySeId.get(row.session_exercise_id);
+          if (bucket) {
+            bucket.push(row);
+          } else {
+            curSetsBySeId.set(row.session_exercise_id, [row]);
+          }
+        }
+      }
+
       let curVolume = 0;
       for (const ex of exVolRows) {
-        const sRows = rawDb.getAllSync<{
-          weight: number;
-          reps: number;
-          is_warmup: number;
-          type?: string;
-          completed_at: number | null;
-        }>(
-          `SELECT weight, reps, is_warmup, type, completed_at FROM sets WHERE session_exercise_id = ?`,
-          [ex.id]
-        );
+        const seSets = curSetsBySeId.get(ex.id) ?? [];
         curVolume += calcularVolume(
-          sRows.map((r) => ({
+          seSets.map((r) => ({
             weight: r.weight,
             reps: r.reps,
             isWarmup: Boolean(r.is_warmup),
-            type: r.type,
+            type: r.type ?? undefined,
             completedAt: r.completed_at,
           })),
           ex.equipment
@@ -265,7 +339,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
         setAvgRestS(planRows[0].avgRest ? Math.round(planRows[0].avgRest) : 90);
       }
 
-      // 5. Comparativo com sessão anterior do mesmo treino
+      // 5. Comparativo com sessão anterior do mesmo treino (em lote, sem N+1)
       if (currentWorkoutId) {
         const prevSess = rawDb.getAllSync<{ id: string }>(
           `SELECT s.id
@@ -285,24 +359,35 @@ export const WorkoutSummaryScreen: React.FC = () => {
             [prevSess[0].id]
           );
 
+          const prevSetsBySeId = new Map<string, SummarySetRow[]>();
+          if (prevExRows.length > 0) {
+            const prevSeIds = prevExRows.map((ex) => ex.id);
+            const placeholders = prevSeIds.map(() => '?').join(', ');
+            const allPrevSetRows = rawDb.getAllSync<SummarySetRow>(
+              `SELECT session_exercise_id, weight, reps, is_warmup, type, completed_at
+               FROM sets
+               WHERE session_exercise_id IN (${placeholders})`,
+              prevSeIds
+            );
+            for (const row of allPrevSetRows) {
+              const bucket = prevSetsBySeId.get(row.session_exercise_id);
+              if (bucket) {
+                bucket.push(row);
+              } else {
+                prevSetsBySeId.set(row.session_exercise_id, [row]);
+              }
+            }
+          }
+
           let prevVol = 0;
           for (const ex of prevExRows) {
-            const sRows = rawDb.getAllSync<{
-              weight: number;
-              reps: number;
-              is_warmup: number;
-              type?: string;
-              completed_at: number | null;
-            }>(
-              `SELECT weight, reps, is_warmup, type, completed_at FROM sets WHERE session_exercise_id = ?`,
-              [ex.id]
-            );
+            const seSets = prevSetsBySeId.get(ex.id) ?? [];
             prevVol += calcularVolume(
-              sRows.map((r) => ({
+              seSets.map((r) => ({
                 weight: r.weight,
                 reps: r.reps,
                 isWarmup: Boolean(r.is_warmup),
-                type: r.type,
+                type: r.type ?? undefined,
                 completedAt: r.completed_at,
               })),
               ex.equipment
@@ -322,7 +407,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
         setVolumeVariation(null);
       }
 
-      // 6. Recordes da sessão (PRs)
+      // 6. Recordes da sessão (PRs) com busca em lote do histórico válido anterior
       const prRows = rawDb.getAllSync<{
         id: string;
         exercise_id: string;
@@ -345,31 +430,51 @@ export const WorkoutSummaryScreen: React.FC = () => {
          JOIN exercises e ON se.exercise_id = e.id
          WHERE se.session_id = ? 
            AND (st.is_pr_weight = 1 OR st.is_pr_volume = 1)
-           AND (st.type IS NULL OR (st.type != 'drop' AND st.type != 'warmup'))
            AND st.is_warmup = 0
+           AND COALESCE(LOWER(TRIM(st.type)), 'normal') IN ('normal', 'failure')
          ORDER BY st.completed_at ASC`,
         [sessionId]
       );
 
-      const prList: PRRecordItem[] = [];
-      for (const r of prRows) {
-        // Busca a carga máxima anterior em treinos passados para calcular o delta
-        const prevMaxRows = rawDb.getAllSync<{ prevMax: number | null }>(
-          `SELECT MAX(st.weight) AS prevMax
+      const prevMaxByExerciseId = new Map<string, number>();
+      const prExerciseIds = Array.from(new Set(prRows.map((r) => r.exercise_id)));
+      if (prExerciseIds.length > 0) {
+        const placeholders = prExerciseIds.map(() => '?').join(', ');
+        const prevMaxRows = rawDb.getAllSync<{
+          exercise_id: string;
+          prevMax: number | null;
+        }>(
+          `SELECT se.exercise_id, MAX(st.weight) AS prevMax
            FROM sets st
            JOIN session_exercises se ON st.session_exercise_id = se.id
            JOIN sessions s ON se.session_id = s.id
-           WHERE se.exercise_id = ? AND s.status = 'completed' AND s.id != ? AND st.completed_at IS NOT NULL`,
-          [r.exercise_id, sessionId]
+           WHERE se.exercise_id IN (${placeholders})
+             AND s.status = 'completed'
+             AND s.id != ?
+             AND s.ended_at IS NOT NULL
+             AND s.ended_at < ?
+             AND st.completed_at IS NOT NULL
+             AND st.is_warmup = 0
+             AND COALESCE(LOWER(TRIM(st.type)), 'normal') IN ('normal', 'failure')
+           GROUP BY se.exercise_id`,
+          [...prExerciseIds, sessionId, sessionEndedAt]
         );
+        for (const row of prevMaxRows) {
+          if (row.prevMax !== null && Number.isFinite(row.prevMax)) {
+            prevMaxByExerciseId.set(row.exercise_id, row.prevMax);
+          }
+        }
+      }
 
+      const prList: PRRecordItem[] = prRows.map((r) => {
+        const prevMax = prevMaxByExerciseId.get(r.exercise_id);
         let diffKg: number | null = null;
-        if (prevMaxRows.length > 0 && prevMaxRows[0].prevMax !== null) {
-          const delta = r.weight - prevMaxRows[0].prevMax;
-          if (delta > 0) diffKg = Number(delta.toFixed(1));
+        if (prevMax !== undefined) {
+          const delta = r.weight - prevMax;
+          if (delta > 0) diffKg = round2(delta);
         }
 
-        prList.push({
+        return {
           id: r.id,
           exerciseName: r.exerciseName,
           weight: r.weight,
@@ -377,11 +482,11 @@ export const WorkoutSummaryScreen: React.FC = () => {
           isPrWeight: Boolean(r.isPrWeight),
           isPrVolume: Boolean(r.isPrVolume),
           diffKg,
-        });
-      }
+        };
+      });
       setRecords(prList);
 
-      // 7. Resumo das cargas por exercício
+      // 7. Resumo das cargas por exercício (reaproveita séries carregadas em lote)
       const exGroupRows = rawDb.getAllSync<{
         id: string;
         exerciseName: string;
@@ -404,26 +509,24 @@ export const WorkoutSummaryScreen: React.FC = () => {
         [sessionId]
       );
 
-      const loadSummaries: ExerciseLoadSummary[] = [];
-      for (const ex of exGroupRows) {
-        // Obtém o número de repetições correspondente à carga máxima (pico)
-        const peakRows = rawDb.getAllSync<{ reps: number }>(
-          `SELECT reps FROM sets 
-           WHERE session_exercise_id = ? AND weight = ? AND completed_at IS NOT NULL
-           ORDER BY reps DESC LIMIT 1`,
-          [ex.id, ex.maxWeight]
-        );
-        const peakReps = peakRows.length > 0 ? peakRows[0].reps : 0;
+      const loadSummaries: ExerciseLoadSummary[] = exGroupRows.map((ex) => {
+        const seSets = curSetsBySeId.get(ex.id) ?? [];
+        let peakReps = 0;
+        for (const st of seSets) {
+          if (st.completed_at !== null && st.weight === ex.maxWeight && st.reps > peakReps) {
+            peakReps = st.reps;
+          }
+        }
 
-        loadSummaries.push({
+        return {
           id: ex.id,
           exerciseName: ex.exerciseName,
           setsCount: ex.setsCount,
           maxWeight: ex.maxWeight,
           peakReps,
           hasPr: Boolean(ex.hasPr),
-        });
-      }
+        };
+      });
       setExerciseLoads(loadSummaries);
     } catch (err) {
       console.warn('Erro ao carregar resumo do treino:', err);
@@ -431,9 +534,11 @@ export const WorkoutSummaryScreen: React.FC = () => {
     }
   }, [sessionId]);
 
-  useEffect(() => {
-    loadSessionData();
-  }, [loadSessionData]);
+  useFocusEffect(
+    useCallback(() => {
+      loadSessionData();
+    }, [loadSessionData])
+  );
 
   const handleViewSessionDetails = () => {
     persistSessionNote(sessionNote);
@@ -530,7 +635,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
                 <Card
                   variant="surface"
                   style={styles.metricCard}
-                  accessibilityLabel={`Volume total: ${Math.round(totalVolume).toLocaleString('pt-BR')} ${unit}${
+                  accessibilityLabel={`Volume total: ${formatVolumeDisplay(totalVolume, unit)} ${unit}${
                     volumeVariation !== null
                       ? `, ${volumeVariation >= 0 ? `mais ${volumeVariation}%` : `${volumeVariation}%`} em relação ao treino anterior`
                       : ''
@@ -544,7 +649,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
                   </View>
                   <View style={styles.metricCardBottom}>
                     <Text variant="headline" tabular style={styles.metricValue}>
-                      {Math.round(totalVolume).toLocaleString('pt-BR')}{' '}
+                      {formatVolumeDisplay(totalVolume, unit)}{' '}
                       <Text variant="bodySmall" color="secondary">
                         {unit}
                       </Text>
@@ -685,7 +790,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
                               {rec.exerciseName}
                             </Text>
                             <Text variant="headline" tabular style={styles.recordWeightText}>
-                              {rec.weight} {unit}{' '}
+                              {formatarPeso(rec.weight, unit)}{' '}
                               <Text variant="bodySmall" color="secondary">
                                 × {rec.reps}
                               </Text>
@@ -695,11 +800,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
 
                         <View style={styles.prDeltaPill}>
                           <Text variant="labelSmall" tabular style={styles.prDeltaPillText}>
-                            {rec.diffKg !== null && rec.diffKg > 0
-                              ? `+${rec.diffKg} kg recorde`
-                              : rec.isPrWeight
-                                ? 'Carga recorde'
-                                : 'Volume recorde'}
+                            {formatPrDeltaLabel(rec.diffKg, unit, rec.isPrWeight)}
                           </Text>
                         </View>
                       </Card>
@@ -776,7 +877,7 @@ export const WorkoutSummaryScreen: React.FC = () => {
                               item.hasPr && styles.loadWeightTextPr,
                             ]}
                           >
-                            {item.maxWeight} {unit}
+                            {formatarPeso(item.maxWeight, unit)}
                           </Text>
                           <Text variant="labelSmall" tabular color="secondary">
                             pico: {item.peakReps} reps

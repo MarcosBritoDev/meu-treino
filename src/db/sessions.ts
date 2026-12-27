@@ -1,7 +1,8 @@
-import { getExpoDb } from './client';
+import { getExpoDb, runInTransaction } from './client';
 import { recalculateExercisePRFlags } from '../domain/pr';
 import {
   displayToKg,
+  round2,
   Unit,
   SetType,
   RepsMode,
@@ -65,6 +66,8 @@ export interface CompletedSessionForEdit {
 export interface UpdateCompletedSetInput {
   id: string;
   weight: number;
+  /** Carga exata já em kg; quando informada, evita reconversão lb -> kg e deriva de arredondamento. */
+  weightKg?: number;
   reps: number;
   rpe?: number | null;
   isWarmup?: boolean;
@@ -117,22 +120,6 @@ export interface UpdateCompletedSessionResult {
 }
 
 type ExpoDbLike = ReturnType<typeof getExpoDb>;
-
-function runInTransaction<T>(rawDb: ExpoDbLike, fn: () => T): T {
-  rawDb.execSync('BEGIN IMMEDIATE;');
-  try {
-    const result = fn();
-    rawDb.execSync('COMMIT;');
-    return result;
-  } catch (error) {
-    try {
-      rawDb.execSync('ROLLBACK;');
-    } catch {
-      // ignora erro secundário de rollback
-    }
-    throw error;
-  }
-}
 
 /**
  * Recalcula em ordem cronológica os flags `is_pr_weight` e `is_pr_volume`
@@ -278,12 +265,6 @@ export function getCompletedSessionForEdit(
 ): CompletedSessionForEdit | null {
   const rawDb = getExpoDb();
 
-  try {
-    rawDb.runSync('ALTER TABLE sessions ADD COLUMN note TEXT;');
-  } catch {
-    // coluna já existe
-  }
-
   const sRows = rawDb.getAllSync<{ unit: string }>(
     'SELECT unit FROM settings WHERE id = 1 LIMIT 1'
   );
@@ -349,41 +330,58 @@ export function getCompletedSessionForEdit(
     [sessionId]
   );
 
-  const exercises: CompletedSessionEditExercise[] = exRows.map((ex) => {
-    const setRows = rawDb.getAllSync<{
-      id: string;
-      session_exercise_id: string;
-      index: number;
-      weight: number;
-      reps: number;
-      rpe: number | null;
-      is_warmup: number;
-      completed_at: number | null;
-      is_pr_weight: number;
-      is_pr_volume: number;
-      type: string | null;
-      reps_mode: string | null;
-      min_reps: number | null;
-      max_reps: number | null;
-      effort_mode: string | null;
-      effort_value: number | null;
-      effort_value_max: number | null;
-      effort_ref_exercise_id: string | null;
-      rest_s: number | null;
-      drop_percent: number | null;
-      technique_config: string | null;
-      sub_reps: string | null;
-    }>(
+  type EditSetRow = {
+    id: string;
+    session_exercise_id: string;
+    index: number;
+    weight: number;
+    reps: number;
+    rpe: number | null;
+    is_warmup: number;
+    completed_at: number | null;
+    is_pr_weight: number;
+    is_pr_volume: number;
+    type: string | null;
+    reps_mode: string | null;
+    min_reps: number | null;
+    max_reps: number | null;
+    effort_mode: string | null;
+    effort_value: number | null;
+    effort_value_max: number | null;
+    effort_ref_exercise_id: string | null;
+    rest_s: number | null;
+    drop_percent: number | null;
+    technique_config: string | null;
+    sub_reps: string | null;
+  };
+
+  const setsBySeId = new Map<string, EditSetRow[]>();
+  if (exRows.length > 0) {
+    const seIds = exRows.map((ex) => ex.id);
+    const placeholders = seIds.map(() => '?').join(', ');
+    const allSetRows = rawDb.getAllSync<EditSetRow>(
       `SELECT
         id, session_exercise_id, "index", weight, reps, rpe, is_warmup,
         completed_at, is_pr_weight, is_pr_volume, type, reps_mode,
         min_reps, max_reps, effort_mode, effort_value, effort_value_max,
         effort_ref_exercise_id, rest_s, drop_percent, technique_config, sub_reps
        FROM sets
-       WHERE session_exercise_id = ?
+       WHERE session_exercise_id IN (${placeholders})
        ORDER BY "index" ASC, id ASC`,
-      [ex.id]
+      seIds
     );
+    for (const st of allSetRows) {
+      const list = setsBySeId.get(st.session_exercise_id);
+      if (list) {
+        list.push(st);
+      } else {
+        setsBySeId.set(st.session_exercise_id, [st]);
+      }
+    }
+  }
+
+  const exercises: CompletedSessionEditExercise[] = exRows.map((ex) => {
+    const setRows = setsBySeId.get(ex.id) ?? [];
 
     return {
       id: ex.id,
@@ -457,12 +455,6 @@ export function updateCompletedSession(
   const rawDb = getExpoDb();
 
   return runInTransaction(rawDb, () => {
-    try {
-      rawDb.runSync('ALTER TABLE sessions ADD COLUMN note TEXT;');
-    } catch {
-      // coluna já existe
-    }
-
     const sessRows = rawDb.getAllSync<{
       id: string;
       started_at: number;
@@ -488,9 +480,10 @@ export function updateCompletedSession(
         throw new Error('Duração inválida: informe pelo menos 1 minuto.');
       }
       const normalizedMin = Math.max(1, Math.round(payload.durationMin));
-      sessionEndedAt = session.started_at + normalizedMin * 60 * 1000;
+      const preservedPausedS = Math.max(0, session.total_paused_s || 0);
+      sessionEndedAt = session.started_at + normalizedMin * 60 * 1000 + preservedPausedS * 1000;
       rawDb.runSync(
-        'UPDATE sessions SET ended_at = ?, total_paused_s = 0 WHERE id = ?',
+        'UPDATE sessions SET ended_at = ? WHERE id = ?',
         [sessionEndedAt, sessionId]
       );
     }
@@ -627,14 +620,19 @@ export function updateCompletedSession(
 
         // Inserir ou atualizar séries
         for (const st of resolvedSets) {
-          if (!Number.isFinite(st.weight) || st.weight < 0) {
+          if (st.weightKg !== undefined) {
+            if (!Number.isFinite(st.weightKg) || st.weightKg < 0) {
+              throw new Error('Carga inválida para a série.');
+            }
+          } else if (!Number.isFinite(st.weight) || st.weight < 0) {
             throw new Error('Carga inválida para a série.');
           }
           if (!Number.isFinite(st.reps) || st.reps < 0) {
             throw new Error('Repetições inválidas para a série.');
           }
 
-          const weightKg = displayToKg(st.weight, unit);
+          const weightKg =
+            st.weightKg !== undefined ? round2(st.weightKg) : displayToKg(st.weight, unit);
           const repsInt = Math.round(st.reps);
           const normalizedRpe =
             st.rpe !== undefined && st.rpe !== null && Number.isFinite(st.rpe) && st.rpe > 0
@@ -778,7 +776,11 @@ export function updateCompletedSession(
         for (const setInput of setsToUpdate) {
           if (removedSet.has(setInput.id)) continue;
 
-          if (!Number.isFinite(setInput.weight) || setInput.weight < 0) {
+          if (setInput.weightKg !== undefined) {
+            if (!Number.isFinite(setInput.weightKg) || setInput.weightKg < 0) {
+              throw new Error('Carga inválida para a série.');
+            }
+          } else if (!Number.isFinite(setInput.weight) || setInput.weight < 0) {
             throw new Error('Carga inválida para a série.');
           }
           if (!Number.isFinite(setInput.reps) || setInput.reps < 0) {
@@ -800,7 +802,10 @@ export function updateCompletedSession(
           if (ownerRows.length === 0) continue;
 
           affectedExerciseIds.add(ownerRows[0].exercise_id);
-          const weightKg = displayToKg(setInput.weight, unit);
+          const weightKg =
+            setInput.weightKg !== undefined
+              ? round2(setInput.weightKg)
+              : displayToKg(setInput.weight, unit);
           const repsInt = Math.round(setInput.reps);
 
           if (setInput.rpe !== undefined) {
@@ -883,6 +888,149 @@ export function ensureSessionRecoveryColumns(
   } catch {
     // não marca como ensured se falhou
   }
+}
+
+export interface FinishSessionTxOptions {
+  now?: number;
+  isPaused?: boolean;
+  pausedAt?: number | null;
+  totalPausedS?: number;
+}
+
+export interface FinishSessionTxResult {
+  status: 'completed';
+  endedAt: number;
+  totalPausedS: number;
+}
+
+export interface DiscardSessionTxOptions {
+  now?: number;
+}
+
+export interface DiscardSessionTxResult {
+  status: 'discarded';
+  endedAt: number;
+}
+
+/**
+ * Conclui uma sessão `in_progress` em transação única, consolidando o tempo pausado
+ * e limpando todos os campos temporários de recuperação.
+ */
+export function finishSessionTx(
+  sessionId: string,
+  options: FinishSessionTxOptions = {}
+): FinishSessionTxResult {
+  const rawDb = getExpoDb();
+  ensureSessionRecoveryColumns(rawDb);
+
+  return runInTransaction(rawDb, () => {
+    const sessRows = rawDb.getAllSync<{
+      id: string;
+      status: string;
+      total_paused_s: number;
+      is_paused: number | null;
+      paused_at: number | null;
+    }>(
+      `SELECT id, status, total_paused_s, is_paused, paused_at
+       FROM sessions
+       WHERE id = ?
+       LIMIT 1`,
+      [sessionId]
+    );
+
+    if (sessRows.length === 0) {
+      throw new Error('Sessão não encontrada para conclusão.');
+    }
+
+    const row = sessRows[0];
+    if (row.status !== 'in_progress') {
+      throw new Error(`Sessão não está em andamento (status atual: ${row.status}).`);
+    }
+
+    const now = options.now ?? Date.now();
+    const baseTotalPausedS = options.totalPausedS ?? row.total_paused_s ?? 0;
+    const isPaused = options.isPaused ?? Boolean(row.is_paused);
+    const pausedAt = options.pausedAt !== undefined ? options.pausedAt : row.paused_at;
+    const extraPausedS =
+      isPaused && pausedAt != null ? Math.max(0, Math.floor((now - pausedAt) / 1000)) : 0;
+    const finalTotalPausedS = Math.max(0, baseTotalPausedS + extraPausedS);
+
+    rawDb.runSync(
+      `UPDATE sessions
+       SET status = 'completed',
+           ended_at = ?,
+           total_paused_s = ?,
+           is_paused = 0,
+           paused_at = NULL,
+           rest_end_at = NULL,
+           rest_total_s = NULL,
+           rest_label = NULL,
+           rest_triggered_set_id = NULL,
+           active_technique_set_id = NULL,
+           technique_dock_mode = NULL,
+           expanded_exercise_id = NULL
+       WHERE id = ? AND status = 'in_progress'`,
+      [now, finalTotalPausedS, sessionId]
+    );
+
+    return {
+      status: 'completed',
+      endedAt: now,
+      totalPausedS: finalTotalPausedS,
+    };
+  });
+}
+
+/**
+ * Descarta uma sessão `in_progress` em transação única, limpando todos os campos
+ * temporários de recuperação.
+ */
+export function discardSessionTx(
+  sessionId: string,
+  options: DiscardSessionTxOptions = {}
+): DiscardSessionTxResult {
+  const rawDb = getExpoDb();
+  ensureSessionRecoveryColumns(rawDb);
+
+  return runInTransaction(rawDb, () => {
+    const sessRows = rawDb.getAllSync<{ id: string; status: string }>(
+      `SELECT id, status FROM sessions WHERE id = ? LIMIT 1`,
+      [sessionId]
+    );
+
+    if (sessRows.length === 0) {
+      throw new Error('Sessão não encontrada para descarte.');
+    }
+
+    const row = sessRows[0];
+    if (row.status !== 'in_progress') {
+      throw new Error(`Sessão não está em andamento (status atual: ${row.status}).`);
+    }
+
+    const now = options.now ?? Date.now();
+
+    rawDb.runSync(
+      `UPDATE sessions
+       SET status = 'discarded',
+           ended_at = ?,
+           is_paused = 0,
+           paused_at = NULL,
+           rest_end_at = NULL,
+           rest_total_s = NULL,
+           rest_label = NULL,
+           rest_triggered_set_id = NULL,
+           active_technique_set_id = NULL,
+           technique_dock_mode = NULL,
+           expanded_exercise_id = NULL
+       WHERE id = ? AND status = 'in_progress'`,
+      [now, sessionId]
+    );
+
+    return {
+      status: 'discarded',
+      endedAt: now,
+    };
+  });
 }
 
 /**

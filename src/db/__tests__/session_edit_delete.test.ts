@@ -18,13 +18,29 @@ const mockDbAdapter = {
 
 vi.mock('../client', () => ({
   getExpoDb: () => mockDbAdapter,
+  runInTransaction: <T>(rawDb: { execSync: (sql: string) => void }, fn: () => T): T => {
+    rawDb.execSync('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      rawDb.execSync('COMMIT;');
+      return result;
+    } catch (error) {
+      try {
+        rawDb.execSync('ROLLBACK;');
+      } catch {
+        // ignora erro secundário de rollback
+      }
+      throw error;
+    }
+  },
 }));
 
 import {
   deleteCompletedSession,
+  getCompletedSessionForEdit,
   updateCompletedSession,
 } from '../sessions';
-import { KG_TO_LB } from '../../domain/sessionMath';
+import { KG_TO_LB, displayToKg, kgToDisplay } from '../../domain/sessionMath';
 
 function seedBaseExercise(id = 'ex_bench', name = 'Supino Reto', equipment = 'Barra') {
   memoryDb.exec(`
@@ -115,7 +131,6 @@ describe('Edição e exclusão de sessões concluídas (sessions.ts)', () => {
         memoryDb.exec(statement);
       }
     }
-    memoryDb.exec('ALTER TABLE sessions ADD COLUMN note TEXT;');
     seedBaseExercise('ex_bench', 'Supino Reto', 'Barra');
   });
 
@@ -267,7 +282,7 @@ describe('Edição e exclusão de sessões concluídas (sessions.ts)', () => {
     expect(getSetFlags('set_3_1')).toMatchObject({ is_pr_weight: 1, is_pr_volume: 1 });
   });
 
-  it('atualiza corretamente ended_at, total_paused_s e nota ao editar duração', () => {
+  it('preserva total_paused_s e ajusta ended_at e nota ao editar duração', () => {
     const startedAt = 1_700_000_000_000;
     // Sessão esquecida aberta por 5 horas (300 min) com 120s de pausa
     insertCompletedSession({
@@ -294,9 +309,50 @@ describe('Edição e exclusão de sessões concluídas (sessions.ts)', () => {
       note: string | null;
     };
 
-    expect(updatedRow.ended_at).toBe(startedAt + 48 * 60 * 1000);
-    expect(updatedRow.total_paused_s).toBe(0);
+    expect(updatedRow.total_paused_s).toBe(120);
+    expect(updatedRow.ended_at).toBe(startedAt + 48 * 60 * 1000 + 120 * 1000);
     expect(updatedRow.note).toBe('Treino ajustado manualmente');
+
+    const reloaded = getCompletedSessionForEdit('s_dur');
+    expect(reloaded?.durationMin).toBe(48);
+  });
+
+  it('preserva o weightKg exato em séries não editadas no round-trip em lb (sem deriva de arredondamento)', () => {
+    insertCompletedSession({ id: 's_lb_rt', startedAt: 1000, endedAt: 61000 });
+    insertSessionExercise('se_lb_rt', 's_lb_rt', 'ex_bench');
+    // 80 kg -> 176,37 lb -> arredondado para 176,4 lb -> volta para 80,01 kg (deriva!)
+    // 62.5 kg -> 137,79 lb -> arredondado para 137,8 lb -> volta para 62,51 kg (deriva!)
+    insertSet({ id: 'set_rt_1', sessionExerciseId: 'se_lb_rt', index: 1, weight: 80, reps: 8, completedAt: 2000 });
+    insertSet({ id: 'set_rt_2', sessionExerciseId: 'se_lb_rt', index: 2, weight: 62.5, reps: 10, completedAt: 3000 });
+
+    const displayedLb1 = Math.round(kgToDisplay(80, 'lb') * 10) / 10; // 176.4
+    const displayedLb2 = Math.round(kgToDisplay(62.5, 'lb') * 10) / 10; // 137.8
+    // Confirma que a reconversão ingênua realmente causaria deriva
+    expect(displayToKg(displayedLb1, 'lb')).not.toBe(80);
+    expect(displayToKg(displayedLb2, 'lb')).not.toBe(62.5);
+
+    updateCompletedSession('s_lb_rt', {
+      unit: 'lb',
+      exercises: [
+        {
+          id: 'se_lb_rt',
+          exerciseId: 'ex_bench',
+          targetSets: 2,
+          repMin: 8,
+          repMax: 12,
+          restS: 90,
+          sets: [
+            // Série não editada: informa weightKg original -> deve preservar exatamente 80 kg
+            { id: 'set_rt_1', weight: displayedLb1, weightKg: 80, reps: 8, completedAt: 2000 },
+            // Série editada pelo usuário para 140 lb -> converte lb -> kg
+            { id: 'set_rt_2', weight: 140, reps: 10, completedAt: 3000 },
+          ],
+        },
+      ],
+    });
+
+    expect(getSetFlags('set_rt_1')?.weight).toBe(80);
+    expect(getSetFlags('set_rt_2')?.weight).toBe(displayToKg(140, 'lb'));
   });
 
   it('converte carga de lb para kg ao salvar e reindexa séries após remoção', () => {

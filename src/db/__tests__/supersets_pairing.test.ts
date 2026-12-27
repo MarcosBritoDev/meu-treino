@@ -17,21 +17,47 @@ const mockDbAdapter = {
   },
 };
 
+const txDepthByDb = new WeakMap<object, number>();
+
 vi.mock('../client', () => ({
   getExpoDb: () => mockDbAdapter,
   runInTransaction: <T>(rawDb: { execSync: (sql: string) => void }, fn: () => T): T => {
-    rawDb.execSync('BEGIN IMMEDIATE;');
+    const depth = txDepthByDb.get(rawDb) ?? 0;
+    txDepthByDb.set(rawDb, depth + 1);
+
+    if (depth === 0) {
+      rawDb.execSync('BEGIN IMMEDIATE;');
+      try {
+        const result = fn();
+        rawDb.execSync('COMMIT;');
+        return result;
+      } catch (error) {
+        try {
+          rawDb.execSync('ROLLBACK;');
+        } catch {
+          // ignora erro secundário de rollback
+        }
+        throw error;
+      } finally {
+        txDepthByDb.set(rawDb, 0);
+      }
+    }
+
+    const savepoint = `sp_tx_${depth}`;
+    rawDb.execSync(`SAVEPOINT ${savepoint};`);
     try {
       const result = fn();
-      rawDb.execSync('COMMIT;');
+      rawDb.execSync(`RELEASE ${savepoint};`);
       return result;
     } catch (error) {
       try {
-        rawDb.execSync('ROLLBACK;');
+        rawDb.execSync(`ROLLBACK TO ${savepoint}; RELEASE ${savepoint};`);
       } catch {
         // ignora erro secundário de rollback
       }
       throw error;
+    } finally {
+      txDepthByDb.set(rawDb, depth);
     }
   },
 }));

@@ -42,7 +42,8 @@ describe('unidades: banco em kg, exibição em kg ou lb', () => {
     expect(parseNumber(' 8 ')).toBe(8);
     expect(parseNumber('abc')).toBeNull();
     expect(parseNumber('-3')).toBeNull();
-    expect(parseNumber('')).toBe(0);
+    expect(parseNumber('')).toBeNull();
+    expect(parseNumber('   ')).toBeNull();
   });
 });
 

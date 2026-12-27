@@ -1,47 +1,69 @@
-import { PRResult } from './types';
-import { canGeneratePR } from './sessionMath';
+import { PRResult, SetType } from './types';
 import { isDumbbellEquipment } from './exerciseCatalog';
 
+export interface PRCandidateSet {
+  weight: number;
+  reps: number;
+  type?: SetType | string | null;
+  isWarmup?: boolean | null;
+}
+
+export interface EvaluatePROptions {
+  /** Define se a primeira série válida (sem histórico) é considerada PR. Padrão: true. */
+  firstSetIsPr?: boolean;
+  /** Equipamento do exercício (Halteres aplicam fator 2× no volume unitário). */
+  equipment?: string | null;
+}
+
 /**
- * Detecta se uma nova série constitui Recorde Pessoal (PR).
- * 
- * Regra:
- * PR de carga = maior carga; empate desempata por repetições.
- * PR de volume = maior volume unitário em uma única série (carga x reps).
- * 
- * @param historico Lista de séries anteriores concluídas (sem aquecimento) do mesmo exercício
- * @param novaSerie A série recém-concluída
- * @returns { isPrWeight: boolean, isPrVolume: boolean }
+ * Verifica se a série é elegível a gerar Recorde Pessoal (PR):
+ * - warmup: NUNCA gera PR
+ * - drop: NUNCA gera PR
+ * - técnicas de micro-pausa: NUNCA geram PR
+ * - normal e failure: PODEM gerar PR
  */
-export function detectarPR(
-  historico: Array<{ weight: number; reps: number }>,
-  novaSerie: { weight: number; reps: number }
+export function canGeneratePR(set: {
+  type?: SetType | string | null;
+  isWarmup?: boolean | null;
+}): boolean {
+  if (set.type) {
+    const normalized = set.type.trim().toLowerCase();
+    return normalized === 'normal' || normalized === 'failure';
+  }
+  return !set.isWarmup;
+}
+
+/**
+ * Avalia de forma canônica se uma série constitui PR de carga e/ou volume.
+ *
+ * Regra:
+ * - PR de carga = maior carga; empate (tolerância 0,001 kg) desempata por repetições.
+ * - PR de volume = maior volume unitário em uma única série (carga × reps × fator).
+ * - Halteres multiplicam a carga por 2 no cálculo de volume.
+ */
+export function evaluatePR(
+  historico: PRCandidateSet[],
+  novaSerie: PRCandidateSet,
+  options: EvaluatePROptions = {}
 ): PRResult {
+  const { firstSetIsPr = true, equipment } = options;
+
   const weight = Number(novaSerie.weight) || 0;
   const reps = Number(novaSerie.reps) || 0;
 
-  // Séries sem carga, sem repetições, ou do tipo aquecimento/drop não geram PR
-  if (
-    weight <= 0 ||
-    reps <= 0 ||
-    (novaSerie as any).isWarmup ||
-    (novaSerie as any).type === 'warmup' ||
-    (novaSerie as any).type === 'drop'
-  ) {
+  if (!canGeneratePR(novaSerie) || weight <= 0 || reps <= 0) {
     return { isPrWeight: false, isPrVolume: false };
   }
 
-  // Filtrar histórico válido
   const validHistory = (historico || []).filter(
-    (s) => Number(s.weight) > 0 && Number(s.reps) > 0
+    (s) => Number(s.weight) > 0 && Number(s.reps) > 0 && canGeneratePR(s)
   );
 
-  // Se não há histórico anterior, a primeira série válida é PR
   if (validHistory.length === 0) {
-    return { isPrWeight: true, isPrVolume: true };
+    return { isPrWeight: firstSetIsPr, isPrVolume: firstSetIsPr };
   }
 
-  // Encontra a maior carga e as repetições correspondentes
+  const volumeFactor = isDumbbellEquipment(equipment) ? 2 : 1;
   let maxWeight = 0;
   let maxRepsAtMaxWeight = 0;
   let maxSingleSetVolume = 0;
@@ -49,7 +71,7 @@ export function detectarPR(
   for (const s of validHistory) {
     const sWeight = Number(s.weight);
     const sReps = Number(s.reps);
-    const sVol = sWeight * sReps;
+    const sVol = sWeight * sReps * volumeFactor;
 
     if (sVol > maxSingleSetVolume) {
       maxSingleSetVolume = sVol;
@@ -58,26 +80,30 @@ export function detectarPR(
     if (sWeight > maxWeight) {
       maxWeight = sWeight;
       maxRepsAtMaxWeight = sReps;
-    } else if (Math.abs(sWeight - maxWeight) < 0.001) {
-      if (sReps > maxRepsAtMaxWeight) {
-        maxRepsAtMaxWeight = sReps;
-      }
+    } else if (Math.abs(sWeight - maxWeight) < 0.001 && sReps > maxRepsAtMaxWeight) {
+      maxRepsAtMaxWeight = sReps;
     }
   }
 
-  // PR de carga: carga maior ou (carga igual com mais repetições)
-  let isPrWeight = false;
-  if (weight > maxWeight) {
-    isPrWeight = true;
-  } else if (Math.abs(weight - maxWeight) < 0.001 && reps > maxRepsAtMaxWeight) {
-    isPrWeight = true;
-  }
-
-  // PR de volume: volume da série unitária superior ao maior volume unitário registrado
-  const currentVolume = weight * reps;
+  const isPrWeight =
+    weight > maxWeight ||
+    (Math.abs(weight - maxWeight) < 0.001 && reps > maxRepsAtMaxWeight);
+  const currentVolume = weight * reps * volumeFactor;
   const isPrVolume = currentVolume > maxSingleSetVolume;
 
   return { isPrWeight, isPrVolume };
+}
+
+/**
+ * Detecta se uma nova série constitui Recorde Pessoal (PR).
+ * Por padrão, a primeira série válida sem histórico é considerada PR.
+ */
+export function detectarPR(
+  historico: PRCandidateSet[],
+  novaSerie: PRCandidateSet,
+  equipment?: string | null
+): PRResult {
+  return evaluatePR(historico, novaSerie, { firstSetIsPr: true, equipment });
 }
 
 export interface ChronologicalSetForPR {
@@ -110,8 +136,7 @@ export function recalculateExercisePRFlags(
   sets: ChronologicalSetForPR[],
   equipment?: string | null
 ): RecalculatedPRFlag[] {
-  const volumeFactor = isDumbbellEquipment(equipment) ? 2 : 1;
-  const validHistory: Array<{ weight: number; reps: number }> = [];
+  const validHistory: PRCandidateSet[] = [];
   const results: RecalculatedPRFlag[] = [];
 
   for (const s of sets) {
@@ -129,38 +154,12 @@ export function recalculateExercisePRFlags(
       continue;
     }
 
-    if (validHistory.length === 0) {
-      validHistory.push({ weight, reps });
-      results.push({ id: s.id, isPrWeight: false, isPrVolume: false });
-      continue;
-    }
-
-    let maxWeight = 0;
-    let maxRepsAtMaxWeight = 0;
-    let maxSingleSetVolume = 0;
-
-    for (const h of validHistory) {
-      const hVol = h.weight * h.reps * volumeFactor;
-      if (hVol > maxSingleSetVolume) {
-        maxSingleSetVolume = hVol;
-      }
-
-      if (h.weight > maxWeight) {
-        maxWeight = h.weight;
-        maxRepsAtMaxWeight = h.reps;
-      } else if (Math.abs(h.weight - maxWeight) < 0.001 && h.reps > maxRepsAtMaxWeight) {
-        maxRepsAtMaxWeight = h.reps;
-      }
-    }
-
-    const isPrWeight =
-      weight > maxWeight ||
-      (Math.abs(weight - maxWeight) < 0.001 && reps > maxRepsAtMaxWeight);
-    const currentVolume = weight * reps * volumeFactor;
-    const isPrVolume = currentVolume > maxSingleSetVolume;
-
-    validHistory.push({ weight, reps });
-    results.push({ id: s.id, isPrWeight, isPrVolume });
+    const evaluated = evaluatePR(validHistory, s, {
+      firstSetIsPr: false,
+      equipment,
+    });
+    validHistory.push({ weight, reps, type: s.type, isWarmup: s.isWarmup });
+    results.push({ id: s.id, ...evaluated });
   }
 
   return results;

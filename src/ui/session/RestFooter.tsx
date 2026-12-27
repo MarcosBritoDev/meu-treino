@@ -13,6 +13,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { F, getSessionTokens } from './tokens';
 import { formatClock } from '../../domain/sessionMath';
+import { createRestFinishGuard, type RestFinishGuard } from '../../hooks/useRestTimerController';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import type { ThemeColors } from '../../theme/colors';
 
@@ -40,6 +41,8 @@ function computeRemainingSeconds(restEndsAt: number | null): number {
   return Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
 }
 
+export { createRestFinishGuard, type RestFinishGuard };
+
 /** Rodapé fixo do descanso: −15 s · 01:22 · +30 s · Pular. */
 export const RestFooter = React.memo(function RestFooter({
   visible = true,
@@ -59,12 +62,14 @@ export const RestFooter = React.memo(function RestFooter({
   const [mounted, setMounted] = useState(visible);
   const [remainingS, setRemainingS] = useState(() => computeRemainingSeconds(restEndsAt));
   const prevRemainingRef = useRef<number>(remainingS);
+  const finishGuardRef = useRef<RestFinishGuard>(createRestFinishGuard());
   const wasVisibleRef = useRef(visible);
   const onRestFinishedRef = useRef(onRestFinished);
   onRestFinishedRef.current = onRestFinished;
 
   useEffect(() => {
     if (restEndsAt === null) {
+      finishGuardRef.current.reset();
       if (prevRemainingRef.current !== 0) {
         prevRemainingRef.current = 0;
         setRemainingS(0);
@@ -79,7 +84,9 @@ export const RestFooter = React.memo(function RestFooter({
           prevRemainingRef.current = 0;
           setRemainingS(0);
         }
-        onRestFinishedRef.current();
+        if (finishGuardRef.current.shouldFire(restEndsAt)) {
+          onRestFinishedRef.current();
+        }
         return false;
       }
       if (remaining !== prevRemainingRef.current) {

@@ -87,8 +87,8 @@ export function calculatePlates(
   barWeight: number = 20,
   availablePlates: readonly number[] = DEFAULT_PLATES_KG
 ): PlateCalculationResult {
-  const target = Math.max(0, targetWeight);
-  const bar = Math.max(0, barWeight);
+  const target = Number.isFinite(targetWeight) ? Math.max(0, targetWeight) : 0;
+  const bar = Number.isFinite(barWeight) ? Math.max(0, barWeight) : 0;
 
   if (target <= bar) {
     return {
@@ -102,14 +102,18 @@ export function calculatePlates(
   }
 
   let neededPerSide = Number(((target - bar) / 2).toFixed(2));
-  const sortedPlates = [...availablePlates].sort((a, b) => b - a);
+  const sortedPlates = Array.from(
+    new Set(availablePlates.filter((p) => Number.isFinite(p) && p > 0))
+  ).sort((a, b) => b - a);
   const platesPerSide: PlateCount[] = [];
 
   for (const plate of sortedPlates) {
     if (neededPerSide >= plate) {
       const count = Math.floor(neededPerSide / plate);
-      platesPerSide.push({ plate, count });
-      neededPerSide = Number((neededPerSide - count * plate).toFixed(2));
+      if (count > 0) {
+        platesPerSide.push({ plate, count });
+        neededPerSide = Number((neededPerSide - count * plate).toFixed(2));
+      }
     }
   }
 

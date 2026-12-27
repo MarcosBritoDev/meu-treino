@@ -24,6 +24,7 @@ export interface HydrateRestParams {
 export interface RestTimerState {
   sessionId: string | null;
   restEndsAt: number | null;
+  pausedRemainingMs: number | null;
   totalSeconds: number;
   label: string;
   exerciseName: string | null;
@@ -32,6 +33,8 @@ export interface RestTimerState {
   startRest: (params: StartRestParams) => number;
   hydrateRest: (params: HydrateRestParams) => void;
   adjustRest: (deltaSeconds: number, now?: number) => number | null;
+  pauseRest: (now?: number) => number | null;
+  resumeRest: (now?: number) => number | null;
   clearRest: () => void;
 }
 
@@ -59,6 +62,7 @@ function persistRestToSessionDb(
 export const useRestTimerStore = create<RestTimerState>((set, get) => ({
   sessionId: null,
   restEndsAt: null,
+  pausedRemainingMs: null,
   totalSeconds: 90,
   label: 'Descanso',
   exerciseName: null,
@@ -80,6 +84,7 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
     set({
       sessionId: sessionId ?? null,
       restEndsAt,
+      pausedRemainingMs: null,
       totalSeconds: safeDuration,
       label,
       exerciseName: exerciseName ?? null,
@@ -105,6 +110,7 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
       set({
         sessionId,
         restEndsAt,
+        pausedRemainingMs: null,
         totalSeconds: Math.max(1, totalSeconds),
         label,
         exerciseName: exerciseName ?? null,
@@ -117,6 +123,7 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
     set({
       sessionId,
       restEndsAt: null,
+      pausedRemainingMs: null,
       totalSeconds: Math.max(1, totalSeconds),
       label: 'Descanso',
       exerciseName: null,
@@ -137,6 +144,7 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
     if (!Number.isFinite(nextEnd) || nextEnd <= now) {
       set({
         restEndsAt: null,
+        pausedRemainingMs: null,
         triggeredBySetId: null,
         exerciseName: null,
         nextSetNumber: null,
@@ -145,23 +153,77 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
       return null;
     }
 
+    const remainingAfterAdjustS = Math.max(1, Math.ceil((nextEnd - now) / 1000));
     const nextTotal =
       deltaSeconds > 0
-        ? Math.max(1, state.totalSeconds + deltaSeconds)
-        : Math.max(1, state.totalSeconds);
+        ? Math.max(remainingAfterAdjustS, state.totalSeconds + deltaSeconds)
+        : Math.max(remainingAfterAdjustS, state.totalSeconds + deltaSeconds);
 
     set({
       restEndsAt: nextEnd,
-      totalSeconds: nextTotal,
+      pausedRemainingMs: null,
+      totalSeconds: Math.max(1, nextTotal),
     });
 
     persistRestToSessionDb(
       state.sessionId,
       nextEnd,
-      nextTotal,
+      Math.max(1, nextTotal),
       state.label,
       state.triggeredBySetId
     );
+    return nextEnd;
+  },
+
+  pauseRest: (now = Date.now()) => {
+    const state = get();
+    if (state.restEndsAt === null) {
+      return state.pausedRemainingMs;
+    }
+    const remainingMs = state.restEndsAt - now;
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+      set({
+        restEndsAt: null,
+        pausedRemainingMs: null,
+        triggeredBySetId: null,
+        exerciseName: null,
+        nextSetNumber: null,
+      });
+      persistRestToSessionDb(state.sessionId, null, null, null, null);
+      return null;
+    }
+
+    set({
+      restEndsAt: null,
+      pausedRemainingMs: remainingMs,
+    });
+    persistRestToSessionDb(state.sessionId, null, state.totalSeconds, state.label, state.triggeredBySetId);
+    return remainingMs;
+  },
+
+  resumeRest: (now = Date.now()) => {
+    const state = get();
+    if (state.pausedRemainingMs === null) {
+      return state.restEndsAt;
+    }
+    if (!Number.isFinite(state.pausedRemainingMs) || state.pausedRemainingMs <= 0) {
+      set({
+        restEndsAt: null,
+        pausedRemainingMs: null,
+        triggeredBySetId: null,
+        exerciseName: null,
+        nextSetNumber: null,
+      });
+      persistRestToSessionDb(state.sessionId, null, null, null, null);
+      return null;
+    }
+
+    const nextEnd = now + state.pausedRemainingMs;
+    set({
+      restEndsAt: nextEnd,
+      pausedRemainingMs: null,
+    });
+    persistRestToSessionDb(state.sessionId, nextEnd, state.totalSeconds, state.label, state.triggeredBySetId);
     return nextEnd;
   },
 
@@ -169,6 +231,7 @@ export const useRestTimerStore = create<RestTimerState>((set, get) => ({
     const { sessionId } = get();
     set({
       restEndsAt: null,
+      pausedRemainingMs: null,
       triggeredBySetId: null,
       exerciseName: null,
       nextSetNumber: null,
