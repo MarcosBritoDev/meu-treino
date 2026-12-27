@@ -55,7 +55,7 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
     totalSets += sets;
 
     // Calcular micro-pausas intra-série se houver sets planejados ou técnica no exercício
-    const exerciseSets = (ex as any).sets || (ex as any).plannedSets;
+    const exerciseSets = ex.sets || ex.plannedSets;
     if (Array.isArray(exerciseSets) && exerciseSets.length > 0) {
       for (const s of exerciseSets) {
         if (s && isMicroPauseTechnique(s.type)) {
@@ -65,22 +65,22 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
           );
         }
       }
-    } else if ((ex as any).type && isMicroPauseTechnique((ex as any).type)) {
+    } else if (ex.type && isMicroPauseTechnique(ex.type)) {
       extraIntraRestS +=
         calcMicroPauseIntraRest(
-          (ex as any).type,
-          (ex as any).technique_config ?? (ex as any).techniqueConfig
+          ex.type,
+          ex.technique_config ?? ex.techniqueConfig
         ) * sets;
     }
 
-    const supersetId = ex.supersetId || (ex as any).superset_id;
+    const supersetId = ex.supersetId || ex.superset_id;
     let isFirstOfPair = false;
     let pairedSets = 0;
 
     if (supersetId) {
       // Procura o outro exercício do par com o mesmo supersetId
       const pairIndex = exercises.findIndex(
-        (other, oIdx) => oIdx !== i && (other.supersetId || (other as any).superset_id) === supersetId
+        (other, oIdx) => oIdx !== i && (other.supersetId || other.superset_id) === supersetId
       );
       if (pairIndex > i) {
         // ex é o Exercício A (1º do par), exercises[pairIndex] é o Exercício B (2º do par)
@@ -102,7 +102,7 @@ export function estimarDuracao(workout: WorkoutEstimateInput): number {
       totalRestS += sets * rest;
       if (supersetId) {
         const firstIdx = exercises.findIndex(
-          (other, oIdx) => oIdx < i && (other.supersetId || (other as any).superset_id) === supersetId
+          (other, oIdx) => oIdx < i && (other.supersetId || other.superset_id) === supersetId
         );
         if (firstIdx >= 0) {
           const firstEx = exercises[firstIdx];
