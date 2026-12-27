@@ -18,6 +18,7 @@ import { MuscleIcon } from './MuscleIcon';
 import { Button } from './Button';
 import { triggerHaptic } from './haptics';
 import type { StrengthProgressionItem, WeightUnit } from '../db/progress';
+import type { OneRMFormula } from '../domain/progressMath';
 import { formatarPeso, KG_TO_LB } from '../domain/weight';
 import {
   MUSCLE_REGIONS,
@@ -44,6 +45,7 @@ function sanitizeText(value: string | null | undefined, fallback: string): strin
 export interface StrengthProgressionRowProps {
   item: StrengthProgressionItem;
   unit: WeightUnit;
+  oneRmFormula?: OneRMFormula;
   onPress: (exerciseId: string) => void;
   showDivider?: boolean;
 }
@@ -55,6 +57,7 @@ export interface StrengthProgressionRowProps {
 export const StrengthProgressionRow: React.FC<StrengthProgressionRowProps> = ({
   item,
   unit,
+  oneRmFormula = 'epley',
   onPress,
   showDivider = false,
 }) => {
@@ -62,9 +65,12 @@ export const StrengthProgressionRow: React.FC<StrengthProgressionRowProps> = ({
   const styles = useThemedStyles(createRowStyles);
 
   const exerciseName = sanitizeText(item.name, 'Exercício sem nome');
-  const e1rmFormatted = formatarPeso(item.currentE1rmKg, unit);
+  const useBrzycki = oneRmFormula === 'brzycki' && item.currentBrzycki1rmKg !== undefined;
+  const activeE1rmKg = useBrzycki ? item.currentBrzycki1rmKg! : item.currentE1rmKg;
+  const activeDeltaKg = useBrzycki ? (item.brzyckiDeltaKg ?? item.deltaKg) : item.deltaKg;
+  const e1rmFormatted = formatarPeso(activeE1rmKg, unit);
 
-  const rawDelta = unit === 'lb' ? item.deltaKg * KG_TO_LB : item.deltaKg;
+  const rawDelta = unit === 'lb' ? activeDeltaKg * KG_TO_LB : activeDeltaKg;
   const safeDelta = Number.isFinite(rawDelta) ? rawDelta : 0;
   const roundedDelta = Math.round(safeDelta * 10) / 10;
   const normalizedDelta = Object.is(roundedDelta, -0) ? 0 : roundedDelta;
@@ -147,6 +153,7 @@ export interface AllExercisesSheetProps {
   onClose: () => void;
   exercises: StrengthProgressionItem[];
   unit: WeightUnit;
+  oneRmFormula?: OneRMFormula;
   initialMuscleFilter: string | null;
   onSelectExercise: (exerciseId: string) => void;
 }
@@ -161,6 +168,7 @@ export const AllExercisesSheet: React.FC<AllExercisesSheetProps> = ({
   onClose,
   exercises,
   unit,
+  oneRmFormula = 'epley',
   initialMuscleFilter,
   onSelectExercise,
 }) => {
@@ -283,11 +291,12 @@ export const AllExercisesSheet: React.FC<AllExercisesSheetProps> = ({
       <StrengthProgressionRow
         item={item}
         unit={unit}
+        oneRmFormula={oneRmFormula}
         onPress={handleSelectRow}
         showDivider={index < filteredExercises.length - 1}
       />
     ),
-    [unit, handleSelectRow, filteredExercises.length]
+    [unit, oneRmFormula, handleSelectRow, filteredExercises.length]
   );
 
   const hasActiveFilter = searchQuery.trim().length > 0 || selectedMuscle !== null;

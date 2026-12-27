@@ -64,17 +64,8 @@ export function isCustomDateRange(filter: PeriodFilter): filter is CustomDateRan
   return typeof filter === 'object' && filter !== null && 'startTs' in filter && 'endTs' in filter;
 }
 
-export interface SessionHistoryItem {
-  id: string;
-  name: string;
-  workoutId?: string | null;
-  groupId?: string | null;
-  startedAt: number;
-  endedAt: number;
-  durationMin: number;
-  volumeKg: number;
-  hasPr: boolean;
-}
+import type { SessionHistoryItem } from '../domain/consistency';
+export type { SessionHistoryItem };
 
 export interface ProgressGroupFilterOption {
   id: string;
@@ -158,6 +149,7 @@ export interface StrengthProgressionItem {
 
 export interface ProgressScreenData {
   unit: WeightUnit;
+  oneRmFormula?: OneRMFormula;
   sessions: SessionHistoryItem[];
   prs: PRItem[];
   weeklyBars: DayBarItem[];
@@ -188,6 +180,7 @@ export interface ProgressFilterParams {
   workoutId?: string | null;
   exerciseId?: string | null;
   maxReps?: number;
+  formula?: OneRMFormula;
 }
 
 /**
@@ -211,16 +204,18 @@ export function getProgressScreenData(
   const rawDb = getExpoDb();
   const now = referenceDate.getTime();
 
-  // 1. Unidade configurada, meta semanal explícita e teto de reps para 1RM
+  // 1. Unidade configurada, meta semanal explícita, teto de reps e fórmula de 1RM
   let unit: WeightUnit = 'kg';
   let customWeeklyGoal: number | null = null;
   let maxReps = filters?.maxReps !== undefined ? clampMaxReps(filters.maxReps) : DEFAULT_MAX_1RM_REPS;
+  let oneRmFormula: OneRMFormula = filters?.formula === 'brzycki' ? 'brzycki' : 'epley';
   try {
     const sRows = rawDb.getAllSync<{
       unit?: string;
       weekly_goal?: number | null;
       one_rm_max_reps?: number | null;
-    }>('SELECT unit, weekly_goal, one_rm_max_reps FROM settings WHERE id = 1 LIMIT 1');
+      one_rm_formula?: string | null;
+    }>('SELECT unit, weekly_goal, one_rm_max_reps, one_rm_formula FROM settings WHERE id = 1 LIMIT 1');
     if (sRows.length > 0) {
       if (sRows[0].unit === 'lb') {
         unit = 'lb';
@@ -235,9 +230,12 @@ export function getProgressScreenData(
       if (filters?.maxReps === undefined && sRows[0].one_rm_max_reps != null) {
         maxReps = clampMaxReps(sRows[0].one_rm_max_reps);
       }
+      if (filters?.formula === undefined && sRows[0].one_rm_formula === 'brzycki') {
+        oneRmFormula = 'brzycki';
+      }
     }
   } catch {
-    // fallback kg / 12 reps
+    // fallback kg / 12 reps / epley
   }
 
   // 2. Meta de frequência semanal (settings.weekly_goal -> grupo ativo -> padrão 3)
@@ -329,19 +327,66 @@ export function getProgressScreenData(
      ORDER BY COALESCE(s.ended_at, s.started_at) DESC`
   );
 
-  // 4. Buscar todas as séries concluídas válidas para volume (Halteres = 2×)
-  const setRows = rawDb.getAllSync<{
+  // 4. Filtros de período (7d | 30d | 90d | tudo | intervalo personalizado)
+  const MS_DAY = 24 * 60 * 60 * 1000;
+  let startTs: number | null = null;
+  let endTs: number | null = null;
+  let prevStartTs: number | null = null;
+  let prevEndTs: number | null = null;
+  let periodComparisonLabel: string | null = null;
+
+  if (isCustomDateRange(period)) {
+    startTs = period.startTs;
+    endTs = period.endTs;
+    const diffDays = Math.max(1, Math.round((endTs - startTs) / MS_DAY));
+    prevStartTs = startTs - diffDays * MS_DAY;
+    prevEndTs = startTs;
+    periodComparisonLabel = `${diffDays}d ant.`;
+  } else if (period === '7d') {
+    startTs = now - 7 * MS_DAY;
+    endTs = now;
+    prevStartTs = now - 14 * MS_DAY;
+    prevEndTs = now - 7 * MS_DAY;
+    periodComparisonLabel = '7d ant.';
+  } else if (period === '30d') {
+    startTs = now - 30 * MS_DAY;
+    endTs = now;
+    prevStartTs = now - 60 * MS_DAY;
+    prevEndTs = now - 30 * MS_DAY;
+    periodComparisonLabel = '30d ant.';
+  } else if (period === '90d') {
+    startTs = now - 90 * MS_DAY;
+    endTs = now;
+    prevStartTs = now - 180 * MS_DAY;
+    prevEndTs = now - 90 * MS_DAY;
+    periodComparisonLabel = '90d ant.';
+  } else {
+    // 'tudo'
+    startTs = null;
+    endTs = null;
+    prevStartTs = null;
+    prevEndTs = null;
+    periodComparisonLabel = null;
+  }
+
+  // 5. Consulta única em sets (single-pass para volume, músculos, 1RM e PRs)
+  const allSetRows = rawDb.getAllSync<{
     session_id: string;
     workout_id: string | null;
     group_id: string | null;
     exercise_id: string;
     exercise_name: string;
     muscle_group: string;
+    secondary_muscles: string;
     equipment: string;
     weight: number;
     reps: number;
     type: string | null;
     is_warmup: number | null;
+    completed_at: number | null;
+    started_at: number;
+    ended_at: number | null;
+    session_time: number;
   }>(
     `SELECT 
       se.session_id,
@@ -350,24 +395,29 @@ export function getProgressScreenData(
       se.exercise_id,
       e.name AS exercise_name,
       e.muscle_group,
+      e.secondary_muscles,
       e.equipment,
       st.weight,
       st.reps,
       st.type,
-      st.is_warmup
-     FROM session_exercises se
+      st.is_warmup,
+      st.completed_at,
+      s.started_at,
+      s.ended_at,
+      COALESCE(s.ended_at, s.started_at) AS session_time
+     FROM sets st
+     JOIN session_exercises se ON st.session_exercise_id = se.id
      JOIN exercises e ON se.exercise_id = e.id
-     JOIN sets st ON st.session_exercise_id = se.id
      JOIN sessions s ON se.session_id = s.id
      LEFT JOIN workouts w ON s.workout_id = w.id
      WHERE s.status = 'completed'
        AND st.completed_at IS NOT NULL
        AND (st.is_warmup = 0 OR st.is_warmup IS NULL)
-       AND (st.type IS NULL OR st.type != 'warmup')`
+       AND (st.type IS NULL OR st.type != 'warmup')
+     ORDER BY session_time ASC, st.completed_at ASC`
   );
 
-  // Mapa de volume total por sessão (Halteres multiplicam por 2)
-  // E contagem de séries válidas por sessão + por (sessão, exercício)
+  // Acumuladores em memória (single-pass)
   const sessionVolumeMap = new Map<string, number>();
   const sessionValidSetsMap = new Map<string, number>();
   const sessionExerciseVolumeMap = new Map<string, number>();
@@ -376,13 +426,43 @@ export function getProgressScreenData(
     string,
     { name: string; muscleGroup: string; workoutIds: Set<string>; groupIds: Set<string> }
   >();
+  const filteredMuscleSets: Array<{
+    completed_at: number | null;
+    type: string | null;
+    is_warmup: number | null;
+    muscle_group: string;
+    secondary_muscles: string;
+    session_time: number;
+  }> = [];
 
-  for (const r of setRows) {
+  interface ExerciseSessionBest {
+    sessionId: string;
+    sessionTime: number;
+    maxE1rmKg: number;
+    maxBrzycki1rmKg: number;
+    bestWeightKg: number;
+    bestReps: number;
+  }
+
+  const exerciseMap = new Map<
+    string,
+    {
+      name: string;
+      muscleGroup: string;
+      equipment: string;
+      sessions: Map<string, ExerciseSessionBest>;
+    }
+  >();
+
+  const prMap = new Map<string, PRItem>();
+
+  for (const r of allSetRows) {
+    // 5a. Volume total por sessão (Halteres multiplicam por 2) e contagem de séries válidas
     const isDumbbell = isDumbbellEquipment(r.equipment);
     const multiplier = isDumbbell ? 2 : 1;
-    const w = Number(r.weight) || 0;
-    const reps = Number(r.reps) || 0;
-    const setVol = w > 0 && reps > 0 ? w * multiplier * reps : 0;
+    const rawW = Number(r.weight) || 0;
+    const rawReps = Number(r.reps) || 0;
+    const setVol = rawW > 0 && rawReps > 0 ? rawW * multiplier * rawReps : 0;
 
     if (setVol > 0) {
       sessionVolumeMap.set(r.session_id, (sessionVolumeMap.get(r.session_id) || 0) + setVol);
@@ -395,18 +475,120 @@ export function getProgressScreenData(
     }
     sessionExerciseSetsMap.set(exKey, (sessionExerciseSetsMap.get(exKey) || 0) + 1);
 
-    let exEntry = exerciseFilterBuilder.get(r.exercise_id);
-    if (!exEntry) {
-      exEntry = {
-        name: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
-        muscleGroup: normalizeMuscleName(r.muscle_group),
+    const exerciseName = sanitizeLabel(r.exercise_name, 'Exercício sem nome');
+    const muscleGroup = normalizeMuscleName(r.muscle_group);
+
+    let exFilterEntry = exerciseFilterBuilder.get(r.exercise_id);
+    if (!exFilterEntry) {
+      exFilterEntry = {
+        name: exerciseName,
+        muscleGroup,
         workoutIds: new Set<string>(),
         groupIds: new Set<string>(),
       };
-      exerciseFilterBuilder.set(r.exercise_id, exEntry);
+      exerciseFilterBuilder.set(r.exercise_id, exFilterEntry);
     }
-    if (r.workout_id) exEntry.workoutIds.add(r.workout_id);
-    if (r.group_id) exEntry.groupIds.add(r.group_id);
+    if (r.workout_id) exFilterEntry.workoutIds.add(r.workout_id);
+    if (r.group_id) exFilterEntry.groupIds.add(r.group_id);
+
+    // 5b. Séries válidas por músculo dentro do período ativo
+    if (
+      (startTs === null || r.session_time >= startTs) &&
+      (endTs === null || r.session_time <= endTs)
+    ) {
+      filteredMuscleSets.push({
+        completed_at: r.completed_at,
+        type: r.type,
+        is_warmup: r.is_warmup,
+        muscle_group: r.muscle_group,
+        secondary_muscles: r.secondary_muscles,
+        session_time: r.session_time,
+      });
+    }
+
+    // 5c. 1RM estimado (StrengthProgression + EvolutionPoints) e PRs (exclui warmup, drop e micro-pausas)
+    const validWeight = Number.isFinite(r.weight) && r.weight > 0 ? r.weight : 0;
+    const validReps = Number.isFinite(r.reps) && r.reps >= 1 ? Math.round(r.reps) : 0;
+    if (validWeight <= 0 || validReps <= 0 || isExcludedFrom1RM(r.type)) {
+      continue;
+    }
+
+    const setE1rm = calcEpley1RM(validWeight, validReps, r.type, maxReps);
+    const setBrzycki = calcBrzycki1RM(validWeight, validReps, r.type, maxReps);
+    const activeE1rm = oneRmFormula === 'brzycki' ? setBrzycki : setE1rm;
+
+    if (activeE1rm <= 0) {
+      continue;
+    }
+
+    const equipment = sanitizeOptionalEquipment(r.equipment);
+
+    // Acumulação para evolução de força
+    if (setE1rm > 0 && setBrzycki > 0) {
+      let entry = exerciseMap.get(r.exercise_id);
+      if (!entry) {
+        entry = {
+          name: exerciseName,
+          muscleGroup,
+          equipment,
+          sessions: new Map(),
+        };
+        exerciseMap.set(r.exercise_id, entry);
+      }
+
+      const existingSess = entry.sessions.get(r.session_id);
+      if (!existingSess) {
+        entry.sessions.set(r.session_id, {
+          sessionId: r.session_id,
+          sessionTime: r.session_time,
+          maxE1rmKg: setE1rm,
+          maxBrzycki1rmKg: setBrzycki,
+          bestWeightKg: validWeight,
+          bestReps: validReps,
+        });
+      } else {
+        if (oneRmFormula === 'brzycki') {
+          if (setBrzycki > existingSess.maxBrzycki1rmKg) {
+            existingSess.maxBrzycki1rmKg = setBrzycki;
+            existingSess.bestWeightKg = validWeight;
+            existingSess.bestReps = validReps;
+          }
+          if (setE1rm > existingSess.maxE1rmKg) {
+            existingSess.maxE1rmKg = setE1rm;
+          }
+        } else {
+          if (setE1rm > existingSess.maxE1rmKg) {
+            existingSess.maxE1rmKg = setE1rm;
+            existingSess.bestWeightKg = validWeight;
+            existingSess.bestReps = validReps;
+          }
+          if (setBrzycki > existingSess.maxBrzycki1rmKg) {
+            existingSess.maxBrzycki1rmKg = setBrzycki;
+          }
+        }
+      }
+    }
+
+    // Acumulação de recordes pessoais (mesma regra de desempate: weight DESC, reps DESC, date ASC)
+    const prDate = resolveValidTimestamp(r.completed_at, r.ended_at, r.started_at);
+    const existingPr = prMap.get(r.exercise_id);
+    if (
+      !existingPr ||
+      validWeight > existingPr.weight ||
+      (validWeight === existingPr.weight && validReps > existingPr.reps) ||
+      (validWeight === existingPr.weight && validReps === existingPr.reps && prDate < existingPr.date)
+    ) {
+      prMap.set(r.exercise_id, {
+        exerciseId: r.exercise_id,
+        exerciseName,
+        muscleGroup,
+        equipment,
+        weight: validWeight,
+        reps: validReps,
+        date: prDate,
+        e1rmKg: activeE1rm,
+      });
+    }
   }
 
   // Também inclui exercícios planejados nos treinos ativos (mesmo sem sessões concluídas ainda)
@@ -480,48 +662,6 @@ export function getProgressScreenData(
       hasPr: Boolean(s.has_pr),
     };
   });
-
-  // 5. Filtros de período (7d | 30d | 90d | tudo | intervalo personalizado)
-  const MS_DAY = 24 * 60 * 60 * 1000;
-  let startTs: number | null = null;
-  let endTs: number | null = null;
-  let prevStartTs: number | null = null;
-  let prevEndTs: number | null = null;
-  let periodComparisonLabel: string | null = null;
-
-  if (isCustomDateRange(period)) {
-    startTs = period.startTs;
-    endTs = period.endTs;
-    const diffDays = Math.max(1, Math.round((endTs - startTs) / MS_DAY));
-    prevStartTs = startTs - diffDays * MS_DAY;
-    prevEndTs = startTs;
-    periodComparisonLabel = `${diffDays}d ant.`;
-  } else if (period === '7d') {
-    startTs = now - 7 * MS_DAY;
-    endTs = now;
-    prevStartTs = now - 14 * MS_DAY;
-    prevEndTs = now - 7 * MS_DAY;
-    periodComparisonLabel = '7d ant.';
-  } else if (period === '30d') {
-    startTs = now - 30 * MS_DAY;
-    endTs = now;
-    prevStartTs = now - 60 * MS_DAY;
-    prevEndTs = now - 30 * MS_DAY;
-    periodComparisonLabel = '30d ant.';
-  } else if (period === '90d') {
-    startTs = now - 90 * MS_DAY;
-    endTs = now;
-    prevStartTs = now - 180 * MS_DAY;
-    prevEndTs = now - 90 * MS_DAY;
-    periodComparisonLabel = '90d ant.';
-  } else {
-    // 'tudo'
-    startTs = null;
-    endTs = null;
-    prevStartTs = null;
-    prevEndTs = null;
-    periodComparisonLabel = null;
-  }
 
   const periodSessions = sessionList.filter((s) => {
     if (startTs !== null && s.endedAt < startTs) return false;
@@ -614,131 +754,9 @@ export function getProgressScreenData(
   const weeklyStreak = calcWeeklyStreak(allSessionDates, frequencyGoal, referenceDate);
 
   // 7. Séries por músculo (distribuição com Principal 1× e Secundário 0,5×)
-  const muscleSetRows = rawDb.getAllSync<{
-    completed_at: number | null;
-    type: string | null;
-    is_warmup: number | null;
-    muscle_group: string;
-    secondary_muscles: string;
-    session_time: number;
-  }>(
-    `SELECT 
-      st.completed_at,
-      st.type,
-      st.is_warmup,
-      e.muscle_group,
-      e.secondary_muscles,
-      COALESCE(s.ended_at, s.started_at) AS session_time
-     FROM sets st
-     JOIN session_exercises se ON st.session_exercise_id = se.id
-     JOIN exercises e ON se.exercise_id = e.id
-     JOIN sessions s ON se.session_id = s.id
-     WHERE s.status = 'completed'
-       AND st.completed_at IS NOT NULL
-       AND (st.is_warmup = 0 OR st.is_warmup IS NULL)
-       AND (st.type IS NULL OR st.type != 'warmup')`
-  );
-
-  const filteredMuscleSets = muscleSetRows.filter((r) => {
-    if (startTs !== null && r.session_time < startTs) return false;
-    if (endTs !== null && r.session_time > endTs) return false;
-    return true;
-  });
   const muscleDistribution = calcMuscleSetsDistribution(filteredMuscleSets);
 
   // 8. Evolução de força (1RM estimado nos exercícios com >= 2 sessões)
-  const e1rmSetRows = rawDb.getAllSync<{
-    exercise_id: string;
-    exercise_name: string;
-    muscle_group: string;
-    equipment: string;
-    session_id: string;
-    session_time: number;
-    weight: number;
-    reps: number;
-    completed_at: number;
-  }>(
-    `SELECT 
-      e.id AS exercise_id,
-      e.name AS exercise_name,
-      e.muscle_group,
-      e.equipment,
-      s.id AS session_id,
-      COALESCE(s.ended_at, s.started_at) AS session_time,
-      st.weight,
-      st.reps,
-      st.completed_at
-     FROM sets st
-     JOIN session_exercises se ON st.session_exercise_id = se.id
-     JOIN exercises e ON se.exercise_id = e.id
-     JOIN sessions s ON se.session_id = s.id
-     WHERE s.status = 'completed'
-       AND st.completed_at IS NOT NULL
-       AND st.weight > 0
-       AND st.reps >= 1
-       AND (st.is_warmup = 0 OR st.is_warmup IS NULL)
-       AND (st.type IS NULL OR (st.type != 'warmup' AND st.type != 'drop'))
-     ORDER BY session_time ASC, st.completed_at ASC`
-  );
-
-  // Agrupar por exercício
-  interface ExerciseSessionBest {
-    sessionId: string;
-    sessionTime: number;
-    maxE1rmKg: number;
-    maxBrzycki1rmKg: number;
-    bestWeightKg: number;
-    bestReps: number;
-  }
-
-  const exerciseMap = new Map<
-    string,
-    {
-      name: string;
-      muscleGroup: string;
-      equipment: string;
-      sessions: Map<string, ExerciseSessionBest>;
-    }
-  >();
-
-  for (const r of e1rmSetRows) {
-    let entry = exerciseMap.get(r.exercise_id);
-    if (!entry) {
-      entry = {
-        name: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
-        muscleGroup: normalizeMuscleName(r.muscle_group),
-        equipment: sanitizeOptionalEquipment(r.equipment),
-        sessions: new Map(),
-      };
-      exerciseMap.set(r.exercise_id, entry);
-    }
-
-    const setE1rm = calcEpley1RM(r.weight, r.reps, null, maxReps);
-    const setBrzycki = calcBrzycki1RM(r.weight, r.reps, null, maxReps);
-    if (setE1rm <= 0 || setBrzycki <= 0) continue;
-
-    const existing = entry.sessions.get(r.session_id);
-    if (!existing) {
-      entry.sessions.set(r.session_id, {
-        sessionId: r.session_id,
-        sessionTime: r.session_time,
-        maxE1rmKg: setE1rm,
-        maxBrzycki1rmKg: setBrzycki,
-        bestWeightKg: r.weight,
-        bestReps: r.reps,
-      });
-    } else {
-      if (setE1rm > existing.maxE1rmKg) {
-        existing.maxE1rmKg = setE1rm;
-        existing.bestWeightKg = r.weight;
-        existing.bestReps = r.reps;
-      }
-      if (setBrzycki > existing.maxBrzycki1rmKg) {
-        existing.maxBrzycki1rmKg = setBrzycki;
-      }
-    }
-  }
-
   // Enriquecer evolutionPoints com 1RM estimado quando houver filtro de exercício
   if (activeExerciseId) {
     const activeExSessions = exerciseMap.get(activeExerciseId)?.sessions;
@@ -791,10 +809,12 @@ export function getProgressScreenData(
       curveSessions = chronoSessions;
     }
 
-    const currentE1rmKg = recentSession.maxE1rmKg;
-    const deltaKg = Math.round((currentE1rmKg - firstSession.maxE1rmKg) * 10) / 10;
+    const epleyDeltaKg = Math.round((recentSession.maxE1rmKg - firstSession.maxE1rmKg) * 10) / 10;
     const currentBrzycki1rmKg = recentSession.maxBrzycki1rmKg;
     const brzyckiDeltaKg = Math.round((currentBrzycki1rmKg - firstSession.maxBrzycki1rmKg) * 10) / 10;
+    const currentE1rmKg =
+      oneRmFormula === 'brzycki' ? currentBrzycki1rmKg : recentSession.maxE1rmKg;
+    const deltaKg = oneRmFormula === 'brzycki' ? brzyckiDeltaKg : epleyDeltaKg;
 
     const history: Exercise1RMPoint[] = curveSessions.map((s) => ({
       sessionId: s.sessionId,
@@ -825,64 +845,12 @@ export function getProgressScreenData(
   eligibleProgression.sort((a, b) => b.sessionCount - a.sessionCount);
   const strengthProgression = eligibleProgression;
 
-  // 9. Recordes pessoais (PRs) com e1rmKg
-  const prRows = rawDb.getAllSync<{
-    exercise_id: string;
-    exercise_name: string;
-    muscle_group: string;
-    equipment: string;
-    weight: number;
-    reps: number;
-    completed_at: number | null;
-    ended_at: number | null;
-    started_at: number;
-  }>(
-    `SELECT 
-      e.id AS exercise_id,
-      e.name AS exercise_name,
-      e.muscle_group,
-      e.equipment,
-      st.weight,
-      st.reps,
-      st.completed_at,
-      s.ended_at,
-      s.started_at
-     FROM sets st
-     JOIN session_exercises se ON st.session_exercise_id = se.id
-     JOIN exercises e ON se.exercise_id = e.id
-     JOIN sessions s ON se.session_id = s.id
-     WHERE s.status = 'completed'
-       AND st.completed_at IS NOT NULL
-       AND st.reps >= 1
-       AND st.weight > 0
-       AND (st.is_warmup = 0 OR st.is_warmup IS NULL)
-       AND (st.type IS NULL OR (st.type != 'warmup' AND st.type != 'drop'))
-     ORDER BY e.name ASC, st.weight DESC, st.reps DESC, st.completed_at ASC`
-  );
-
-  const prMap = new Map<string, PRItem>();
-  for (const r of prRows) {
-    if (!prMap.has(r.exercise_id)) {
-      const weight = Number.isFinite(r.weight) && r.weight > 0 ? r.weight : 0;
-      const reps = Number.isFinite(r.reps) && r.reps >= 1 ? Math.round(r.reps) : 0;
-      if (weight <= 0 || reps <= 0) continue;
-      const e1rm = calcEpley1RM(weight, reps, null, maxReps);
-      prMap.set(r.exercise_id, {
-        exerciseId: r.exercise_id,
-        exerciseName: sanitizeLabel(r.exercise_name, 'Exercício sem nome'),
-        muscleGroup: normalizeMuscleName(r.muscle_group),
-        equipment: sanitizeOptionalEquipment(r.equipment),
-        weight,
-        reps,
-        date: resolveValidTimestamp(r.completed_at, r.ended_at, r.started_at),
-        e1rmKg: e1rm,
-      });
-    }
-  }
+  // 9. Recordes pessoais (PRs) com e1rmKg (já agregados no single-pass)
   const prList = Array.from(prMap.values()).sort((a, b) => b.date - a.date);
 
   return {
     unit,
+    oneRmFormula,
     sessions: sessionList,
     prs: prList,
     weeklyBars: dayBars,
@@ -1238,10 +1206,6 @@ export function getAiWorkoutExportData(
     prevEndTs = startTs;
     comparisonLabel = '90d ant.';
   }
-
-  try {
-    rawDb.runSync(`ALTER TABLE sessions ADD COLUMN note TEXT;`);
-  } catch {}
 
   const allSessionRows = rawDb.getAllSync<{
     id: string;

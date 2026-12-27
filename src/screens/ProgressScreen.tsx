@@ -298,43 +298,29 @@ export const ProgressScreen: React.FC = () => {
       setSelectedGroupId(nextGroupId);
       setSelectedWorkoutId(nextWorkoutId);
       setSelectedExerciseId(nextExerciseId);
-      loadProgressData(period, devFixtureMode, nextGroupId, nextWorkoutId, nextExerciseId);
     }
   }, [routeGroupId, routeWorkoutId, routeExerciseId]);
 
-  const handleSelectGroupFilter = useCallback(
-    (groupId: string | null) => {
-      setSelectedGroupId(groupId);
-      setSelectedWorkoutId(null);
-      setSelectedExerciseId(null);
-      loadProgressData(period, devFixtureMode, groupId, null, null);
-    },
-    [loadProgressData, period, devFixtureMode]
-  );
+  const handleSelectGroupFilter = useCallback((groupId: string | null) => {
+    setSelectedGroupId(groupId);
+    setSelectedWorkoutId(null);
+    setSelectedExerciseId(null);
+  }, []);
 
-  const handleSelectWorkoutFilter = useCallback(
-    (workoutId: string | null) => {
-      setSelectedWorkoutId(workoutId);
-      setSelectedExerciseId(null);
-      loadProgressData(period, devFixtureMode, selectedGroupId, workoutId, null);
-    },
-    [loadProgressData, period, devFixtureMode, selectedGroupId]
-  );
+  const handleSelectWorkoutFilter = useCallback((workoutId: string | null) => {
+    setSelectedWorkoutId(workoutId);
+    setSelectedExerciseId(null);
+  }, []);
 
-  const handleSelectExerciseFilter = useCallback(
-    (exerciseId: string | null) => {
-      setSelectedExerciseId(exerciseId);
-      loadProgressData(period, devFixtureMode, selectedGroupId, selectedWorkoutId, exerciseId);
-    },
-    [loadProgressData, period, devFixtureMode, selectedGroupId, selectedWorkoutId]
-  );
+  const handleSelectExerciseFilter = useCallback((exerciseId: string | null) => {
+    setSelectedExerciseId(exerciseId);
+  }, []);
 
   const handleResetEvolutionFilters = useCallback(() => {
     setSelectedGroupId(null);
     setSelectedWorkoutId(null);
     setSelectedExerciseId(null);
-    loadProgressData(period, devFixtureMode, null, null, null);
-  }, [loadProgressData, period, devFixtureMode]);
+  }, []);
 
   const handleStartFilteredWorkout = useCallback(
     (workoutId: string, workoutName: string) => {
@@ -379,9 +365,8 @@ export const ProgressScreen: React.FC = () => {
       if (period === quick) return;
       triggerHaptic('selection');
       setPeriod(quick);
-      loadProgressData(quick);
     },
-    [period, loadProgressData]
+    [period]
   );
 
   const handleApplyDateRange = useCallback(
@@ -1484,6 +1469,7 @@ export const ProgressScreen: React.FC = () => {
                               key={item.exerciseId}
                               item={item}
                               unit={unit}
+                              oneRmFormula={data.oneRmFormula}
                               onPress={handleOpenExerciseDetail}
                               showDivider={idx < visibleStrengthProgression.length - 1}
                             />
@@ -1677,6 +1663,7 @@ export const ProgressScreen: React.FC = () => {
         onClose={() => setIsAllExercisesSheetOpen(false)}
         exercises={data?.strengthProgression ?? []}
         unit={unit}
+        oneRmFormula={data?.oneRmFormula}
         initialMuscleFilter={selectedMuscleFilter}
         onSelectExercise={handleOpenExerciseDetail}
       />
