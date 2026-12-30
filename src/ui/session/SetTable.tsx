@@ -1132,6 +1132,14 @@ const QuickSetBar = memo(function QuickSetBar({
   const s = useThemedStyles(makeStyles);
   const weightTextRef = useRef(initialWeightText);
   const repsTextRef = useRef(initialRepsText);
+  const weightDefaultRef = useRef({ setId: set.id, value: initialWeightText });
+  const repsDefaultRef = useRef({ setId: set.id, value: initialRepsText });
+  if (weightDefaultRef.current.setId !== set.id) {
+    weightDefaultRef.current = { setId: set.id, value: initialWeightText };
+  }
+  if (repsDefaultRef.current.setId !== set.id) {
+    repsDefaultRef.current = { setId: set.id, value: initialRepsText };
+  }
   const [weightFocused, setWeightFocused] = useState(false);
   const [repsFocused, setRepsFocused] = useState(false);
   const weightInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
@@ -1250,7 +1258,7 @@ const QuickSetBar = memo(function QuickSetBar({
             key={`${set.id}-quick-w`}
             ref={weightInputRef}
             allowFontScaling={true}
-            defaultValue={initialWeightText}
+            defaultValue={weightDefaultRef.current.value}
             onChangeText={(val) => {
               weightTextRef.current = val;
             }}
@@ -1286,7 +1294,7 @@ const QuickSetBar = memo(function QuickSetBar({
               key={`${set.id}-quick-r`}
               ref={repsInputRef}
               allowFontScaling={true}
-              defaultValue={initialRepsText}
+              defaultValue={repsDefaultRef.current.value}
               onChangeText={(val) => {
                 const digits = sanitizeRepsInput(val);
                 if (digits !== val) {
@@ -1591,6 +1599,10 @@ const SetRow = memo(function SetRow({
 
   const weightTextRef = useRef(normalizedDisplayWeight);
   const repsTextRef = useRef(displayReps);
+  const weightDefaultRef = useRef({ setId: set.id, value: normalizedDisplayWeight });
+  const repsDefaultRef = useRef({ setId: set.id, value: displayReps });
+  const lastExternalWeightRef = useRef(normalizedDisplayWeight);
+  const lastExternalRepsRef = useRef(displayReps);
   const lastCommittedWeightRef = useRef(normalizedDisplayWeight);
   const lastCommittedRepsRef = useRef(displayReps);
   const pendingWeightRef = useRef<string | null>(null);
@@ -1598,6 +1610,13 @@ const SetRow = memo(function SetRow({
   const weightDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const repsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInputSetIdRef = useRef(set.id);
+
+  if (weightDefaultRef.current.setId !== set.id) {
+    weightDefaultRef.current = { setId: set.id, value: normalizedDisplayWeight };
+  }
+  if (repsDefaultRef.current.setId !== set.id) {
+    repsDefaultRef.current = { setId: set.id, value: displayReps };
+  }
 
   useLayoutEffect(() => {
     if (lastInputSetIdRef.current !== set.id) {
@@ -1614,13 +1633,19 @@ const SetRow = memo(function SetRow({
       pendingRepsRef.current = null;
       weightTextRef.current = normalizedDisplayWeight;
       repsTextRef.current = displayReps;
+      lastExternalWeightRef.current = normalizedDisplayWeight;
+      lastExternalRepsRef.current = displayReps;
       lastCommittedWeightRef.current = normalizedDisplayWeight;
       lastCommittedRepsRef.current = displayReps;
     }
   }, [set.id, normalizedDisplayWeight, displayReps]);
 
   useEffect(() => {
-    if (!isWeightFocused && normalizedDisplayWeight !== weightTextRef.current) {
+    if (isWeightFocused) return;
+    if (normalizedDisplayWeight === lastExternalWeightRef.current) return;
+
+    lastExternalWeightRef.current = normalizedDisplayWeight;
+    if (normalizedDisplayWeight !== weightTextRef.current) {
       weightTextRef.current = normalizedDisplayWeight;
       lastCommittedWeightRef.current = normalizedDisplayWeight;
       pendingWeightRef.current = null;
@@ -1629,7 +1654,11 @@ const SetRow = memo(function SetRow({
   }, [set.id, normalizedDisplayWeight, isWeightFocused]);
 
   useEffect(() => {
-    if (!isRepsFocused && displayReps !== repsTextRef.current) {
+    if (isRepsFocused) return;
+    if (displayReps === lastExternalRepsRef.current) return;
+
+    lastExternalRepsRef.current = displayReps;
+    if (displayReps !== repsTextRef.current) {
       repsTextRef.current = displayReps;
       lastCommittedRepsRef.current = displayReps;
       pendingRepsRef.current = null;
@@ -1871,7 +1900,7 @@ const SetRow = memo(function SetRow({
           key={`${set.id}-weight`}
           ref={weightInputRef}
           allowFontScaling={true}
-          defaultValue={normalizedDisplayWeight}
+          defaultValue={weightDefaultRef.current.value}
           onChangeText={(val) => {
             weightTextRef.current = val;
             pendingWeightRef.current = val;
@@ -2019,7 +2048,7 @@ const SetRow = memo(function SetRow({
               key={`${set.id}-reps`}
               ref={repsInputRef}
               allowFontScaling={true}
-              defaultValue={displayReps}
+              defaultValue={repsDefaultRef.current.value}
               onChangeText={(val) => {
                 const digits = sanitizeRepsInput(val);
                 if (digits !== val) {
